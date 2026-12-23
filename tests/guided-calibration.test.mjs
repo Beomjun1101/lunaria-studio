@@ -202,3 +202,22 @@ test('Eye calibration can be skipped independently and never learns a palm cover
   assert.equal(wink.closedR,1);
   assert.ok(wink.closedL<.02);
 });
+
+test('A small comfortable turn reaches the indicated side and confirms independently',()=>{
+  const {filter,push,hold}=fixture();
+  hold(rest);
+  push({...rest,yaw:.28});
+  assert.equal(filter.guide.step,'left');
+  assert.ok(filter.guide.position>.60);
+  assert.equal(filter.guide.progress,0);
+  push({...rest,yaw:-.225});
+  assert.ok(filter.guide.position<.4);
+  assert.ok(filter.guide.holding);
+  hold({...rest,yaw:-.21},6);
+  assert.equal(filter.guide.step,'right');
+  push({...rest,yaw:.25});
+  assert.ok(filter.guide.position>.6);
+  assert.ok(filter.guide.holding);
+  hold({...rest,yaw:.26},6);
+  assert.equal(filter.guide.step,'closed');
+});

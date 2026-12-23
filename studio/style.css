@@ -293,3 +293,16 @@ body.only #stage{height:100dvh}
 #profileNote,#jointProfile{margin:10px 0 0}
 #eyeStatus{color:#84e7d2;margin:5px auto;text-align:center}
 #voice .slider{margin-bottom:16px}
+
+#trackingCheck{margin:8px 0 2px;text-align:center;font-size:12px;font-variant-numeric:tabular-nums}
+#trackingCheck .row{justify-content:space-between;color:#c9c4e1;gap:4px}
+#trackingCheck [data-ok=yes],#turnMeter[data-ready=yes] .row{color:#7ff7ce}
+#trackingRate{color:#acaac2;font-size:11px;margin-top:4px}
+#turnMeter{margin:14px 0 6px}
+#turnMeter .row{font-size:11px;color:#cec8e5;margin-top:7px}
+.turnTrack{height:12px;position:relative;border-radius:7px;background:#4a4463}
+.turnTrack:before{content:"";position:absolute;left:50%;height:100%;width:1px;background:#d1c7ef}
+.turnTrack i{position:absolute;left:11%;width:29%;top:-1px;bottom:-1px;background:#267c67;border:1px solid #64edba;border-radius:5px}
+#turnMeter[data-side=right] i{left:60%}
+#turnMeter[data-ready=yes] i{background:#4cc59b}
+#turnDot{position:absolute;top:50%;left:var(--at,50%);transform:translate(-50%,-50%);border-radius:50%;background:#fff;width:16px;height:16px;box-shadow:0 0 0 2px #383052,0 2px 6px #110b35;transition:left .07s linear}

@@ -222,7 +222,7 @@ export function drawMaltese(draw,rig,head,front,garment){
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;
     const ear=rig.ears[i]*rig.settings.earrings/75;
-    const swing=rig.pin[i].angle()*rig.settings.earrings/75+ear*side;
+    const swing=(rig.earSwing?.[i]??0)*rig.settings.earrings/75+ear*side;
     draw(key,10,16,(u,v)=>{
       const x=earX(i)+earWidth*u;
       const pt=project(clamp(x,-340,340),295*v-33);

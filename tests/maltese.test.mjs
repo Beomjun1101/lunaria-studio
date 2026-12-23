@@ -116,3 +116,24 @@ test('Chestnut strand shares the fringe mesh, with a pinned parting and no foldi
   }
   assert.ok(maximum>.01);
 });
+
+test('A lost head pose never whips the ear tips or unpins the parting',()=>{
+  const r=new Rig();
+  let previous=0,peak=0;
+  for(let i=0;i<180;i++){
+    const sign=Math.sign(Math.sin(i/6));
+    r.step({...rest,x:sign,yaw:sign,roll:sign},1/32,i/32,
+      {avatar:1,damping:0,sway:100,front:100,rear:100,turn:100});
+    peak=Math.max(peak,Math.abs(r.earSwing[0]-previous));
+    previous=r.earSwing[0];
+    const d=r.frontHair.offset(.39,.1);
+    assert.equal(Math.hypot(d.x,d.y),0);
+    for(const layer of [r.frontHair,r.rearHair])for(const {chain} of layer.guides){
+      for(let j=1;j<chain.points.length;j++){
+        const a=chain.points[j-1],b=chain.points[j];
+        assert.ok(Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-chain.link)<1e-6);
+      }
+    }
+  }
+  assert.ok(peak>.002&&peak<.15);
+});

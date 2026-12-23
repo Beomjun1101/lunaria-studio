@@ -139,6 +139,7 @@ const camera = createCamera($('input'),(state,message)=>{
   const connected = state !== 'off';
   tracking = state;
   if(!connected){
+    check=null;
     blinks.reset();continuity=new motion.HeadContinuity();
     alignment.close();
     updateJoints(null,false);
@@ -164,8 +165,8 @@ const camera = createCamera($('input'),(state,message)=>{
 
 const prompts={
   front:['정면을 바라봐 주세요','눈을 편하게 뜨고 입을 가볍게 다물어 주세요.'],
-  left:['← 왼쪽을 봐 주세요','고개를 왼쪽으로 20~35° 돌려 주세요.'],
-  right:['오른쪽을 봐 주세요 →','고개를 오른쪽으로 20~35° 돌려 주세요.'],
+  left:['← 고개를 왼쪽으로','내 왼쪽 어깨 쪽으로 고개를 살짝 돌려 점을 초록 칸에 넣어 주세요.'],
+  right:['고개를 오른쪽으로 →','내 오른쪽 어깨 쪽으로 고개를 살짝 돌려 점을 초록 칸에 넣어 주세요.'],
   eyes:['두 눈을 감아 주세요','정면에서 양쪽 눈을 0.5초 감았다가 떠 주세요.'],
   closed:['정면에서 입을 다물어 주세요','입술에 힘을 빼고 편하게 다물어 주세요.'],
   open:['입을 크게 벌려 주세요','정면을 보며 “아” 하듯 입을 열어 주세요.'],
@@ -173,7 +174,7 @@ const prompts={
   done:['표정 보정 완료','고개를 돌리고 눈을 감아 보세요. 왼눈과 오른눈 상태를 따로 확인할 수 있어요.']
 };
 const guideSteps=Object.keys(prompts);
-function showGuide(){
+function showGuide(now=null){
   if(!camera.active)return;
   const loaded=['looking','live','arms'].includes(tracking);
   const guide=loaded&&camera.guide;
@@ -182,19 +183,30 @@ function showGuide(){
   $('calibrate').hidden=!!guide || tracking!=='live';
   $('restartGuide').hidden=!!guide || !loaded;
   if(!guide)return;
-  const {step,progress,hint}=guide;
+  const {step,progress,hint,position,holding}=guide;
+  const turning=step==='left'||step==='right';
+  $('turnMeter').hidden=!turning;
+  if(turning){
+    $('turnMeter').dataset.side=step;
+    $('turnMeter').dataset.ready=holding?'yes':'no';
+    $('turnDot').hidden=tracking!=='live'||!Number.isFinite(position);
+    if(Number.isFinite(position))$('turnDot').style.setProperty('--at',(position*100).toFixed(1)+'%');
+  }
   const [title,help]=prompts[step];
   const done=step==='done';
   const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
   const count=guideSteps.length-1;
-  set('guideCount',done?count+' / '+count:(guideSteps.indexOf(step)+1)+' / '+count+' · 0.5초 유지');
+  const note=step==='right'?'왼쪽 완료 ✓':step==='eyes'?'양쪽 완료 ✓':turning?'초록 칸이 목표예요':'0.5초 유지';
+  set('guideCount',done?count+' / '+count:(guideSteps.indexOf(step)+1)+' / '+count+' · '+note);
   set('skipGuide',done?'확인':step==='eyes'?'눈 보정만 건너뛰기':'건너뛰기');
-  set('guideTitle',title);
-  set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 화면 각도를 맞춰 주세요.':hint||help);
+  const onTarget=turning&&holding&&tracking==='live'&&now-camera.lastFace<210;
+  set('guideTitle',onTarget?'좋아요, 그대로 유지하세요':title);
+  set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 정면에서 다시 시작해 주세요.':
+    onTarget?'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.':hint||help);
   if($('guideProgress').value!==progress)$('guideProgress').value=progress;
 }
 $('skipGuide').onclick=()=>{if(!camera.skipEyes?.())camera.cancelGuide();showGuide();};
-$('restartGuide').onclick=()=>{camera.beginGuide();showGuide();};
+$('restartGuide').onclick=()=>{check=null;camera.beginGuide();showGuide();};
 
 let mount='front';
 function selectMount(value){
@@ -620,13 +632,55 @@ function animate(now) {
   requestAnimationFrame(animate);
   renderFrame(now);
 }
+// Local UI only. Counts come from independent camera samples, not from
+// the demo, expression keys, render ticks or the broadcast stream.
+let check;
+function showTracking(pose,now){
+  const panel=$('trackingCheck');
+  panel.hidden=!camera.active;
+  if(!camera.active){check=null;return;}
+  check??={count:0,held:0,left:0,right:0,lastUpdate:-Infinity};
+  const recent=now-camera.lastFace<200;
+  if(pose&&recent&&camera.lastFace!==check.sample){
+    check.sample=camera.lastFace;
+    check.left=pose.yaw<-.36?check.left+1:0;
+    check.right=pose.yaw>.36?check.right+1:0;
+    if(check.left>=2)check.sawLeft=true;
+    if(check.right>=2)check.sawRight=true;
+    if(Math.min(pose.closedL,pose.closedR)>.75&&!check.shut){
+      check.shut=true;
+      check.since=now;
+    }
+    if(check.shut){
+      if(Math.max(pose.closedL,pose.closedR)<.30){
+        if(now-check.since<480)check.count++;
+        check.shut=false;
+      }else check.held=Math.max(check.held,now-check.since);
+    }
+  }else if(!recent){check.left=check.right=0;check.shut=false;}
+  if(now-check.lastUpdate<160)return;
+  check.lastUpdate=now;
+  for(const [id,value] of [['leftCheck',check.sawLeft],['rightCheck',check.sawRight]]){
+    const el=$(id);
+    const ok=value?'yes':'no';
+    if(el.dataset.ok===ok)continue;
+    el.dataset.ok=ok;
+    el.textContent=(id==='leftCheck'?'왼쪽':'오른쪽')+(value?' 인식 ✓':' 대기');
+  }
+  const blinkLabel='깜빡임 '+check.count+'회';
+  if($('blinkCheck').textContent!==blinkLabel)$('blinkCheck').textContent=blinkLabel;
+  const held=check.held>=500?' · 눈 감기 '+(check.held/1000).toFixed(1)+'초':'';
+  const rate=recent?'얼굴 인식 초당 '+camera.faceRate+'회':
+    tracking==='live'?'잠시 자세 유지 중':'얼굴 찾는 중';
+  if($('trackingRate').textContent!==rate+held)$('trackingRate').textContent=rate+held;
+}
 function renderFrame(now) {
   if(!frameClock.due(now)) return;
   if(backgroundClock&&!output.active&&!recording&&!popout.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const live=alignment.correct(camera.read(now),settings.reach);
-  showGuide();
+  showGuide(now);
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
   const speech=speechAt(now,voice?.speech(dt));
@@ -638,6 +692,7 @@ function renderFrame(now) {
   }
   const corrected=blinks.sample(live,now,settings.eyeCorrection&&tracking==='live'&&
     camera.guide?.step!=='eyes');
+  showTracking(corrected,now);
   const stable=camera.active?continuity.sample(corrected,now-camera.lastFace,now):null;
   const base=camera.active?{...(stable||rest)}:demo(time,cursor);
   if(paused)Object.assign(base,rest);

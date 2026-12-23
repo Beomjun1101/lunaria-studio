@@ -56,10 +56,18 @@
         <label class="option eye-option"><input type="checkbox" id="eyeCorrection" checked>눈 보정 <span>시선 안정 · 연속 깜빡임 줄이기</span></label>
         <p id="rigStatus" class="hint" role="status">Live2D 연결 중…</p>
         <p class="hint" id="eyeStatus" hidden></p>
+        <div id="trackingCheck" hidden>
+          <div class="row"><span id="leftCheck">왼쪽 대기</span><span id="rightCheck">오른쪽 대기</span><span id="blinkCheck">깜빡임 0회</span></div>
+          <div id="trackingRate"></div>
+        </div>
         <p id="status" role="status">카메라 영상은 이 기기에서만 처리돼요.</p>
         <div id="faceGuide" hidden>
           <div class="row"><span id="guideCount"></span><button id="skipGuide">건너뛰기</button></div>
           <strong id="guideTitle" aria-live="polite"></strong>
+          <div id="turnMeter" hidden>
+            <div class="turnTrack" aria-hidden="true"><i></i><b id="turnDot"></b></div>
+            <div class="row"><span>← 왼쪽</span><span>정면</span><span>오른쪽 →</span></div>
+          </div>
           <p id="guideHint"></p>
           <progress id="guideProgress" max="1" value="0" aria-label="현재 자세 측정 진행률"></progress>
         </div>

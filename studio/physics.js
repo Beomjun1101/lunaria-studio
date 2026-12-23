@@ -274,11 +274,18 @@ class Strand {
     this.ready = false;
   }
 
-  solve(root, dt, damping, lean, wind) {
+  solve(root, dt, damping, lean, wind, carry=0) {
     const points = this.points;
     if (!this.ready) {
       points.forEach((p,i) => { p.x = root.x; p.y = root.y + i * this.link; });
       this.ready = true;
+    }
+    // Translate a portion of the chain with its attachment before
+    // integration. Reacquisition must not launch the tip like a spring.
+    if(carry){
+      const x=root.x-points[0].x,y=root.y-points[0].y;
+      const follow=1-(1-carry)/(1+(Math.hypot(x,y)/(dt*790))**2);
+      for(const p of points){p.x+=x*follow;p.y+=y*follow;}
     }
     const startX = points[0].x, startY = points[0].y;
     const steps = Math.max(1, Math.ceil(dt * 120));
@@ -359,11 +366,13 @@ class HairLayer {
     for(const {u,start,chain} of guides){
       const root=front
         ?rig.crown(702+(u-.5)*390/.526,925+(598*start-506)/.526)
-        :rig.crown(lerp(rig.profile.tips[0][0],rig.profile.tips[1][0],u),496);
+        :rig.crown(lerp(rig.profile.tips[0][0],rig.profile.tips[1][0],u),
+          lerp(rig.profile.tips[0][1],rig.profile.tips[1][1],u));
       // The crown already rolls with the skull. Gravity lets free ends
       // hang back toward vertical. Differential air drag breaks symmetry.
       const gust=wind*.74+350*Math.sin((1.17+.61*u)*time+u*13+(front?0:1.7));
-      chain.solve(root,dt,damping,rig.roll*(front?.76:.4),gust);
+      const carry=front?.73-.25*Math.abs(2*u-1):.30;
+      chain.solve(root,dt,Math.max(.91,damping)*1.18,rig.roll*(front?.68:.4),gust,carry);
     }
   }
   sample(g,v){
@@ -580,7 +589,7 @@ export class Rig {
     this.fringe.solve(this.crown(...roots.front), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
     if(roots.extension){
-      this.extension.solve(this.crown(...roots.extension),dt,damping,this.roll*.75,wind*1.16);
+      this.extension.solve(this.crown(...roots.extension),dt,Math.max(.94,damping),this.roll*.67,wind,.69);
       (this.frontHair??=new HairLayer(true)).step(this,dt,time,damping,wind);
       (this.rearHair??=new HairLayer(false)).step(this,dt,time,damping,wind);
     }
@@ -595,7 +604,8 @@ export class Rig {
       const trail=breeze*(310*Math.sin(gust*1.39)+118*Math.sin(gust*2.18))
         +205*Math.sin(time*1.27-.67+i*1.45);
       this.hair[i].solve(this.locks[i], dt, damping, -this.roll * .91, stream);
-      this.back[i].solve(this.crown(...(i?roots.backR:roots.backL)), dt, damping, -this.roll * .68, trail * 1.45);
+      this.back[i].solve(this.crown(...(i?roots.backR:roots.backL)), dt, damping, -this.roll * .68,
+        trail * 1.45,roots.extension?.40:.15);
       if(this.profile===avatars.maltese){
         const curiosity=(i?1:-1)*(pose.browR-pose.browL)*.19;
         const lift=.1*(pose.smile-.55)+.26*pose.wide-.23*pose.frown+
@@ -605,7 +615,13 @@ export class Rig {
         this.ears[i]+=this.earSpeed[i]*dt;
       }
       this.earrings[i].solve(this.ear[i], dt, damping, 0, 0);
-      this.pin[i].solve(this.pins[i], dt, damping, 0, 0);
+      this.pin[i].solve(this.pins[i],dt,roots.extension?Math.max(1.35,damping):damping,0,0,
+        roots.extension?.79:0);
+      if(roots.extension){
+        this.earSwing??=[0,0];
+        const target=.36*Math.tanh(this.pin[i].angle()/.46);
+        this.earSwing[i]=lerp(this.earSwing[i],target,1-Math.exp(-dt*15));
+      }
       this.pearls[i].solve(this.torso(...(i?arms.right:arms.left)), dt, damping, 0, 0);
     }
     this.pendant.solve(this.profile===avatars.maltese?this.frame(...this.profile.pendant):this.torso(...this.profile.pendant), dt, damping, 0, 0);

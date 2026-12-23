@@ -95,6 +95,7 @@ class Guide {
   collect(raw,time,mount){
     const {step}=this.state;
     if(step==='done')return;
+    this.position=null;
     if(raw?.eyeCovered)return this.reset('보정하는 동안 손을 눈에서 내려 주세요.');
     if(!raw || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
        raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
@@ -102,15 +103,17 @@ class Guide {
     }
     const front=step==='front',turn=step==='left'||step==='right';
     const {yaw,roll}=front?raw:angles(raw,this.center,mount);
-    if(Math.abs(roll)>.33 || Math.abs(raw.pitch-(this.center?.pitch??0))>(front ? .95 : .34)){
+    if(turn)this.position=clamp(.5+yaw/2,.03,.97);
+    if(Math.abs(roll)>(turn?.41:.33) || Math.abs(raw.pitch-(this.center?.pitch??0))>(front ? .95 : turn?.42:.34)){
       return this.reset('고개를 기울이지 않고 편하게 들어 주세요.');
     }
     if(turn){
       // Detector yaw is mirrored. The performer's left is negative.
       const directed=step==='left'?-yaw:yaw;
-      if(directed<-.13)return this.reset('반대쪽으로 고개를 돌려 주세요.');
-      if(directed<.29)return this.reset('시선과 함께 고개도 조금 더 돌려 주세요.');
-      if(directed>.77)return this.reset('옆모습까지 돌리지 말고 조금만 돌아와 주세요.');
+      const side=step==='left'?'왼쪽':'오른쪽';
+      if(directed<-.10)return this.reset('반대쪽이에요. 내 '+side+' 어깨 쪽으로 천천히 돌려 보세요.');
+      if(directed<(this.samples.length?.16:.20))return this.reset(side+'으로 조금만 더 돌려 점을 초록 칸에 넣어 주세요.');
+      if(directed>(this.samples.length?.84:.78))return this.reset('충분히 돌렸어요. 정면 쪽으로 조금 돌아오세요.');
     }else if(Math.abs(yaw)>(front ? .24 : .18)){
       return this.reset('얼굴을 다시 정면으로 돌려 주세요.');
     }
@@ -134,9 +137,9 @@ class Guide {
     if(!this.samples.length)this.since=time;
     const {hands,...face}=raw;
     this.samples.push({...face,yaw,roll});
-    const progress=Math.min(1,(time-this.since)/460,this.samples.length/5);
+    const progress=Math.min(1,(time-this.since)/(turn?300:460),this.samples.length/(turn?4:5));
     if(progress<1){
-      this.state={step,progress};
+      this.state=turn?{step,progress,holding:true}:{step,progress};
       return;
     }
     const sample=medians(this.samples,[...channels,'faceWidth']);
@@ -156,6 +159,7 @@ class Guide {
       this.jawGain=clamp(.95/(sample.jaw-this.closed),.9,4.8);
     }
     this.samples=[];
+    this.position=null;
     const done=step==='smile';
     this.state={step:steps[steps.indexOf(step)+1],progress:done?1:0};
     if(step==='right'&&!raw.eyeMeasured)this.skipEyes();
@@ -240,7 +244,12 @@ export class TrackingFilter {
   }
 
   #guide=null;
-  get guide(){return this.#guide?.state??null;}
+  get guide(){
+    const state=this.#guide?.state;
+    if(state?.step==='left'||state?.step==='right')
+      return {...state,position:this.#guide.position};
+    return state??null;
+  }
   beginGuide(){this.#guide=new Guide();}
   skipEyes(){return this.#guide?.skipEyes();}
   cancelGuide(){this.#guide=null;}
@@ -555,6 +564,12 @@ export function createCamera(video, update) {
       session.nodes=nodes;
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
       session.filter.push(pose?measurement:null,time,arrival);
+      if(session.filter.lastFace===time){
+        const times=session.faceTimes;
+        times.push(arrival);
+        while(times.length>1&&arrival-times[0]>=1000)times.shift();
+        session.rate=times.length;
+      }
     }
     const pending=session.pending;
     session.pending=null;
@@ -564,7 +579,7 @@ export function createCamera(video, update) {
   async function start() {
     if (current) return;
     if (!navigator.mediaDevices?.getUserMedia) return stop('로컬 실행 파일로 열고 브라우저의 웹캠 지원을 확인해 주세요.');
-    const session = {filter:new TrackingFilter(mount), frameTime:-1, lastSent:-Infinity, mode:'starting'};
+    const session = {filter:new TrackingFilter(mount), faceTimes:[],frameTime:-1, lastSent:-Infinity, mode:'starting'};
     current = session;
     session.filter.beginGuide();
     update('starting');
@@ -689,6 +704,7 @@ export function createCamera(video, update) {
     beginGuide(){current?.filter.beginGuide();},
     skipEyes(){return current?.filter.skipEyes();},
     cancelGuide(){current?.filter.cancelGuide();},
+    get faceRate(){return current?.rate??0;},
     get lastFace(){return current?.filter.faceReceived??-Infinity;},
     get guide(){return current?.filter.guide??null;},
     get active(){return Boolean(current);}
