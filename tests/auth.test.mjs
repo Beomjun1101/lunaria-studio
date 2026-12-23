@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {createGate} from '../auth.mjs';
+const origin='http://127.0.0.1:8765';
+const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
+const password=crypto.randomUUID();
+const remoteCookie='__Host-lunaria='+randomBytes(32).toString('hex');
+const png=Buffer.from('89504e470d0a1a0a','hex');
+function fixture(transport){
+  const gate=createGate(origin,transport);
+  const get=(path,cookie='')=>gate.handle(new Request(origin+path,{headers:{cookie}}),async()=>null);
+  const post=(path,cookie='',from=origin)=>gate.handle(new Request(origin+path,{
+    method:'POST',headers:{cookie,origin:from},body:new URLSearchParams({password})
+  }),async()=>null);
+  return {get,post,gate};
+}
+test('Protect model files and reject cross-origin credentials before any network call',async()=>{
+  let calls=0;
+  const {get,post}=fixture(async()=>{calls++;throw Error();});
+  assert.match(await (await get('/')).text(),/비밀번호/);
+  for(const path of ['/index.html','/session','/parts/hands/palm.png','/studio/app.js'])
+    assert.equal((await get(path)).status,401);
+  assert.equal((await post('/login','','https://other.example')).status,403);
+  assert.equal(calls,0);
+});
+test('Never follow redirects, trust failed logins or expose an upstream cookie',async()=>{
+  for(const status of [301,303,401,429,500]){
+    const {post}=fixture(async(url,init)=>{
+      assert.equal(url,studio+'/login');
+      assert.equal(init.redirect,'manual');
+      return new Response(null,{status,headers:{Location:'https://other.example/'}});
+    });
+    const response=await post('/login');
+    assert.ok([401,429,503].includes(response.status));
+    assert.equal(response.headers.get('set-cookie'),null);
+  }
+});
+test('Cache only authorized PNGs within one session and revoke output access immediately',async()=>{
+  const requests=[];
+  const {get,post,gate}=fixture(async(url,init)=>{
+    requests.push(url);
+    assert.equal(init.redirect,'manual');
+    if(url===studio+'/login')return new Response(null,{status:303,headers:{'Set-Cookie':remoteCookie+'; Secure; HttpOnly; Path=/'}});
+    assert.equal(init.headers.cookie,remoteCookie);
+    if(url===studio+'/logout')return new Response(null,{status:204});
+    assert.equal(url,studio+'/parts/hands/palm.png');
+    return new Response(png,{headers:{'Content-Type':'image/png'}});
+  });
+  const login=await post('/login');
+  assert.equal(login.status,303);
+  const header=login.headers.get('set-cookie');
+  assert.ok(!header.includes(remoteCookie));
+  assert.match(header,/HttpOnly; SameSite=Strict/);
+  const cookie=header.split(';')[0];
+  const session=gate.sessionOf(new Request(origin,{headers:{cookie}}));
+  assert.equal((await get('/session',cookie)).status,204);
+  assert.equal((await get('/parts/unknown.png',cookie)).status,404);
+  assert.equal((await get('/parts/hands/palm.png',cookie)).status,200);
+  assert.deepEqual(await session.model('/parts/hands/palm.png'),png);
+  assert.equal(requests.length,2);
+  assert.equal((await post('/logout',cookie)).status,204);
+  assert.equal((await get('/session',cookie)).status,401);
+  assert.equal(await session.model('/parts/hands/palm.png'),null);
+  assert.equal(requests.at(-1),studio+'/logout');
+});

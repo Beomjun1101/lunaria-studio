@@ -1,0 +1,9 @@
+{
+  "name": "lunaria-overlay",
+  "private": true,
+  "version": "1.0.0",
+  "main": "overlay.cjs",
+  "dependencies": {
+    "electron": "45.8.2"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "lunaria-studio",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Lunaria desktop studio for a webcam-driven 2D avatar",
+  "homepage": "https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site",
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "start": "node server.mjs --open",
+    "test": "node --test tests/*.test.mjs"
+  }
+}

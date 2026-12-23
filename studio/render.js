@@ -1,0 +1,291 @@
+import {clamp, ease, express, rest} from './physics.js';
+import {makeFace} from './face.js';
+import {handSprites} from './hands.js';
+
+export const paths = {
+  head:'sapphire/head-base', torso:'sapphire/torso-base', hairBack:'sapphire/hair-back',
+  lockL:'hair/front-lock-left', lockR:'hair/front-lock-right',
+  earL:'wardrobe/earring-left', earR:'wardrobe/earring-right',
+  pearlL:'sapphire/pearls-left', pearlR:'sapphire/pearls-right',
+  jewel:'sapphire/brooch', drop:'sapphire/drop', irisL:'eyes/iris-left', irisR:'eyes/iris-right',
+  blink:'eyes/lashes-closed-left'
+};
+for (const name of handSprites) paths[name] = 'hands/' + name;
+for (const name of ['neutral','barely-open','parted','ah-medium','ah','smile','o-medium','o']) {
+  paths[name] = 'mouth/' + name;
+}
+async function loadParts() {
+  const images = {};
+  await Promise.all(Object.entries(paths).map(async ([name,path]) => {
+    const image = new Image();
+    image.src = 'parts/' + path + '.png';
+    await image.decode();
+    images[name] = image;
+  }));
+  return images;
+}
+
+function programFor(gl) {
+  const program = gl.createProgram();
+  const attach = (type, source) => {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader,source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+  };
+  attach(gl.VERTEX_SHADER, `
+    attribute vec4 positionUV;
+    uniform vec4 viewport;
+    varying vec2 uv;
+    void main() {
+      gl_Position = vec4(positionUV.xy * viewport.xy + viewport.zw, 0., 1.);
+      uv = positionUV.zw;
+    }`);
+  attach(gl.FRAGMENT_SHADER, `
+    precision mediump float;
+    varying vec2 uv;
+    uniform sampler2D img;
+    void main() {
+      vec4 color = texture2D(img, uv);
+      float alpha = clamp((color.a - 0.03) / 0.95, 0., 1.);
+      gl_FragColor = vec4(color.rgb * (alpha / max(0.005,color.a)), alpha);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  return program;
+}
+
+function renderer(canvas, parts) {
+  const options={alpha:true,antialias:true,premultipliedAlpha:true};
+  const modern = canvas.getContext('webgl2',options);
+  const gl = modern || canvas.getContext('webgl',options);
+  if (!gl) return canvasRenderer(canvas,parts);
+  const program = programFor(gl);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.ONE,gl.ONE_MINUS_SRC_ALPHA);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+  const attributes = gl.getAttribLocation(program,'positionUV');
+  gl.enableVertexAttribArray(attributes);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.vertexAttribPointer(attributes,4,gl.FLOAT,false,0,0);
+  const viewport = gl.getUniformLocation(program,'viewport');
+  const textures = {};
+  const meshes = new Map();
+
+  function bind(key) {
+    if (textures[key]) {
+      gl.bindTexture(gl.TEXTURE_2D,textures[key]);
+      if (key === 'face') gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,parts.face);
+      return;
+    }
+    textures[key] = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D,textures[key]);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,parts[key]);
+    if (modern && key!=='face') {
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+    }
+  }
+
+  function mesh(cols, rows) {
+    const vertices = new Float32Array((cols+1)*(rows+1)*4);
+    const indices = [];
+    let position = 0;
+    for (let y=0; y<=rows; y++) {
+      for (let x=0; x<=cols; x++) {
+        vertices[position+2] = x/cols;
+        vertices[position+3] = y/rows;
+        position += 4;
+        if (x===cols || y===rows) continue;
+        const a = y*(cols+1)+x, b = a+cols+1;
+        indices.push(a,b,a+1,b,b+1,a+1);
+      }
+    }
+    const elements = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
+    return {vertices,elements,count:indices.length};
+  }
+
+  function draw(key, cols, rows, project) {
+    bind(key);
+    const id = cols * 1000 + rows;
+    if (!meshes.has(id)) meshes.set(id,mesh(cols,rows));
+    const {vertices,elements,count} = meshes.get(id);
+    for (let i=0; i<vertices.length; i+=4) {
+      const p = project(vertices[i+2],vertices[i+3]);
+      vertices[i] = p.x;
+      vertices[i+1] = p.y;
+    }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
+    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
+    gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0);
+  }
+
+  function begin(x,y,scale) {
+    gl.viewport(0,0,canvas.width,canvas.height);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.uniform4f(viewport,2*scale/canvas.width,-2*scale/canvas.height,
+      x*2/canvas.width - 1,1-y*2/canvas.height);
+  }
+  return {begin,draw};
+}
+
+// Browsers with GPU rendering disabled still use the same animated joints.
+function canvasRenderer(canvas,parts) {
+  const ctx = canvas.getContext('2d');
+  function begin(x,y,scale) {
+    ctx.resetTransform();
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.setTransform(scale,0,0,scale,x,y);
+  }
+  function draw(key,cols,rows,project) {
+    const image = parts[key];
+    const bands = Math.min(rows, 24);
+    for (let i=0; i<bands; i++) {
+      const a = project(0,i/bands), b = project(1,i/bands);
+      const c = project(.5,(i+1)/bands);
+      const h = image.height/bands;
+      ctx.save();
+      ctx.transform((b.x-a.x)/image.width,(b.y-a.y)/image.width,
+        (c.x-(a.x+b.x)*.5)/h,(c.y-(a.y+b.y)*.5)/h,a.x,a.y);
+      ctx.drawImage(image,0,h*i,image.width,h,0,0,image.width,h+1.5);
+      ctx.restore();
+    }
+  }
+  return {begin,draw};
+}
+
+export async function createModel(canvas) {
+  const parts = await loadParts();
+  // Keep the shoulder lace on the body. Both arm segments are drawn as
+  // independent meshes, including in the relaxed position.
+  const torso = document.createElement('canvas');
+  torso.width = 1086;
+  torso.height = 1448;
+  const body = torso.getContext('2d');
+  body.drawImage(parts.torso,0,0,1086,1448);
+  for(const sign of [1,-1]){
+    body.save();
+    if(sign<0){body.translate(1099,0);body.scale(-1,1);}
+    const cut = new Path2D('M115 1115 L205 1095 L228 1095 L243 1087 L250 1070 L279 1055 L295 1070 L323 1072 L347 1060 L364 1120 L340 1210 L249 1448 H85 Z');
+    body.globalCompositeOperation='destination-out';
+    body.fill(cut);
+    body.restore();
+  }
+  parts.torso = torso;
+  const face = makeFace(parts);
+  parts.face = face.canvas;
+  const chain = document.createElement('canvas');
+  chain.width = 24;
+  chain.height = 192;
+  const metal = chain.getContext('2d');
+  for (let y=12;y<192;y+=24) {
+    metal.beginPath();
+    metal.ellipse(12,y,6,13,0,0,Math.PI*2);
+    metal.lineWidth=5;
+    metal.strokeStyle='#967f99';
+    metal.stroke();
+    metal.lineWidth=2.7;
+    metal.strokeStyle='#fff5e8';
+    metal.stroke();
+  }
+  parts.chain = chain;
+  const {begin,draw} = renderer(canvas,parts);
+
+  function thumbnail(target,style) {
+    target.width = 200;
+    target.height = 200;
+    const ctx = target.getContext('2d');
+    ctx.scale(.215,.215);
+    ctx.translate(-233,-194);
+    ctx.drawImage(parts.hairBack,-355,-90,2100,2800);
+    ctx.drawImage(parts.head,0,0);
+    ctx.drawImage(face.paint(express(rest,style)),380,490);
+    ctx.drawImage(parts.earL,373,820,90,195);
+    ctx.drawImage(parts.earR,932,820,90,195);
+  }
+
+  function render(rig,view) {
+    const w = canvas.width, h = canvas.height;
+    const scale = Math.min(w / 1086,h / 1525) * view.zoom;
+    const x = w*.5 - scale*552 + view.x*w;
+    const y = h - scale*1440 + Math.max(0,scale*1525 - h)*.925 + (view.y+(rig.settings.position??7)/100)*h;
+    begin(x,y,scale);
+    face.paint(rig.pose);
+    const hairGain = rig.settings.sway/72 * rig.settings.front/80;
+    const jewelry = rig.settings.jewels/72;
+    const ornaments = jewelry * rig.settings.dress/70;
+    const earrings = jewelry * rig.settings.earrings/75;
+    const dangle = (key, root, angle, width, height, pivot) => {
+      const sin = Math.sin(angle), cos = Math.cos(angle);
+      draw(key,1,1,(u,v) => {
+        const x = (u-.5)*width, y = (v-pivot)*height;
+        return {x:root.x+x*cos+y*sin,y:root.y+y*cos-x*sin};
+      });
+    };
+
+    draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
+    for (const arm of rig.arms) arm.drawUpper(draw);
+    draw('torso',64,72,(u,v)=>rig.torso(u*1086,v*1448));
+    for (let i=0; i<2; i++) {
+      const side = i ? 1 : -1;
+      const pearlSwing = rig.pearls[i].offset(1,ornaments);
+      draw(i?'pearlR':'pearlL',12,12,(u,v)=>{
+        const t = i ? u : 1-u;
+        const p = rig.torso((i?844:102)+160*u,814+161*v);
+        const free = Math.sin(Math.PI*clamp((t-.09)/.83))*ease(v*2);
+        p.x += pearlSwing.x * free * .68;
+        p.y += (pearlSwing.y*.7 + 2*Math.sin(rig.time*2.3+i)*ornaments)*free;
+        return p;
+      });
+      draw(i?'lockR':'lockL',5,26,(u,v)=>{
+        const point = rig.locks[i];
+        const tip = rig.hair[i].offset(v,hairGain);
+        const x = (u - (i?.24:.76)) * (i?207:220);
+        const widthShift = side * 11 * Math.sin(v * 4.6);
+        const bias = 1 - ease(v);
+        return {
+          x:point.x + x + tip.x + widthShift - rig.yaw*29*v + side*9*v,
+          y:point.y + 644*v + tip.y + x*rig.roll*bias
+        };
+      });
+    }
+    dangle('jewel',rig.torso(552,927),rig.pendant.angle()*ornaments*.64,124,160,.125);
+    dangle('drop',rig.torso(552,1343),rig.waist.angle()*ornaments,32,45,.04);
+    draw('head',44,40,(u,v)=>rig.head(u*1378,v*1142));
+    draw('face',32,26,(u,v)=>rig.crown(380+u*644,490+v*544));
+    let previousEnd;
+    for (let i=0;i<2;i++) {
+      const point = rig.pins[i];
+      const length = i ? 31 : 47;
+      const swing = rig.pin[i].angle() * jewelry * rig.settings.hairpin / 78;
+      // Limit the short pendant's inward swing so that the two stones
+      // retain clearance, while keeping both chain lengths constant.
+      const min = previousEnd ? Math.asin(clamp((previousEnd.x + 16 - point.x)/length,-.72,.72)) : -.68;
+      const angle = clamp(swing,min,.68);
+      const end = {x:point.x+Math.sin(angle)*length,y:point.y+Math.cos(angle)*length};
+      previousEnd = end;
+      dangle('chain',point,angle,5,length-5,0);
+      dangle('drop',end,angle,24,31,.52);
+      const anchor = rig.ear[i];
+      draw(i?'earR':'earL',2,12,(u,v)=>{
+        const t = clamp((v-.11)/.84);
+        const move = rig.earrings[i].offset(t,earrings);
+        const angle = rig.earrings[i].angle(t) * earrings;
+        const x = (u-.5)*47;
+        return {x:anchor.x + move.x + x * Math.cos(angle),
+          y:anchor.y + (v-.105)*110 + move.y - x * Math.sin(angle)};
+      });
+    }
+    const [left,right]=rig.arms;
+    if(rig.nearest===left){right.draw(draw);left.draw(draw);}
+    else {left.draw(draw);right.draw(draw);}
+  }
+  return {render,thumbnail};
+}
