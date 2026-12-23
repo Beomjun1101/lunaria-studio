@@ -2,10 +2,22 @@ export function connectOutput($,toast,onChange=()=>{}){
   let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
-  $('onair').onclick=()=>$('broadcast').showModal();
   const post=(action,data,keepalive=false)=>fetch('/broadcast/'+action,{
     method:'POST',headers:{'Content-Type':'application/json'},body:typeof data==='string'?data:JSON.stringify(data),keepalive
   });
+  const showDesktop=visible=>{$('floating').hidden=$('floatingHint').hidden=!visible;};
+  let check=0;
+  $('onair').onclick=async()=>{
+    const request=++check;
+    showDesktop(false);
+    $('broadcast').showModal();
+    if(!local)return;
+    try{
+      const response=await post('capabilities',{});
+      const available=response.ok && (await response.json()).desktop===true;
+      if(request===check)showDesktop(available);
+    }catch{} // OBS and avatar-only mode can still be used without the native runtime.
+  };
   function change(active){
     if(active!==broadcasting){
       epoch++;
@@ -25,6 +37,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     const attempt=starting={};
     try{
       const response=await post('start',{desktop});
+      if(desktop && (response.status===501 || response.status===503))showDesktop(false);
       if(!response.ok)throw Error();
       const {url}=await response.json();
       if(starting!==attempt)return;

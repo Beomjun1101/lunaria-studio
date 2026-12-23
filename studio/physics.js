@@ -45,6 +45,40 @@ export function express(pose, style) {
   }
 }
 
+// Ease only the preset weights. Re-evaluate every preset on the current
+// camera pose so a transition never holds back a blink or syllable.
+export class ExpressionMixer {
+  layers=['happy','surprise','wink'].map(style=>({style,weight:0,velocity:0}));
+
+  sample(pose,selected,dt){
+    const seconds=Number.isFinite(dt)?clamp(dt,0,1):0;
+    const rate=26,decay=Math.exp(-rate*seconds);
+    const result={...pose};
+    for(const layer of this.layers){
+      const target=selected===layer.style?1:0;
+      // Exact critically damped step. Keep both weight and velocity through
+      // interruptions, including a switch back to the live expression.
+      if(seconds){
+        const error=layer.weight-target;
+        const tangent=layer.velocity+rate*error;
+        layer.weight=target+(error+tangent*seconds)*decay;
+        layer.velocity=(layer.velocity-rate*tangent*seconds)*decay;
+        if(Math.abs(layer.weight-target)<.0001 && Math.abs(layer.velocity)<.003){
+          layer.weight=target;
+          layer.velocity=0;
+        }
+      }
+      if(!layer.weight)continue;
+      const styled=express(pose,layer.style);
+      for(const key of channels){
+        if(styled[key]===pose[key])continue;
+        result[key]=layer.weight===1?styled[key]:result[key]+(styled[key]-pose[key])*layer.weight;
+      }
+    }
+    return result;
+  }
+}
+
 // A pinned chain of particles. Integrate inertia in world space, then restore
 // each link's rest length. The root follows the exact mesh attachment point.
 class Strand {
@@ -147,6 +181,9 @@ export class Rig {
   velocity = {...rest};
   chestYaw = 0;
   chestLean = 0;
+  shoulderTilt = 0;
+  shoulderShift = 0;
+  shoulderLift = 0;
   hair = [new Strand(6, 610, 4100, 6, 31), new Strand(6, 600, 4400, 6.4, 33)];
   back = [new Strand(7, 1120, 6500, 5.6, 23), new Strand(7, 1120, 6250, 5.3, 25)];
   earrings = [new Strand(3, 89, 8900, 4.2, 2), new Strand(3, 89, 9150, 4.3, 2)];
@@ -187,7 +224,7 @@ export class Rig {
         this.velocity[key]=clamp((this.velocity[key]-rate*tangent*dt)*decay,-9,9);
         pose[key]+=clamp(next-pose[key],-9*dt,9*dt);
       }else{
-        const speed=key.startsWith('closed')?54:key.startsWith('gaze')?27:key==='jaw'?31:15;
+        const speed=key.startsWith('closed')?(target>pose[key]?105:46):key.startsWith('gaze')?27:key==='jaw'?31:15;
         pose[key]=lerp(pose[key],target,1-Math.exp(-speed*dt));
       }
     }
@@ -206,7 +243,13 @@ export class Rig {
       y:466 + this.lift + 16 * this.nod - this.breath
     };
     this.chin=this.crown(701,1075);
-    this.neckRoll=this.chestLean*.33;
+    // A shoulder shrug or tilt can move the sleeve without rotating the
+    // face. Carry the correction through the same surface as the dress.
+    const response=1-Math.exp(-15*dt);
+    this.shoulderTilt=lerp(this.shoulderTilt,clamp(goal.shoulderTilt||0,-.38,.38)*.54,response);
+    this.shoulderShift=lerp(this.shoulderShift,clamp(goal.shoulderShift||0,-.55,.55)*95,response);
+    this.shoulderLift=lerp(this.shoulderLift,clamp(goal.shoulderLift||0,-.4,.4)*90,response);
+    this.neckRoll=this.chestLean*.33+this.shoulderTilt;
     this.shoulderBreath=1.9*Math.sin(time*1.92)*settings.breath/60;
     const damping = .53 + settings.damping * .012;
     for (let i=0;i<2;i++) {
@@ -249,10 +292,14 @@ export class Rig {
     return {x:this.origin.x + cos * dx - sin * dy, y:this.origin.y + sin * dx + cos * dy};
   }
 
+  bangs(u,v) {
+    const bangs = ease((v - 208)/530) * ease((780-v)/80) * ease((785-u)/112) * ease((u-385)/145);
+    return bangs*this.fringeMove;
+  }
+
   head(u, v) {
     const p = this.crown(u,v);
-    const bangs = ease((v - 208)/530) * ease((780-v)/80) * ease((785-u)/112) * ease((u-385)/145);
-    p.x += bangs * this.fringeMove;
+    p.x += this.bangs(u,v);
     return p;
   }
 
@@ -261,14 +308,14 @@ export class Rig {
     const dy = this.breath * weight;
     const neck = ease((651-y)/109);
     const arm = ease((Math.abs(x-552)-184)/180);
-    const dx = weight * (this.shift * .83 + this.chestYaw*37 + this.chestLean * 125);
+    const dx = weight * (this.shift * .83 + this.chestYaw*37 + this.chestLean * 125 + this.shoulderShift);
     const roll = this.neckRoll;
     const throat = ease((675-y)/126);
     const chinX = this.chin.x - 552;
     const chinY = this.chin.y - 545;
     const baseY = -dy + this.lift*.73*weight + Math.abs(this.chestYaw)*12*weight;
     const stretch = 1 + this.breath * .0015 * weight - .014 * this.chestYaw**2 * weight;
-    const shoulder = arm * this.shoulderBreath;
+    const shoulder = arm * (this.shoulderBreath+this.shoulderLift);
     return {
       x:552 + (x - 552)*stretch + lerp(dx,chinX,throat*.85),
       y:y + lerp(baseY,chinY,throat*.74) + (x - 552)*lerp(roll*weight,this.roll*.65,throat) - neck*129 + shoulder

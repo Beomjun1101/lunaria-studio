@@ -64,3 +64,33 @@ test('Cache only authorized PNGs within one session and revoke output access imm
   assert.equal(await session.model('/parts/hands/palm.png'),null);
   assert.equal(requests.at(-1),studio+'/logout');
 });
+
+test('Only a complete authorized Lunaria MOC3 response is cached and sent',async()=>{
+  const path='/parts/lunaria.moc3',type='application/octet-stream';
+  const oversized=Buffer.alloc(8*1024*1024+1);
+  oversized.write('MOC3');
+  const replies=[[Buffer.from('MOC3'),'image/png'],[png,type],[oversized,type],[Buffer.from('MOC3'),type]];
+  const {post,get,gate}=fixture(async(url,init)=>{
+    if(url===studio+'/login')return new Response(null,{status:303,headers:{'Set-Cookie':remoteCookie}});
+    if(url===studio+'/logout')return new Response(null,{status:204});
+    assert.equal(url,studio+path);
+    assert.equal(init.headers.cookie,remoteCookie);
+    const [body,mime]=replies.shift();
+    return new Response(body,{headers:{'Content-Type':mime}});
+  });
+  assert.equal((await get(path)).status,401);
+  const cookie=(await post('/login')).headers.get('set-cookie').split(';')[0];
+  const session=gate.sessionOf(new Request(origin,{headers:{cookie}}));
+  assert.equal((await get('/parts/other.moc3',cookie)).status,404);
+  for(let i=0;i<3;i++)assert.equal((await get(path,cookie)).status,503);
+  const file=await get(path,cookie);
+  assert.equal(file.status,200);
+  assert.equal(file.headers.get('content-type'),type);
+  assert.match(file.headers.get('cache-control'),/no-store/);
+  assert.ok(file.headers.get('content-security-policy').includes("'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'"));
+  assert.equal(await file.text(),'MOC3');
+  assert.equal((await session.model(path)).toString(),'MOC3');
+  await post('/logout',cookie);
+  assert.equal(await session.model(path),null);
+  assert.equal((await get(path,cookie)).status,401);
+});

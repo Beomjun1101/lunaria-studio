@@ -91,6 +91,40 @@ test('Invalid hand packets cannot poison the receiver or displace a good sample'
   }
 });
 
+test('Native window controls require local server support, with OBS available independently',async()=>{
+  const nodes={},calls=[];
+  const $=id=>nodes[id]??={addEventListener(){},showModal(){},close(){}};
+  const location={hostname:'127.0.0.1'};
+  let available=false;
+  const connect=runInNewContext('('+connectOutput.toString()+')',{
+    window:{addEventListener(){}},location,fetch:async(path,{method})=>{
+      calls.push([path,method]);
+      if(path.endsWith('/start'))return new Response(null,{status:501});
+      if(available===null)throw Error('offline');
+      return Response.json({desktop:available});
+    }
+  });
+  connect($,()=>{});
+  for(available of [false,true,null,true]){
+    await $('onair').onclick();
+    assert.deepEqual(calls.pop(),['/broadcast/capabilities','POST']);
+    assert.equal($('floating').hidden,!available);
+    assert.equal($('floatingHint').hidden,!available);
+    assert.equal($('localOutput').hidden,false);
+    assert.ok(!$('obs').hidden);
+  }
+  await $('floating').onclick();
+  assert.deepEqual(calls.pop(),['/broadcast/start','POST']);
+  assert.equal($('floating').hidden,true);
+  assert.equal($('floatingHint').hidden,true);
+  location.hostname='example.org';
+  connect($,()=>{});
+  await $('onair').onclick();
+  assert.equal(calls.length,0);
+  assert.equal($('webOutput').hidden,false);
+  assert.equal($('floating').hidden,true);
+});
+
 test('A slow POST keeps only the latest complete frame, and stop drops pending updates',async t=>{
   const nodes={};
   const $=id=>nodes[id]??={classList:{toggle(){}},close(){},addEventListener(){}};

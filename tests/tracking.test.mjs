@@ -37,6 +37,80 @@ test('Uneven capture intervals produce bounded movement and stale frames never r
   assert.ok(Number.isFinite(f.read(85).yaw));
 });
 
+test('At 8–15 Hz fresh hands remain visible from one result to the next',()=>{
+  for(const hz of [8,10,12,15]){
+    const filter=new TrackingFilter();
+    const period=1000/hz;
+    for(let i=0;i<12;i++){
+      const captured=i*period,arrival=captured+125;
+      filter.push({...rest,closedL:.9,hands:[hand(-.5+i*.03,-1),null]},captured,arrival);
+      for(let t=arrival;t<arrival+period;t+=interval)assert.ok(filter.read(t)?.hands[0]);
+      assert.equal(filter.read(arrival).closedL,1);
+      assert.equal(filter.read(arrival+period-.01).hands[0].y,.7);
+      assert.equal(filter.calibrate(arrival),true);
+    }
+    const end=11*period+125;
+    assert.deepEqual(filter.read(end+161).hands,[null,null]);
+    assert.equal(filter.read(end+481),null);
+    filter.push({...rest,hands:[hand(-.2),null]},end+500,end+2200);
+    assert.equal(filter.read(end+2200),null);
+  }
+});
+
+test('At 32 fps, delayed 8–20 Hz head and hand samples keep moving without an extra frame of lag',()=>{
+  for(const [periods,delays] of [[[125],[125]],[[50],[50]],[[50,95,61,125,73],[55,83,72,53,65]]]){
+    for(const speed of [.14,1.1,2.1]){
+      const filter=new TrackingFilter(),frames=[];
+      let capture=0,index=0;
+      for(let t=0;t<=Math.min(3000,900/speed)+delays[0];t+=interval){
+        while(capture+delays[index%delays.length]<=t){
+          const x=capture*speed/1000;
+          filter.push({...rest,yaw:x/1.95,hands:[hand(x),null]},capture,capture+delays[index%delays.length]);
+          capture+=periods[index%periods.length];
+          index++;
+        }
+        if(t<delays[0]+215)continue;
+        const pose=filter.read(t);
+        frames.push([pose.yaw,pose.hands[0].x,t]);
+      }
+      for(const k of [0,1]){
+        // A constant-speed sweep should travel nearly the same distance
+        // on every display tick, including those between measurements.
+        const step=speed*interval/1000;
+        const errors=frames.slice(1).map((f,i)=>(f[k]-frames[i][k])/step-1);
+        const rms=Math.sqrt(errors.reduce((sum,e)=>sum+e*e,0)/errors.length);
+        assert.ok(rms<.34,`speed ${speed}, channel ${k}, RMS step error ${rms}`);
+        const lag=frames.reduce((sum,f)=>sum+f[2]-1000*f[k]/speed,0)/frames.length;
+        assert.ok(lag>=0&&lag<=Math.max(...delays)+5,`average lag ${lag} ms`);
+      }
+    }
+  }
+});
+
+test('Prediction is bounded on a stalled turn, and a measured blink bypasses motion smoothing',()=>{
+  const f=new TrackingFilter();
+  const sample=(x,closedL=0)=>({...rest,eyeMeasured:true,closedL,yaw:x/1.95,hands:[hand(x),null]});
+  f.push(sample(0),0,80);
+  f.push(sample(.4,1),100,180);
+  f.push(sample(.44),125,205);
+  assert.equal(f.read(215).closedL,1);
+  const stalled=f.read(325);
+  assert.ok(stalled.closedL<.05);
+  for(const x of [stalled.yaw,stalled.hands[0].x])assert.ok(x>=.44&&x<.72);
+  f.push(sample(.44),250,330);
+  assert.equal(f.read(390).hands[0].x,.44);
+});
+
+test('Recalibration with shoulders out of view waits for a new neutral pose',()=>{
+  const f=new TrackingFilter();
+  f.push({...rest,shoulders:{roll:.1,shift:0,height:1}},0);
+  f.push({...rest},195);
+  assert.ok(f.calibrate(200));
+  assert.equal(f.read(205).shoulderTilt,undefined);
+  f.push({...rest,shoulders:{roll:.3,shift:.1,height:1}},240);
+  assert.equal(f.read(242).shoulderTilt,0);
+});
+
 test('A frozen camera relaxes expressions first, expires, then reacquires without a position snap',()=>{
   const f=new TrackingFilter();
   f.push({...rest},0);
@@ -161,7 +235,12 @@ test('Partial landmarks leave the other hand and rig usable, then recover withou
   handResult=hands;
   assert.ok(step(9).hands.every(Boolean));
   faceResult=undefined;
-  assert.equal(step(38),null);
+  // A lost face no longer suppresses visible hand landmarks.
+  const covered=step(38);
+  assert.ok(covered.hands.every(Boolean));
+  assert.equal(covered.jaw,0);
+  handResult=undefined;
+  assert.equal(step(39),null);
 });
 
 function mockCamera(t,bitmap=async()=>({close(){}})) {
@@ -174,6 +253,8 @@ function mockCamera(t,bitmap=async()=>({close(){}})) {
     });
   };
   const streams=[],workers=[],sent=[],modes=[];
+  let now=0;
+  install('performance',{now:()=>now});
   const newStream=()=>{
     const track={addEventListener(name,fn){this[name]=fn;},stop(){this.stopped=true;}};
     const stream={track,getTracks:()=>[track],getVideoTracks:()=>[track]};
@@ -182,7 +263,7 @@ function mockCamera(t,bitmap=async()=>({close(){}})) {
   };
   const video={
     play:async()=>{},readyState:3,currentTime:0,
-    requestVideoFrameCallback(fn){this.next=fn;return 1;},
+    requestVideoFrameCallback(fn){this.next=(time,meta)=>{now=time;fn(time,meta);};return 1;},
     cancelVideoFrameCallback(){this.next=null;}
   };
   class Worker {
@@ -210,6 +291,8 @@ test('Camera only submits fresh frames and releases the pending video callback o
   video.next(40); // old frame is still processing
   worker.onmessage({data:{type:'pose',time:10,pose:rest}});
   assert.ok(camera.read(42));
+  await Promise.resolve();
+  assert.deepEqual(sent,[10,40]);
   video.currentTime=.06;
   video.next(70);
   await Promise.resolve();
@@ -218,13 +301,55 @@ test('Camera only submits fresh frames and releases the pending video callback o
   video.next(102); // a duplicate result must not unlock the busy worker
   await Promise.resolve();
   worker.onmessage({data:{type:'pose',time:70,pose:rest}});
+  assert.deepEqual(sent,[10,40]);
+  worker.onmessage({data:{type:'pose',time:40,pose:rest}});
+  await Promise.resolve();
+  worker.onmessage({data:{type:'pose',time:102,pose:rest}});
   video.readyState=1;
   assert.equal(camera.read(620),null);
-  assert.deepEqual(sent,[10,70]);
+  assert.deepEqual(sent,[10,40,102]);
   camera.stop();
   assert.equal(video.next,null);
   assert.ok(streams[0].track.stopped&&worker.terminated&&!camera.active);
   assert.deepEqual(modes,['starting','loading','live','looking','off']);
+});
+
+test('A busy worker samples just the newest frame, skipping duplicates and stale responses',async t=>{
+  const copies=[];
+  const {camera,video,workers,sent}=mockCamera(t,async source=>{
+    copies.push(source.currentTime);
+    return {close(){}};
+  });
+  await camera.start();
+  const [worker]=workers;
+  worker.onmessage({data:{type:'ready'}});
+  for(let i=1;i<=6;i++){
+    video.currentTime=i/32;
+    video.next(i*interval,{mediaTime:video.currentTime});
+    await Promise.resolve();
+  }
+  assert.deepEqual(copies,[1/32]);
+  const nodes={hands:[]};
+  worker.onmessage({data:{type:'pose',time:interval,pose:Object.freeze({...rest,nodes})}});
+  await Promise.resolve();
+  assert.equal(camera.nodes(6*interval),nodes);
+  assert.ok(!('nodes' in camera.read(6*interval)));
+  assert.deepEqual(copies,[1/32,6/32]);
+  assert.deepEqual(sent,[interval,6*interval]);
+  video.currentTime=6.1/32;
+  video.next(7*interval,{mediaTime:6/32});
+  worker.onmessage({data:{type:'pose',time:6*interval,pose:rest}});
+  await Promise.resolve();
+  assert.equal(copies.length,2);
+  video.currentTime=8/32;
+  video.next(8*interval,{mediaTime:8/32});
+  await Promise.resolve();
+  video.currentTime=9/32;
+  video.next(9*interval,{mediaTime:9/32});
+  camera.stop();
+  worker.onmessage({data:{type:'pose',time:8*interval,pose:rest}});
+  await Promise.resolve();
+  assert.deepEqual(copies,[1/32,6/32,8/32]);
 });
 
 test('A late permission result, pending bitmap and old worker cannot affect the new session',async t=>{

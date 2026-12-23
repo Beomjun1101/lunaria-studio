@@ -1,10 +1,12 @@
 import {connectOutput} from './output-control.js';
 import {FPS,FrameClock} from './clock.js';
-import {Rig, clamp, demo, rest, express} from './physics.js';
-import {createModel} from './render.js';
+import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
+import {createModel,projection} from './render.js';
 import {gestureDemo} from './hands.js';
 import {setupVoice} from './voice.js';
 import {createCamera} from './camera.js';
+import {createJointMonitor} from './joints.js';
+import {createAlignment} from './alignment.js';
 
 const $ = id=>document.getElementById(id);
 const stage = $('stage'), avatar = $('avatar');
@@ -34,6 +36,7 @@ function icon(name) {
 }
 document.querySelectorAll('[data-icon]').forEach(node=>node.outerHTML=icon(node.dataset.icon));
 const rig = new Rig();
+const mixer = new ExpressionMixer();
 const view = {zoom:1,x:0,y:0};
 const cursor = {x:0,y:0};
 const settings = {};
@@ -42,10 +45,33 @@ let tracking = 'off', toastTimer, drag, uiTimer;
 let shakeStart = -10;
 let model,handStyle='',manualHands;
 const handles = new Map();
-const voice=setupVoice($,toast);
+// Check browser support without opening a camera, microphone or audio context.
+// A missing API should leave the other tools and the offline demo usable.
+const policy=document.permissionsPolicy??document.featurePolicy;
+const media=typeof navigator.mediaDevices?.getUserMedia==='function';
+const canCamera=media && policy?.allowsFeature?.('camera')!==false;
+const canVoice=media && policy?.allowsFeature?.('microphone')!==false &&
+  typeof window.Audio==='function' && typeof window.AudioContext==='function' &&
+  typeof window.AudioWorkletNode==='function' && 'audioWorklet' in window.AudioContext.prototype;
+const canSave=typeof URL.createObjectURL==='function' && typeof URL.revokeObjectURL==='function';
+const canRecord=canSave && typeof window.MediaRecorder==='function' && typeof avatar.captureStream==='function';
+$('webcam').hidden=$('status').hidden=$('gestureHint').hidden=!canCamera;
+$('hands').parentElement.hidden=$('reach').parentElement.hidden=!canCamera;
+$('microphone').hidden=$('tabs').querySelector('[data-tab="voice"]').hidden=!canVoice;
+$('webcam').parentElement.hidden=!canCamera&&!canVoice;
+$('paired').parentElement.hidden=!canCamera||!canVoice;
+$('record').hidden=!canRecord;
+$('record').parentElement.hidden=!canRecord && $('paired').parentElement.hidden;
+$('capture').hidden=!canSave || typeof avatar.toBlob!=='function';
+$('expand').hidden=document.fullscreenEnabled===false || typeof stage.requestFullscreen!=='function' ||
+  typeof document.exitFullscreen!=='function';
+$('onair').hidden=typeof $('broadcast').showModal!=='function';
+$('alignOpen').hidden=!canCamera || typeof $('alignDialog').showModal!=='function';
+if(!canRecord)$('voice').querySelector('.hint').textContent='울림을 막으려면 이어폰을 착용하세요.';
+const voice=canVoice?setupVoice($,toast):null;
 const output=connectOutput($,toast,syncClock);
-$('hands').onchange=()=>{settings.hands=$('hands').checked;};
-$('hands').onchange();
+$('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;};
+$('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
   for(const tab of $('tabs').children) {
     tab.setAttribute('aria-pressed',tab===b);
@@ -53,6 +79,7 @@ for(const b of $('tabs').children) b.onclick=()=>{
   }
 };
 function setHand(style) {
+  if(style && alignment.active)alignment.close();
   handStyle=style;
   handles.clear();
   manualHands = style==='manual' ? gestureDemo('both',0).map((hand,i)=>({
@@ -71,9 +98,8 @@ $('manual').onclick=()=>{paused=false;setHand(manualHands?'':'manual');modeButto
 
 function worldPosition(e) {
   const {left,top,width:w,height:h}=avatar.getBoundingClientRect();
-  const scale=Math.min(w/1086,h/1525)*view.zoom;
-  return {x:(e.clientX-left-w*.5-view.x*w)/scale+552,
-    y:(e.clientY-top-h-(view.y+settings.position/100)*h-Math.max(0,scale*1525-h)*.925)/scale+1440};
+  const {x,y,scale}=projection(w,h,view,settings);
+  return {x:(e.clientX-left-x)/scale,y:(e.clientY-top-y)/scale};
 }
 
 function toast(text) {
@@ -90,19 +116,38 @@ function setButton(id,symbol,text) {
 function modeButton() {
   $('mode').classList.toggle('live', tracking === 'live');
   if (tracking === 'live') setButton('mode','pause','얼굴 추적 중');
+  else if (tracking === 'arms') setButton('mode','stop','팔과 손 추적 중');
   else if (tracking === 'looking') setButton('mode','stop','얼굴 찾는 중');
+  else if (tracking !== 'off') setButton('mode','stop','웹캠 연결 중');
   else setButton('mode',paused?'play':'pause',paused?'데모 재생':'데모 재생 중');
   $('mode').title = tracking === 'off' ? '데모 재생 또는 일시 정지' : '웹캠 연결 해제';
 }
 
+const updateJoints=createJointMonitor($,$('input'));
+const alignment=createAlignment($,()=>{
+  setHand('');
+  $('hands').checked=true;
+  $('hands').onchange();
+});
+$('hands').onchange=()=>{
+  if(handStyle)setHand('');
+  settings.hands=$('hands').checked;
+  if(!settings.hands && alignment.active)alignment.close();
+};
+$('hands').onchange();
 const camera = createCamera($('input'),(state,message)=>{
   const connected = state !== 'off';
   tracking = state;
+  if(!connected){
+    alignment.close();
+    updateJoints(null,false);
+  }
   $('webcam').classList.toggle('active',connected);
   const status = {
     off:'카메라 영상은 이 기기에서만 처리돼요.',
     starting:'브라우저에서 카메라 사용을 허용해 주세요.',
-    loading:'얼굴 추적 모델을 불러오고 있어요.',
+    loading:'얼굴·팔·손 추적 모델을 불러오고 있어요.',
+    arms:'팔과 손을 따라가고 있어요. 얼굴이 보이면 표정 추적도 다시 시작해요.',
     looking:'얼굴이 카메라 중앙에 오도록 맞춰 주세요.',
     live:'표정과 고개 움직임을 따라가고 있어요.'
   };
@@ -116,11 +161,11 @@ const camera = createCamera($('input'),(state,message)=>{
 
 $('webcam').onclick = () => {
   if (camera.active) {
-    if ($('paired').checked) voice.stop();
+    if ($('paired').checked) voice?.stop();
     return camera.stop();
   }
   setHand('');
-  if ($('paired').checked) voice.start();
+  if ($('paired').checked) voice?.start();
   selectPose('natural');
   shakeStart = -10;
   paused = false;
@@ -143,7 +188,7 @@ function shutdown() {
   output.stop();
   stopRecording();
   camera.stop();
-  voice.stop();
+  voice?.stop();
 }
 window.addEventListener('pagehide',shutdown);
 window.addEventListener('pageshow',e=>{if(e.persisted) location.reload();});
@@ -163,7 +208,7 @@ async function verifySession() {
 setInterval(verifySession,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) verifySession();});
 
-const inputs = [...document.querySelectorAll('input[type=range]:not(#pitch)')];
+const inputs = [...document.querySelectorAll('input[type=range]:not(#pitch):not(#alignOpacity)')];
 function sync(input) {
   input.style.setProperty('--progress',((input.value-input.min)/(input.max-input.min)*100)+'%');
   input.previousElementSibling.value = input.value+'%';
@@ -196,6 +241,7 @@ function fit() {
   zoom(1);
   view.x = view.y = 0;
 }
+$('studioCloseup').onchange=fit;
 $('fit').onclick = $('percent').onclick = fit;
 $('plus').onclick = ()=>zoom(view.zoom+.1);
 $('minus').onclick = ()=>zoom(view.zoom-.1);
@@ -247,9 +293,12 @@ $('reset').onclick = ()=>{
   selectPose('natural');
   shakeStart = -10;
   setHand('');
+  $('wideArms').checked=false;
+  $('wideArms').onchange();
   $('hands').checked=true;
   $('hands').onchange();
-  voice.reset();
+  $('studioCloseup').checked=false;
+  voice?.reset();
   scene('sky');
   fit();
   toast('기본 설정으로 돌아왔어요.');
@@ -273,7 +322,7 @@ $('expand').onclick = async ()=>{
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
     else await stage.requestFullscreen();
-  } catch { $('panel').click(); }
+  } catch { toast('브라우저에서 전체 화면을 열 수 없어요.'); }
 };
 
 function resize(full=false) {
@@ -282,7 +331,8 @@ function resize(full=false) {
   const w=Math.max(1,Math.round(stage.clientWidth*ratio)),h=Math.max(1,Math.round(stage.clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
-new ResizeObserver(resize).observe(stage);
+if(typeof ResizeObserver==='function')new ResizeObserver(resize).observe(stage);
+else window.addEventListener('resize',resize);
 
 const sky = new Image();
 sky.src='studio/twilight.png';
@@ -339,13 +389,14 @@ function stopRecording(){
 }
 $('record').onclick=()=>{
   if(recording) return stopRecording();
-  if(!model || !window.MediaRecorder || !avatar.captureStream) return toast('이 브라우저에서는 녹화를 지원하지 않아요.');
+  if(!model || !canRecord)return;
   const canvas=captureCanvas();
   const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
-  const stream=canvas.captureStream(manual?0:FPS);
-  const track=voice.track();
-  if(track)stream.addTrack(track.clone());
+  let stream;
   try {
+    stream=canvas.captureStream(manual?0:FPS);
+    const track=voice?.track();
+    if(track)stream.addTrack(track.clone());
     const recorder=new MediaRecorder(stream);
     const chunks=[];
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
@@ -366,7 +417,7 @@ $('record').onclick=()=>{
     $('record').textContent='■ 저장';
     toast(track?'변조된 음성 포함 · 최대 5분':'무음 녹화 · 최대 5분');
   } catch {
-    stream.getTracks().forEach(t=>t.stop());
+    stream?.getTracks().forEach(t=>t.stop());
     toast('녹화를 시작하지 못했어요.');
   }
 };
@@ -381,7 +432,9 @@ function renderFrame(now) {
   if(backgroundClock&&!output.active&&!recording)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
-  const live = camera.read(now);
+  const live=alignment.correct(camera.read(now),settings.reach);
+  const nodes=camera.nodes(now);
+  updateJoints(nodes,camera.active);
   const pose = camera.active ? {...(live || rest)} : demo(time,cursor);
   const elapsed = time - shakeStart;
   if (elapsed < 2.6) {
@@ -399,13 +452,16 @@ function renderFrame(now) {
     pose[key] = clamp(pose[key]*expression);
   }
   if (paused) Object.assign(pose,rest);
-  const hands=manualHands || (handStyle?gestureDemo(handStyle,time):live?.hands) || [];
-  const status=handStyle ? '동작 미리보기 중' : !settings.hands?'손 추적 꺼짐' : camera.active ?
-    '감지된 손 '+hands.filter(Boolean).length+'개 · 양손을 화면 안에 보여 주세요.' :
-    '머리 위와 양옆에 여유가 있게 카메라를 맞춰 주세요.';
+  const hands=manualHands || (handStyle?gestureDemo(handStyle,time):settings.hands&&live?.hands) || [];
+  const status=handStyle ? '동작 미리보기 중 · 같은 버튼을 다시 누르면 웹캠으로 돌아가요.' :
+    !settings.hands?'손 추적이 꺼져 있어요.' : !camera.active ?
+    '웹캠을 연결하면 관절 위치를 확인할 수 있어요.' :
+    hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
-  const goal=express(pose,selected);
+  $('handStatus').hidden=!canCamera && !handStyle;
+  const goal=mixer.sample(pose,selected,dt);
   delete goal.hands;
+  delete goal.nodes;
   const motion=handStyle?{...settings,hands:true}:settings;
   rig.step(goal,dt,time,motion,hands);
   output.send(goal,time,motion,hands,frameClock.stamp);
@@ -414,7 +470,12 @@ function renderFrame(now) {
       model.budget.update(dt);
       resize();
     }
+    view.broadcast=document.body.classList.contains('only') ||
+      (!$('studioCloseup').checked && !alignment.active && !manualHands);
     model.render(rig,view);
+    // Camera pixels and joint handles are local preview layers. The shot
+    // and recording paths below read only the separate avatar canvas.
+    alignment.draw(nodes,rig,view);
   }
   if(recording){
     recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
@@ -424,7 +485,7 @@ function renderFrame(now) {
 }
 let backgroundClock;
 function syncClock(){
-  if(document.hidden && (output.active || recording) && model && !backgroundClock){
+  if(document.hidden && (output.active || recording) && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;
     worker.onmessage=()=>{if(backgroundClock===worker)renderFrame(performance.now());};

@@ -5,6 +5,8 @@ import {FrameClock,PoseStream} from './clock.js';
 const canvas=document.querySelector('canvas');
 const model=await createModel(canvas);
 const rig=new Rig();
+const desktop=location.hash==='#desktop';
+const view={x:0,y:0,zoom:1,desktop,broadcast:!desktop};
 let reported=false,pending;
 const stream=new PoseStream();
 const clock=new FrameClock();
@@ -21,7 +23,7 @@ function draw(now){
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   const {goal,time,settings,hands}=current;
   rig.step(goal,clock.seconds,time,settings,hands);
-  model.render(rig,{x:0,y:0,zoom:1});
+  model.render(rig,view);
   if(!reported){
     reported=true;
     fetch('ready',{cache:'no-store'}).catch(()=>{});

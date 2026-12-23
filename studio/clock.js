@@ -69,6 +69,8 @@ function wrist(a,b,t){
 const number=value=>Number.isFinite(value)&&Math.abs(value)<=1e5;
 function validHand(hand){
   if(hand===null)return true;
+  const guide=['elbowX','elbowY','shoulderX','shoulderY','elbowConfidence'];
+  if(hand?.elbowConfidence!=null&&!guide.every(k=>number(hand[k])))return false;
   return !!hand && handSprites.includes(hand.style) && hand.style!=='sleeve'
     && ['x','y','angle','spread','facing'].every(k=>number(hand[k]))
     && ['worldX','worldY','size','confidence'].every(k=>hand[k]==null||number(hand[k]))
@@ -83,7 +85,7 @@ export function validFrame(frame){
     && (frame.stamp===undefined || Number.isFinite(frame.stamp))
     && record(frame.goal) && Object.values(frame.goal).every(number)
     && record(frame.settings) && Object.entries(frame.settings).every(([key,n])=>
-      key==='hands'?typeof n==='boolean':number(n)&&n>=-100&&n<=100)
+      (key==='hands'||key==='wideArms')?typeof n==='boolean':number(n)&&n>=-100&&n<=100)
     && Array.isArray(frame.hands)&&frame.hands.length<=2&&frame.hands.every(validHand);
 }
 

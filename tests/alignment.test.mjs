@@ -1,0 +1,212 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {correctMotion,createAlignment,jointFrame} from '../studio/alignment.js';
+import {Rig,rest} from '../studio/physics.js';
+import {gestureDemo} from '../studio/hands.js';
+
+const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} vs ${b}`);
+const view={x:.05,y:0,zoom:1};
+function sample(aspect=4/3){
+  const rig=new Rig();
+  const hands=gestureDemo('both',0);
+  for(let i=0;i<32;i++)rig.step(rest,1/32,i/32,{},hands);
+  const nodes={aspect,reference:{x:.5,y:.34,width:.22},eyes:[],arms:[],hands:[]};
+  for(const side of [-1,1]){
+    const x=.5-side*.31;
+    nodes.eyes.push({x:.5-side*.05,y:.34});
+    nodes.arms.push({shoulder:{x:.5-side*.19,y:.52},elbow:{x:x+side*.06,y:.8},wrist:{x,y:.49}});
+    nodes.hands.push(Array.from({length:21},(_,i)=>({x,y:.48-i/52})));
+  }
+  return {nodes,rig,hands};
+}
+
+test('Both sets of 48 points match camera aspect, mirrored wrist and exact hand mesh',()=>{
+  for(const aspect of [4/3,16/9,9/16]){
+    const {nodes,rig}=sample(aspect);
+    const f=jointFrame(nodes,rig,960,680);
+    near(f.w/f.h,aspect);
+    near(f.left*2+f.w,960);
+    near(f.top*2+f.h,680);
+    assert.equal(Object.keys(f.source).length,48);
+    assert.deepEqual(Object.keys(f.source),Object.keys(f.target));
+    near((f.target['0eye'].x+f.target['1eye'].x)/2,480);
+    near((f.target['0eye'].y+f.target['1eye'].y)/2,f.top+.34*f.h);
+    for(const i of [0,1]){
+      near(f.source[i+'wrist'].x,f.left+f.w*(1-nodes.hands[i][0].x));
+      near(f.source[i+'wrist'].y,f.top+f.h*.48);
+      const points=rig.arms[i].landmarks();
+      for(let n=1;n<=20;n++){
+        near(f.target[i+String(n)].x,f.x+points[n].x*f.scale);
+        near(f.target[i+String(n)].y,f.y+points[n].y*f.scale);
+      }
+    }
+  }
+});
+
+test('Shoulders register the preview after a depth change when no face is available',()=>{
+  const {nodes,rig}=sample();
+  nodes.eyes=null;
+  nodes.reference={x:.85,y:.17,width:.45};
+  nodes.arms[0].shoulder={x:.54,y:.51};
+  nodes.arms[1].shoulder={x:.38,y:.51};
+  const f=jointFrame(nodes,rig,960,680);
+  near(f.scale,.16*f.w/(rig.arms[1].shoulder.x-rig.arms[0].shoulder.x));
+  for(const id of ['0shoulder','1shoulder']){
+    near(f.source[id].x,f.target[id].x);
+    assert.ok(Math.abs(f.source[id].y-f.target[id].y)<.1);
+  }
+  near(f.source['0shoulder'].y+f.source['1shoulder'].y,
+    f.target['0shoulder'].y+f.target['1shoulder'].y);
+});
+
+test('Lost hands fall back to pose wrists without stale finger targets or nonfinite fits',()=>{
+  const {nodes,rig}=sample();
+  nodes.hands[0]=null;
+  nodes.arms[1].shoulder.x=NaN;
+  const f=jointFrame(nodes,rig,960,680);
+  near(f.scale,nodes.reference.width*f.w/354);
+  near(f.source['0wrist'].y,f.top+.49*f.h);
+  assert.equal(f.target['01'],undefined);
+  assert.equal(f.source['1shoulder'],undefined);
+  assert.ok(f.target['120']);
+  assert.equal(jointFrame(null,rig,960,680),null);
+  for(const aspect of [0,NaN,Infinity])assert.equal(jointFrame({...nodes,aspect},rig,960,680),null);
+  nodes.reference.width=0;
+  assert.equal(jointFrame(nodes,rig,960,680),null);
+});
+
+test('Motion correction is reach-independent, bounded and leaves detector samples untouched',()=>{
+  const hand={...gestureDemo('both',0)[0],extended:[.5,.5,.5,.5,.5],angle:0,
+    shoulderX:-1,shoulderY:1,elbowX:-1.2,elbowY:2};
+  const live={...rest,hands:[hand,null]};
+  const before=structuredClone(live);
+  assert.equal(correctMotion(live,{}),live);
+  for(const reach of [30,70,100]){
+    const out=correctMotion(live,{'0wrist':{x:30,y:20},'0elbow':{x:-22,y:-30},
+      '0shoulder':{x:4,y:10},'0eye':{x:0,y:100},'08':{x:0,y:-17},'020':{x:0,y:190}},reach);
+    const unit=354*reach/70,adjusted=out.hands[0];
+    near((adjusted.x-hand.x)*unit,30);
+    near((adjusted.y-hand.y)*unit,20);
+    near((adjusted.elbowX-hand.elbowX)*unit,-22);
+    near((adjusted.shoulderY-hand.shoulderY)*unit,10);
+    assert.equal(out.hands[1],null);
+    assert.equal(out.roll,-1);
+    assert.equal(out.y,1);
+    assert.deepEqual(adjusted.extended,[.5,.7,.5,.5,0]);
+    assert.deepEqual(live,before);
+  }
+});
+
+// Follow the lifetime of camera pixels through every offscreen canvas.
+// No browser, media device, local model or network connection is needed.
+function setup(t){
+  function element(){
+    const listeners={};
+    return {addEventListener(name,fn){listeners[name]=fn;},
+      emit(name){this['on'+name]?.();listeners[name]?.();},
+      setAttribute(k,v){this[k]=v;}};
+  }
+  const layers=[];
+  function canvas(){
+    const obj={...element(),width:960,height:680,raw:false,images:0,
+      getBoundingClientRect:()=>({left:47,top:12,width:480,height:340}),setPointerCapture(){}};
+    const ctx=new Proxy({canvas:obj,clearRect(){obj.raw=false;},fillRect(){obj.raw=false;},
+      drawImage(src){
+        if(src.unavailable)throw Error('Camera stopped');
+        obj.raw||=src.raw;
+        obj.images++;
+      }},{get:(obj,key)=>obj[key]??(()=>{})});
+    obj.getContext=()=>ctx;
+    layers.push(obj);
+    return obj;
+  }
+  const doc={...element(),createElement:canvas,body:{classList:{contains:()=>false}}};
+  const prior=globalThis.document;
+  globalThis.document=doc;
+  t.after(()=>{if(prior)globalThis.document=prior;else delete globalThis.document;});
+  const ids={avatar:canvas(),alignMap:canvas(),alignedPreview:canvas(),
+    input:{...element(),raw:true,readyState:2},alignOpacity:{...element(),value:54},
+    alignDialog:{...element(),showModal(){this.open=true;},close(){this.open=false;this.emit('close');}}};
+  const $=id=>ids[id]??=element();
+  ids.alignedPreview.hidden=true;
+  const align=createAlignment($,()=>{});
+  const {nodes,rig,hands}=sample();
+  const draw=()=>align.draw(nodes,rig,view);
+  const preview=value=>{$('overlayCamera').checked=value;$('overlayCamera').emit('change');};
+  const drag=(side,dx,dy)=>{
+    const f=jointFrame(nodes,rig,960,680);
+    const p=f[side]['0wrist'];
+    const at=(x,y)=>({clientX:47+x/2,clientY:12+y/2,pointerId:1});
+    const map=$('alignMap');
+    map.onpointerdown(at(p.x,p.y));
+    map.onpointermove(at(p.x+dx*f.scale,p.y+dy*f.scale));
+    map.onlostpointercapture();
+  };
+  return {$,doc,align,draw,preview,drag,live:{...rest,hands},
+    cleared:()=>layers.every(layer=>!layer.raw)};
+}
+
+test('Drag edits on a scaled canvas freeze the frame and commit only on Apply',t=>{
+  const {draw,$,live,align,drag,cleared}=setup(t);
+  $('alignOpen').emit('click');
+  draw();
+  drag('source',14,-8);
+  const paints=$('alignMap').images;
+  draw();
+  assert.equal($('alignMap').images,paints);
+  assert.equal(align.correct(live,70),live);
+  $('alignTarget').emit('click');
+  drag('target',16,19);
+  $('alignApply').emit('click');
+  assert.ok(cleared());
+  const changed=align.correct(live,70);
+  near((changed.hands[0].x-live.hands[0].x)*354,30);
+  near((changed.hands[0].y-live.hands[0].y)*354,11);
+  $('alignOpen').emit('click');
+  draw();
+  drag('source',20,0);
+  $('alignClose').emit('click');
+  assert.deepEqual(align.correct(live,70),changed);
+  $('reset').emit('click');
+  assert.equal(align.correct(live,70),live);
+});
+
+test('Preview never paints into the avatar and erases camera layers on exit or broadcast',t=>{
+  const {draw,$,doc,preview,cleared,align}=setup(t);
+  draw();
+  assert.ok(cleared());
+  for(const stop of [()=>preview(false),()=>$('input').emit('emptied'),()=>doc.emit('fullscreenchange'),
+    ()=>{doc.hidden=true;doc.emit('visibilitychange');doc.hidden=false;},
+    ...['only','logout','panel','onair','reset'].map(id=>()=>$(id).emit('click'))]){
+    preview(true);
+    draw();
+    assert.ok($('alignedPreview').raw);
+    assert.equal($('avatar').raw,false);
+    assert.equal($('avatar').images,0);
+    stop();
+    assert.equal(align.active,false);
+    assert.ok($('alignedPreview').hidden);
+    assert.ok(cleared());
+  }
+});
+
+test('Missing video and mid-draw disconnects cannot repaint old pixels via the opacity slider',t=>{
+  const {draw,$,preview,cleared}=setup(t);
+  preview(true);
+  $('alignOpen').emit('click');
+  draw();
+  assert.ok($('alignMap').raw);
+  $('alignFreeze').emit('click');
+  $('input').readyState=1;
+  draw();
+  $('alignOpacity').emit('input');
+  $('alignTarget').emit('click');
+  assert.ok(cleared());
+  $('input').readyState=2;
+  draw();
+  assert.ok($('alignMap').raw);
+  $('input').unavailable=true;
+  draw();
+  $('alignOpacity').emit('input');
+  assert.ok(cleared());
+});

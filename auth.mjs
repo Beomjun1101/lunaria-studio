@@ -7,22 +7,27 @@ const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const modelFiles=new Set(Object.values(paths).map(path=>'/parts/'+path+'.png'));
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const ttl=7200;
-const maxPNG=8*1024*1024;
-async function readPNG(response) {
+async function readPart(response,isMoc) {
   const chunks=[];
   let size=0;
   for await(const chunk of response.body) {
     size+=chunk.byteLength;
-    if(size>maxPNG)throw Error('Model part too large');
+    if(size>maxPart)throw Error('Model part too large');
     chunks.push(chunk);
   }
   const data=Buffer.concat(chunks,size);
-  if(data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Unexpected model format');
+  if(isMoc ? !validMoc(data) : data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a')throw Error('Unexpected model format');
   return data;
+}
+export const mocPath='/parts/lunaria.moc3';
+const maxPart=8*1024*1024;
+export function validMoc(data){
+  return data instanceof Uint8Array && data.byteLength>=4 && data.byteLength<=maxPart &&
+    data[0]===77 && data[1]===79 && data[2]===67 && data[3]===51;
 }
 const policy={
   'Cache-Control':'private, no-store, max-age=0',
-  'Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
+  'Content-Security-Policy':"default-src 'none'; script-src 'self' 'wasm-unsafe-eval' 'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'; connect-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'",
   'Permissions-Policy':'camera=(self), microphone=(self), geolocation=(), payment=(), usb=(), display-capture=()',
   'Cross-Origin-Resource-Policy':'same-origin',
   'Cross-Origin-Opener-Policy':'same-origin',
@@ -32,7 +37,7 @@ const policy={
   'Vary':'Cookie'
 };
 
-const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png',task:'application/octet-stream',wasm:'application/wasm'};
+const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png',moc3:'application/octet-stream',task:'application/octet-stream',wasm:'application/wasm'};
 
 const page = error=>`<!doctype html>
 <html lang="ko"><head>
@@ -101,16 +106,17 @@ export function createGate(origin,transport=fetch) {
     const session={upstream:secret,expires:Date.now()+ttl*1000,buffers,
       timer:setTimeout(()=>revoke(id),ttl*1000).unref()};
     session.model=async path=>{
-      if(!modelFiles.has(path)||!sessions.has(id)||session.expires<=Date.now())return null;
+      const isMoc=path===mocPath;
+      if((!isMoc&&!modelFiles.has(path))||!sessions.has(id)||session.expires<=Date.now())return null;
       if(!buffers.has(path)){
         const promise=remote(path,'GET',null,secret).then(async r=>{
           if(r.status===401)revoke(id);
-          if(r.status!==200 || r.headers.get('content-type')?.split(';')[0]!=='image/png' ||
-             Number(r.headers.get('content-length'))>maxPNG){
+          if(r.status!==200 || r.headers.get('content-type')?.split(';')[0]!==(isMoc?types.moc3:types.png) ||
+             Number(r.headers.get('content-length'))>maxPart){
             await r.body?.cancel();
             throw Error('Model unavailable');
           }
-          return readPNG(r);
+          return readPart(r,isMoc);
         }).catch(error=>{buffers.delete(path);throw error;});
         buffers.set(path,promise);
       }
@@ -152,6 +158,7 @@ export function createGate(origin,transport=fetch) {
       if(!session&&!publicFile)return path==='/'?respond(200,page(''),types.html):respond(401);
       if(path==='/session')return respond(204);
       const asset=path==='/'?'/index.html':path;
+      if(asset.endsWith('.moc3')&&asset!==mocPath)return respond(404);
       const data=asset.startsWith('/parts/')?await session.model(asset):await load(asset);
       return data==null?respond(404):respond(200,data,types[asset.split('.').pop()]);
     }catch{

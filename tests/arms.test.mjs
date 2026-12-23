@@ -26,7 +26,29 @@ test('Wrist lifts, folds and drops without crossing the elbow or flipping a slee
         }
       }
       assert.equal(arm.raise,0);
-      assert.ok(arm.wrist.y>1800);
+      assert.ok(Math.abs(arm.wrist.y-1085)<1);
+      assert.equal(arm.style,'back');
+      assert.ok(arm.landmarks().every(p=>p.y<1320));
+    }
+  }
+});
+
+test('Both relaxed hands are visible inside the crop on startup and with tracking disabled',()=>{
+  for(const side of [-1,1]){
+    const arm=new Arm(side);
+    for(let i=0;i<48;i++){
+      arm.step(i?gestureDemo('both',i/32)[side>0?1:0]:null,1/32,{hands:false},origin);
+      arm.joints({x:side===1?860:247,y:812});
+      assert.equal(arm.raise,0);
+      const layers=[];
+      arm.draw(key=>layers.push(key));
+      assert.deepEqual(layers,['back','sleeve']);
+      const points=arm.landmarks();
+      assert.equal(points.length,21);
+      assert.ok((arm.elbow.x-arm.wrist.x)*side>150);
+      assert.ok((arm.wrist.x-points[12].x)*side>130);
+      assert.ok(points[12].y>arm.wrist.y+130);
+      assert.ok(points.every(p=>p.y<1320&&(p.x-552)*side>15));
     }
   }
 });

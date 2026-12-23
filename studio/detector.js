@@ -1,5 +1,6 @@
 import {measureHand} from './hands.js';
 import {HandTracker} from './hand-tracker.js';
+import {Eyelids} from './eyelids.js';
 
 const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
 
@@ -10,7 +11,7 @@ export function faceReference(points,aspect,previous,dt) {
   const a=points[454], b=points[234];
   const eyes=[points[33],points[133],points[362],points[263]];
   if (!validXY(a) || !validXY(b) || !eyes.every(validXY)) return null;
-  const width=Math.max(.1,Math.hypot(a.x-b.x,(a.y-b.y)/aspect,(a.z-b.z)||0));
+  const width=Math.max(.055,Math.hypot(a.x-b.x,(a.y-b.y)/aspect,(a.z-b.z)||0));
   if (!Number.isFinite(width)) return null;
   const blend=previous && dt<500 ? 1-Math.exp(-Math.max(0,dt)/170) : 1;
   return {
@@ -20,74 +21,286 @@ export function faceReference(points,aspect,previous,dt) {
   };
 }
 
-export async function prepare() {
-  const {FaceLandmarker,HandLandmarker,FilesetResolver} = await import('../runtime/vision_bundle.mjs');
-  const root = new URL('../runtime/',import.meta.url);
-  const files = await FilesetResolver.forVisionTasks(new URL('wasm',root).href);
-  const faceModel = await FaceLandmarker.createFromOptions(files,{
-    baseOptions:{modelAssetPath:new URL('face_landmarker.task',root).href,delegate:'CPU'},
-    runningMode:'VIDEO', numFaces:1, outputFaceBlendshapes:true,
-    outputFacialTransformationMatrixes:true, minTrackingConfidence:.5
+const clamp01=x=>Math.max(0,Math.min(1,x));
+const confidence=p=>validXY(p)?clamp01(Math.min(p.visibility??1,p.presence??1)):0;
+const mean=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+const distance=(a,b,aspect)=>Math.hypot(a.x-b.x,(a.y-b.y)/aspect);
+const relative=(p,ref,aspect)=>({
+  x:(ref.x-p.x)/ref.width,y:(p.y-ref.y)/(ref.width*aspect)
+});
+
+// Pose indices are anatomical. Image coordinates stay unmirrored until
+// projection. The avatar's left arm is the user's left in a selfie preview.
+function bodyNodes(points,age){
+  const weight=clamp01((165-age)/100);
+  function node(i,threshold=.45){
+    const p=points?.[i],score=confidence(p)*weight;
+    if(!(score>=threshold)||p.x<-.05||p.x>1.05||p.y<-.05||p.y>1.05)return null;
+    return {x:p.x,y:p.y,confidence:score};
+  }
+  return [0,1].map(i=>{
+    const shoulder=node(11+i),elbow=node(13+i),wrist=node(15+i,.38);
+    const index=node(19+i,.4),pinky=node(17+i,.4);
+    if(!shoulder&&!elbow&&!wrist)return null;
+    return {shoulder,elbow,wrist,tip:index&&pinky?mean(index,pinky):index||pinky};
   });
+}
+
+function bodyReference(points,arms,aspect,previous){
+  const a=arms[0]?.shoulder,b=arms[1]?.shoulder;
+  if(!a||!b)return null;
+  const span=distance(a,b,aspect);
+  if(span<.055||a.x-b.x<.035)return null;
+  const center=mean(a,b);
+  const eyes=confidence(points[2])>.55&&confidence(points[5])>.55?mean(points[2],points[5]):null;
+  const anchor=eyes??{x:center.x,y:center.y-span*aspect*.52};
+  const width=Math.max(.045,span*.43);
+  // A hand can cover the face while the upper body stays visible.
+  // Stay on the same scale as the last face when switching references.
+  if(!previous || width<previous.width*.45 || width>previous.width*2.2)
+    return {...anchor,width};
+  return {x:previous.x*.72+anchor.x*.28,y:previous.y*.72+anchor.y*.28,
+    width:previous.width*.95+width*.05};
+}
+
+function withElbow(hand,arm,reference,aspect){
+  if(!hand||!arm?.shoulder||!arm.elbow)return hand;
+  const shoulder=relative(arm.shoulder,reference,aspect);
+  const elbow=relative(arm.elbow,reference,aspect);
+  const length=Math.hypot(elbow.x-shoulder.x,elbow.y-shoulder.y);
+  if(length<.08||length>3.6)return hand;
+  let weight=Math.min(arm.shoulder.confidence,arm.elbow.confidence);
+  if(arm.wrist&&!hand.poseOnly){
+    const p=relative(arm.wrist,reference,aspect);
+    // Don't guide the elbow toward an unrelated wrist during a crossing.
+    weight*=clamp01((1.18-Math.hypot(hand.x-p.x,hand.y-p.y))/.72);
+  }
+  if(weight<.4)return hand;
+  return {...hand,shoulderX:shoulder.x,shoulderY:shoulder.y,
+    elbowX:elbow.x,elbowY:elbow.y,elbowConfidence:weight};
+}
+
+function coarseHand(arm,i,ref,aspect,last,now){
+  const {wrist,elbow,tip}=arm;
+  const pos=relative(wrist,ref,aspect);
+  if(wrist.confidence<.55||wrist.x<0||wrist.x>1||wrist.y<0||wrist.y>1)return null;
+  // Hold only the finger articulation when hand detection disappears.
+  // The wrist continues moving with the forearm during that interval.
+  const prior=last&&now-last.time<300?last.hand:null;
+  if(!prior&&(!arm.shoulder||!elbow))return null;
+  let angle=prior?.angle;
+  if(angle==null){
+    const towardTip=tip&&distance(tip,wrist,aspect)>.09*ref.width;
+    const a=towardTip?tip:wrist,b=towardTip?wrist:elbow;
+    angle=Math.atan2((b.x-a.x)*aspect,b.y-a.y);
+  }
+  const side=i?1:-1;
+  const relaxed={style:'together',extended:[.65,.85,.86,.78,.72],spread:.16,
+    size:.45,facing:side,side};
+  return {...(prior||relaxed),...pos,angle,poseOnly:true,confidence:wrist.confidence};
+}
+
+const root=new URL('../runtime/',import.meta.url);
+const options=part=>({baseOptions:{modelAssetPath:new URL(part+'_landmarker.task',root).href,
+  delegate:'CPU'},runningMode:'VIDEO'});
+async function vision(){
+  const tasks=await import('../runtime/vision_bundle.mjs');
+  const files=await tasks.FilesetResolver.forVisionTasks(new URL('wasm',root).href);
+  return {...tasks,files};
+}
+export async function prepareBody(){
+  const {PoseLandmarker,files}=await vision();
+  return PoseLandmarker.createFromOptions(files,{
+    ...options('pose'),numPoses:1,minPoseDetectionConfidence:.4,
+    minPosePresenceConfidence:.4,minTrackingConfidence:.45,outputSegmentationMasks:false
+  });
+}
+export async function prepare({body=true}={}) {
+  const {FaceLandmarker,HandLandmarker,files}=await vision();
+  const faceModel = await FaceLandmarker.createFromOptions(files,{
+    ...options('face'),numFaces:1,outputFaceBlendshapes:true,
+    outputFacialTransformationMatrixes:true,minTrackingConfidence:.5
+  });
+  let handModel;
   try {
-    const handModel = await HandLandmarker.createFromOptions(files,{
-      baseOptions:{modelAssetPath:new URL('hand_landmarker.task',root).href,delegate:'CPU'},
-      runningMode:'VIDEO', numHands:2,minHandDetectionConfidence:.55,
-      minHandPresenceConfidence:.55,minTrackingConfidence:.55
+    handModel = await HandLandmarker.createFromOptions(files,{
+      ...options('hand'),numHands:2,minHandDetectionConfidence:.38,
+      minHandPresenceConfidence:.38,minTrackingConfidence:.42
     });
-    return new Detector(faceModel,handModel);
   } catch (error) {
     faceModel.close();
     throw error;
   }
+  let poseModel;
+  try {
+    if(body)poseModel=await prepareBody();
+  } catch {
+    // The optional body network must never take down face and finger tracking.
+  }
+  return new Detector(faceModel,handModel,poseModel);
 }
 
-// Each connection owns its models and history, even if two model loads finish
-// out of order after an immediate stop and restart.
 export class Detector {
   tracker = new HandTracker();
+  eyelids = new Eyelids();
   lastFace = -Infinity;
-  constructor(faceModel,handModel) {
+  lastPose = -Infinity;
+  lastBody = -Infinity;
+  lastFingers = [null,null];
+  lowerScale = 1;
+  torsoWidth = 1;
+  adjustment=[{x:0,y:0},{x:0,y:0}];
+  // Fit in shoulder spans. Use the mean upper / lower gains from paired
+  // performer and avatar motion, so moving an elbow alone cannot move a
+  // stationary wrist. Keep the articulated elbow as an independent guide.
+  // Keep close face contacts on the eye anchor, independent of body size.
+  matchArm(i,hand,mapped,arms,ref,time){
+    const correction=this.adjustment[i];
+    const a=arms[0]?.shoulder,b=arms[1]?.shoulder;
+    let dx=0,dy=0;
+    if(hand?.elbowConfidence&&a&&b){
+      const width=(a.x-b.x)/ref.width;
+      if(width>.95&&width<4.3){
+        const x1=hand.x-hand.shoulderX,y1=hand.y-hand.shoulderY;
+        const scale=1.73/width;
+        const x=(i?1:-1)*.865+scale*1.0555*x1;
+        const y=1.18+scale*.9102*y1;
+        const free=clamp01((Math.hypot(hand.x,hand.y)-.8)/.8);
+        const strength=free*hand.elbowConfidence;
+        dx=Math.max(-.34,Math.min(.34,x-mapped.x))*strength;
+        dy=Math.max(-.38,Math.min(.38,y-mapped.y))*strength;
+      }
+    }
+    const blend=correction.time==null?1:1-Math.exp(-Math.min(120,time-correction.time)/72);
+    correction.time=time;
+    correction.x+=blend*(dx-correction.x);
+    correction.y+=blend*(dy-correction.y);
+    return {...mapped,x:mapped.x+correction.x,y:mapped.y+correction.y};
+  }
+  // A real performer's eye-to-shoulder distance differs from the portrait.
+  // Preserve face touches and fit lower wrists to the illustrated neckline.
+  fitBody(arms,ref,aspect,time){
+    const a=arms[0]?.shoulder,b=arms[1]?.shoulder;
+    if(!a||!b||a.x-b.x<ref.width*.95)return null;
+    const center=relative(mean(a,b),ref,aspect);
+    if(center.y<.6||center.y>2.5||Math.abs(center.x)>1.45)return null;
+    const target=Math.min(1.16,Math.max(.64,(1.18-.4)/(center.y-.4)));
+    const blend=this.lastFit==null?1:1-Math.exp(-Math.min(90,time-this.lastFit)/450);
+    this.lowerScale+=(target-this.lowerScale)*blend;
+    const widthScale=Math.max(.74,Math.min(1.1,1.78*ref.width/(a.x-b.x)));
+    this.torsoWidth+=(widthScale-this.torsoWidth)*blend;
+    this.lastFit=time;
+    return {roll:Math.atan2((b.y-a.y)/aspect,a.x-b.x),shift:center.x,height:center.y};
+  }
+  constructor(faceModel,handModel,poseModel) {
     this.faceModel=faceModel;
     this.handModel=handModel;
+    this.poseModel=poseModel;
   }
 
-  infer(frame,timestamp) {
+  feedBody(points,time){
+    if(points?.length===33&&time>=this.lastBody){
+      this.body=points;
+      this.lastBody=time;
+    }
+  }
+  scan(frame,time){
+    return {face:this.faceModel.detectForVideo(frame,time),hands:this.handModel.detectForVideo(frame,time)};
+  }
+  infer(frame,timestamp,scan) {
     const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
     if (!Number.isFinite(aspect) || aspect<=0) return null;
-    const result=this.faceModel.detectForVideo(frame,timestamp);
+    const {face:result,hands}=scan??this.scan(frame,timestamp);
     const reference=faceReference(result?.faceLandmarks?.[0],aspect,this.reference,timestamp-this.lastFace);
-    if (reference) {
+    // Leave processing time for the fingers and facial expression. Shoulder
+    // motion is slower, so sample it at most about 20 times per second.
+    if(this.poseModel&&timestamp-this.lastPose>=48){
+      this.lastPose=timestamp;
+      try{
+        const body=this.poseModel.detectForVideo(frame,timestamp)?.landmarks?.[0];
+        this.feedBody(body,timestamp);
+        this.poseErrors=0;
+      }catch{
+        this.poseErrors=(this.poseErrors||0)+1;
+        if(this.poseErrors>=3){
+          this.poseModel.close();
+          this.poseModel=null;
+        }
+      }
+    }
+    const arms=bodyNodes(this.body,Math.max(0,timestamp-this.lastBody-(this.parallelPose?50:0)));
+    const torso=bodyReference(this.body,arms,aspect,this.reference);
+    if(reference){
       this.reference=reference;
       this.lastFace=timestamp;
+    }else if(torso){
+      this.reference=torso;
     }
-    if (!this.reference || timestamp-this.lastFace>=850) return null;
-    const hands=this.handModel.detectForVideo(frame,timestamp);
-    const pair=this.tracker.match((hands?.landmarks??[]).map((points,i)=>{
-      // Reject one incomplete hand without losing the other or feeding NaN
-      // to the persistent finger and wrist springs.
+    const ref=this.reference??{x:.5,y:.35,width:Math.min(.38,.32/aspect)};
+    const shoulders=this.fitBody(arms,ref,aspect,timestamp);
+    const wrists=arms.map(arm=>arm?.wrist?{
+      ...relative(arm.wrist,ref,aspect),confidence:arm.wrist.confidence}:null);
+    const pointsByHand=new Map();
+    const candidates=(hands?.landmarks??[]).map((points,i)=>{
       if (points?.length!==21) return null;
       for (const p of points) if (!validXY(p)) return null;
       const label=hands.handedness?.[i]?.[0];
-      // Raw input is not mirrored. Reverse MediaPipe's selfie labels.
+      // The pose and hand tasks see the same unmirrored camera. Match
+      // anatomical sides here; the x coordinate is already mirrored.
       const confidence=Number.isFinite(label?.score) ? label.score : .5;
-      return {...measureHand(points,this.reference,aspect),
-        side:label?.categoryName==='Left'?1:-1,confidence};
-    }),timestamp);
+      const hand={...measureHand(points,ref,aspect),
+        side:label?.categoryName==='Left'?-1:1,confidence:label?confidence:.5};
+      pointsByHand.set(hand,points.map(p=>({x:p.x,y:p.y})));
+      return hand;
+    });
+    const pair=this.tracker.match(candidates,timestamp,wrists);
+    const nodes={aspect,face:reference||null,reference:ref,arms,poseAvailable:!!(this.poseModel||this.parallelPose),
+      hands:pair.map(hand=>pointsByHand.get(hand)??null)};
+    const guided=pair.map((hand,i)=>{
+      if(hand)this.lastFingers[i]={time:timestamp,hand};
+      else if(wrists[i]){
+        // A crossing can briefly produce two pose wrists for the same hand.
+        const other=pair[1-i];
+        if(other&&Math.hypot(other.x-wrists[i].x,other.y-wrists[i].y)<.28)return null;
+        hand=coarseHand(arms[i],i,ref,aspect,this.lastFingers[i],timestamp);
+      }
+      const value=withElbow(hand,arms[i],ref,aspect);
+      if(!value)return null;
+      const fit=y=>y+Math.max(0,y-.4)*(this.lowerScale-1);
+      const y=fit(value.y);
+      const chest=clamp01((y-.55)/.95);
+      const x=value.x*(1+chest*(this.torsoWidth-1));
+      // Leave room for a crossed forearm above the lower edge of the crop.
+      const mapped={...value,x,y:y-.42*Math.max(0,Math.min(1,y-1.8))};
+      if(value.elbowConfidence){
+        mapped.shoulderY=fit(value.shoulderY);
+        mapped.elbowY=fit(value.elbowY);
+      }
+      return this.matchArm(i,value,mapped,arms,ref,timestamp);
+    });
     const m=result?.facialTransformationMatrixes?.[0]?.data;
     const categories=result?.faceBlendshapes?.[0]?.categories;
-    if (!reference || !m || !categories?.length) return pair.some(Boolean) ? {occluded:true,hands:pair}:null;
-    return measurePose(reference,pair,m,categories);
+    if(!reference||!m){
+      return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
+    }
+    const pose=measurePose(reference,guided,m,categories??[]);
+    const points=result.faceLandmarks[0];
+    const blink=this.eyelids.measure(points,aspect,pose,timestamp);
+    nodes.eyes=[mean(points[362],points[263]),mean(points[33],points[133])];
+    nodes.blink=blink;
+    return {...pose,...blink,eyeMeasured:true,nodes,shoulders};
   }
 
   release() {
     this.faceModel.close();
     this.handModel.close();
+    this.poseModel?.close();
   }
 }
 
 function measurePose(reference,pair,m,categories) {
-  const b = Object.fromEntries(categories.map(item=>[item.categoryName,item.score]));
+  const scores=Object.fromEntries(categories.map(item=>[item.categoryName,item.score]));
+  const b=new Proxy(scores,{get:(target,key)=>target[key]??0});
   // MediaPipe uses camera coordinates. Mirror horizontally for the performer's view.
   return {
     hands:pair,
@@ -95,7 +308,7 @@ function measurePose(reference,pair,m,categories) {
     roll:Math.atan2(m[1],m[0]), x:.5-reference.x, y:reference.y-.42,
     gazeX:b.eyeLookInLeft + b.eyeLookOutRight - b.eyeLookOutLeft - b.eyeLookInRight,
     gazeY:b.eyeLookDownLeft + b.eyeLookDownRight - b.eyeLookUpLeft - b.eyeLookUpRight,
-    closedL:b.eyeBlinkLeft, closedR:b.eyeBlinkRight,
+    closedL:scores.eyeBlinkLeft, closedR:scores.eyeBlinkRight,
     smile:(b.mouthSmileLeft+b.mouthSmileRight)*.5,
     frown:(b.mouthFrownLeft+b.mouthFrownRight)*.5,
     jaw:b.jawOpen, round: Math.max(b.mouthFunnel,b.mouthPucker),

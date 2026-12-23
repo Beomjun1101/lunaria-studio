@@ -1,14 +1,17 @@
 import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {accessSync,constants,statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {paths} from './studio/render.js';
 import {validFrame} from './studio/clock.js';
+import {mocPath,validMoc} from './auth.mjs';
 
 const files=new Set(['overlay.html','studio/overlay.js','studio/overlay.css','studio/clock.js',
   'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js',
+  'studio/cubism-params.js','studio/lunaria.js',mocPath.slice(1),
   ...Object.values(paths).map(s=>'parts/'+s+'.png')]);
-const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png'};
+const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png',moc3:'application/octet-stream'};
 
 export function desktopCommand(platform) {
   const absolute=path=>fileURLToPath(new URL(path,import.meta.url));
@@ -16,6 +19,21 @@ export function desktopCommand(platform) {
   if(!['win32','linux'].includes(platform))return null;
   const exe=platform==='win32'?'electron.exe':'electron';
   return [absolute('./desktop/node_modules/electron/dist/'+exe),[absolute('./desktop/overlay.cjs')]];
+}
+
+// A bare npm start may serve OBS without a native window runtime installed.
+export function desktopAvailable(command=desktopCommand(process.platform)){
+  if(!command)return false;
+  const [executable,args]=command;
+  try{
+    if(!statSync(executable).isFile())return false;
+    accessSync(executable,constants.X_OK);
+    for(const file of args){
+      if(!statSync(file).isFile())return false;
+      accessSync(file,constants.R_OK);
+    }
+    return true;
+  }catch{return false;}
 }
 
 export function outputService(origin){
@@ -35,17 +53,20 @@ export function outputService(origin){
     if(request.headers.get('origin')!==origin || request.method!=='POST' ||
        request.headers.get('content-type')!=='application/json')return new Response(null,{status:403});
     const action=new URL(request.url).pathname;
+    if(action==='/broadcast/capabilities'){
+      return Response.json({desktop:desktopAvailable()},{headers:{'Cache-Control':'no-store'}});
+    }
     if(action==='/broadcast/start'){
       if(live && live.owner!==owner) return new Response(null,{status:409});
+      const command=body.desktop&&!live?.child?desktopCommand(process.platform):null;
+      if(body.desktop&&!live?.child&&!desktopAvailable(command))return new Response(null,{status:501});
       if(!live){
         const id=randomBytes(32).toString('hex');
         live={owner,id,model,clients:new Set(),last:Date.now()};
       }
       const url=origin+'/output/'+live.id+'/';
-      if(body.desktop && !live.child){
+      if(command){
         const started=live;
-        const command=desktopCommand(process.platform);
-        if(!command)return new Response(null,{status:501});
         const child=spawn(...command,
           {stdio:['pipe','ignore','ignore']});
         child.once('exit',()=>{if(live?.child===child)live.child=null;});
@@ -71,7 +92,7 @@ export function outputService(origin){
   }
   async function output(req,res){
     const headers={'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff',
-      'Content-Security-Policy':"default-src 'none'; connect-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
+      'Content-Security-Policy':"default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
       'Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin',
       'Permissions-Policy':'camera=(), microphone=(), display-capture=()'};
     const prefix='/output/'+live?.id+'/';
@@ -94,7 +115,7 @@ export function outputService(origin){
     if(!files.has(path))return res.writeHead(404,headers).end();
     const channel=live;
     const data=path.startsWith('parts/')?await channel.model?.('/'+path):await readFile(new URL('./'+path,import.meta.url));
-    if(!data || channel!==live)return res.writeHead(404,headers).end();
+    if(!data || channel!==live || ('/'+path===mocPath&&!validMoc(data)))return res.writeHead(404,headers).end();
     res.writeHead(200,{...headers,'Content-Type':types[path.split('.').pop()]}).end(data);
   }
   return {control,output,end,logout:owner=>{if(live && live.owner===owner)end();}};

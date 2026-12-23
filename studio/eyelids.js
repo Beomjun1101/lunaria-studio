@@ -1,0 +1,90 @@
+// In the unmirrored image both corner vectors point screen-right. MediaPipe's
+// anatomical left eye is already the performer's left. Mirror only on display.
+const left=[362,263,[385,380],[386,374],[387,373]];
+const right=[33,133,[160,144],[159,145],[158,153]];
+const clamp=x=>Math.max(0,Math.min(1,x));
+const follow=(a,b,dt,tau)=>a+(b-a)*(1-Math.exp(-dt/tau));
+
+// The bundled face model leaves visibility at its protobuf default of zero.
+const valid=p=>Number.isFinite(p?.x) && Number.isFinite(p.y) && p.x>=0 && p.x<=1 && p.y>=0 && p.y<=1 &&
+  Number.isFinite(p.z??0) && (p.presence??1)>=.4;
+
+function aperture(points,aspect,[first,last,...pairs]){
+  const a=points[first],b=points[last];
+  if(!valid(a)||!valid(b))return null;
+  // Convert normalized camera coordinates to units of image width. In a
+  // profile the projected corners can overlap even with nonzero 3D span.
+  const x=b.x-a.x,y=(b.y-a.y)/aspect,z=(b.z??0)-(a.z??0);
+  const projected=Math.hypot(x,y),width=Math.hypot(projected,z);
+  if(projected<.006||projected<width*.45)return null;
+
+  const gaps=[];
+  for(const [upper,lower] of pairs){
+    const u=points[upper],v=points[lower];
+    if(!valid(u)||!valid(v))continue;
+    const dx=v.x-u.x,dy=(v.y-u.y)/aspect,dz=(v.z??0)-(u.z??0);
+    const along=((u.x+v.x-2*a.x)*x+(u.y+v.y-2*a.y)*y/aspect)/(2*projected**2);
+    if(along<.06||along>.94)continue;
+    // Perpendicular distance between lids rejects lateral drift under roll.
+    // Bound depth noise so nearly touching lids can still close completely.
+    const visible=(x*dy-y*dx)/projected;
+    if(visible<-.07*width)continue;
+    const space=Math.hypot(y*dz-z*dy,z*dx-x*dz,x*dy-y*dx)/width;
+    const gap=Math.max(0,Math.min(space,visible*1.3))/width;
+    if(gap<.65)gaps.push(gap);
+  }
+  // Use a median so a single drifting landmark cannot trigger a wink.
+  gaps.sort((a,b)=>a-b);
+  const gap=gaps.length===3?gaps[1]:gaps.length===2?(gaps[0]+gaps[1])/2:gaps[0];
+  return {gap,projected,width};
+}
+
+function closure(state,eye,other,score,dt){
+  if(!eye || other && (eye.width<other.width*.45 || eye.projected<other.projected*.38))return 0;
+  const {gap}=eye;
+  const blend=Number.isFinite(score)?clamp(score):null;
+  // Learn each resting aperture and blendshape floor separately. Never
+  // absorb a held wink or a slow half-blink into the neutral expression.
+  if(gap>=.14 && (blend??0)<.32){
+    state.open??=Math.min(gap,.46);
+    if(gap>=state.open*.86){
+      state.open=follow(state.open,Math.min(gap,.46),dt,gap>state.open?440:3600);
+      if(blend!==null){
+        state.floor??=Math.min(blend,.24);
+        state.floor=follow(state.floor,Math.min(blend,.24),dt,blend<state.floor?200:2600);
+      }
+    }
+  }
+  const floor=state.floor??0;
+  const blink=blend===null?null:clamp((blend-floor-.035)/(.64-floor*.45));
+  if(gap===undefined)return blink??0;
+  const ratio=gap/(state.open??.29);
+  const lids=clamp((.91-ratio)/.71);
+  if(blink===null)return lids;
+  // Let the model refine ambiguous midrange gaps. Preserve the endpoints
+  // even with a weak model response during a genuine one-frame blink.
+  const delta=blink-lids;
+  const ambiguity=4*lids*(1-lids);
+  return clamp(lids+delta*ambiguity*(delta>0 ? .48 : .18));
+}
+
+export class Eyelids {
+  constructor(){this.reset();}
+  reset(){
+    this.left={};
+    this.right={};
+    this.last=-Infinity;
+  }
+
+  measure(points,aspect,scores,timeMs){
+    if(!points||!Number.isFinite(aspect)||aspect<=0)return {closedL:0,closedR:0};
+    if(timeMs-this.last>1500)this.reset();
+    const dt=Number.isFinite(timeMs)?Math.max(0,Math.min(120,timeMs-this.last)):0;
+    if(Number.isFinite(timeMs))this.last=Math.max(timeMs,this.last);
+    const l=aperture(points,aspect,left),r=aperture(points,aspect,right);
+    return {
+      closedL:closure(this.left,l,r,scores?.closedL,dt),
+      closedR:closure(this.right,r,l,scores?.closedR,dt)
+    };
+  }
+}

@@ -1,34 +1,80 @@
+const clamp=x=>Math.min(1,Math.max(0,x));
+
+// Wrist estimates can trail a fast hand, especially when the pose detector
+// runs less often. A distant or hidden wrist provides no identity evidence.
+function visible(wrist) {
+  return wrist && [wrist.x,wrist.y,wrist.confidence].every(Number.isFinite) && wrist.confidence>.3;
+}
+
+function support(hand,wrist) {
+  if(!visible(wrist))return 0;
+  const d=Math.hypot(hand.x-wrist.x,hand.y-wrist.y);
+  // Broad tolerance for lag plus a narrow peak for two wrists under the chin.
+  const broad=clamp(1-(d/.86)**2)**2;
+  const close=clamp(1-(d/.25)**2)**2;
+  return clamp((wrist.confidence-.3)/.5)*(broad+.5*close);
+}
+
 // Assign detections globally. A wrist may cross the face centre or be
 // occluded for a few frames, so screen order alone is not an identity.
 export class HandTracker {
   tracks = [null,null];
-  match(hands,now) {
-    const cost = (hand,i) => {
-      const side=i?1:-1, t=this.tracks[i];
-      const label = hand.side===side || !Number.isFinite(hand.confidence) ? 0 : Math.max(0,(hand.confidence-.5)*2);
-      // Starting a new track has a cost. A brief handedness flip while
-      // a single hand rotates shouldn't transfer it to the idle arm.
-      if (!t || now-t.time>410) return .55+.25*Math.min(2,Math.max(0,-hand.x*side))+1.15*label;
-      const dt=Math.min(90,now-t.time);
-      const distance=Math.hypot(hand.x-t.x-t.vx*dt,hand.y-t.y-t.vy*dt);
-      // During a crossing the classifier can reverse both labels at once.
-      // Prefer the predicted wrist while it is close and recently observed.
-      const weight=Math.min(.29,.025+distance);
-      return Math.min(2.2,distance) + weight*label + .08*(1-Math.cos(t.angle-hand.angle));
-    };
+  match(hands,now,wrists=[]) {
+    const tracks=this.tracks.map(t=>t && now-t.time<=410 ? t:null);
     const [a,b]=hands.filter(h=>h && [h.x,h.y,h.angle].every(Number.isFinite));
-    let pair=[null,null];
-    if (a && b) pair=cost(a,0)+cost(b,1)<=cost(a,1)+cost(b,0)?[a,b]:[b,a];
-    else if(a) pair[cost(a,0)<cost(a,1)?0:1]=a;
-    pair.forEach((h,i)=>{
-      if (!h) return;
-      const t=this.tracks[i];
+    if(!a)return [null,null];
+    const singleGuided=!b && wrists?.some(visible);
+    const profile=hand=>{
+      const hints=[support(hand,wrists?.[0]),support(hand,wrists?.[1])];
+      const distance=tracks.map(t=>{
+        if(!t)return Infinity;
+        const dt=Math.min(90,now-t.time);
+        return Math.hypot(hand.x-t.x-t.vx*dt,hand.y-t.y-t.vy*dt);
+      });
+      // Keep the motion prediction through a brief pose swap. A wrist that
+      // repeatedly disagrees can correct a bad initial hand label, though.
+      const fit=tracks.map((t,i)=>!t || t.conflicts>=2 ? 0 :
+        clamp((230-(now-t.time))/120)*clamp((.45-distance[i])/.36));
+      return {hand,hints,distance,fit:Math.max(...fit)};
+    };
+    const rows=b?[profile(a),profile(b)]:[profile(a)];
+    // A good prediction for either hand also identifies the other, even
+    // when one of the two just came back from an occlusion.
+    const guide=.075+2.9*(1-Math.max(...rows.map(row=>row.fit)));
+    const [first,second]=rows.map(({hand,hints,distance})=>{
+      const cost=tracks.map((t,i)=>{
+        const side=i?1:-1;
+        const label=hand.side===-side && Number.isFinite(hand.confidence) ? clamp((hand.confidence-.5)*2) : 0;
+        if(!t){
+          // A single fast-moving hand can pass the other wrist. Confirm
+          // that association across samples before activating the idle arm.
+          const active=tracks[1-i];
+          if(singleGuided && active && now-active.time<145 && active.conflicts<2)return Infinity;
+          return .55+.25*Math.min(2,Math.max(0,-hand.x*side))+1.15*label-guide*hints[i];
+        }
+        const weight=Math.min(.29,.025+distance[i]);
+        return Math.min(2.2,distance[i])+weight*label+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
+      });
+      return {hand,hints,delta:cost[0]-cost[1]};
+    });
+    // Comparing both differences minimizes the cost over both permutations.
+    const pair=first.delta<=(second?.delta??0)?[first,second]:[second,first];
+    return pair.map((match,i)=>{
+      if(!match){
+        // Do not keep a duplicate prediction on the abandoned arm after
+        // sustained wrist evidence corrected an initial misassignment.
+        if(tracks[i]?.conflicts>=2)this.tracks[i]=null;
+        return null;
+      }
+      const {hand:h,hints}=match;
+      const t=tracks[i];
       const dt=t?now-t.time:Infinity;
       const decay=Math.exp(-dt/36);
       const velocity=key=>dt>0&&dt<200 ?
         decay*t['v'+key]+(1-decay)*Math.max(-.012,Math.min(.012,(h[key]-t[key])/dt)) : 0;
-      this.tracks[i]={...h,vx:velocity('x'),vy:velocity('y'),time:now};
+      const conflicts=hints[1-i]-hints[i]>.48 ? (t?.conflicts??0)+1 : 0;
+      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,vx:velocity('x'),vy:velocity('y'),time:now,conflicts};
+      return h;
     });
-    return pair;
   }
 }

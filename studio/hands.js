@@ -2,24 +2,29 @@ import {clamp, ease, lerp} from './physics.js';
 
 export function measureHand(points, face, aspect) {
   const wrist = points[0];
-  const length = (a,b)=>Math.hypot((a.x-b.x)*aspect, a.y-b.y);
-  const axis = Math.atan2((wrist.x-points[9].x)*aspect, wrist.y-points[9].y);
+  // Normalized z has the same scale as x. Include it for bending and
+  // extension, so a finger aimed at the camera doesn't become a fist.
+  const length = (a,b)=>Math.hypot((a.x-b.x)*aspect,a.y-b.y,((a.z-b.z)||0)*aspect);
+  const across=key=>(points[5][key]+2*points[9][key]+points[13][key])/4;
+  const axis=Math.atan2((wrist.x-across('x'))*aspect,wrist.y-across('y'));
   const palm = Math.max(.001,length(wrist,points[9]));
   const extended = [4,8,12,16,20].map((tip,i) => {
     const a = points[tip-3], b = points[tip-2], c = points[tip-1], d = points[tip];
     const reach = length(d,a) / Math.max(.001,length(a,b)+length(b,c)+length(c,d));
     if (i === 0) return ease((length(d,points[5])/palm-.45)/.52);
-    return ease((reach-.54)/.38) * ease((length(d,wrist)/palm-.98)/.42);
+    return ease((reach-.57)/.38) * ease((length(d,wrist)/palm-.94)/.49);
   });
   const [thumb,index,middle,ring,pinky] = extended;
   const spread = clamp((length(points[8],points[20])/palm-.5)/.9);
   const dx = (points[5].x-points[17].x)*aspect;
   const dy = points[5].y-points[17].y;
-  const facing = (dx*Math.cos(axis)+dy*Math.sin(axis))/palm;
+  // Project across the palm, perpendicular to its direction in the raw
+  // camera. This sign stays fixed when turning a wrist through 90 degrees.
+  const facing = (dx*Math.cos(axis)-dy*Math.sin(axis))/palm;
   let style = 'palm';
   if (index+middle+ring+pinky < 1.1) style = thumb>.55 ? 'thumb':'fist';
   else if (index>.56 && middle<.4 && ring+pinky<.8) style = 'point';
-  else if (index>.55 && middle>.55 && ring+pinky<.79) style = 'peace';
+  else if (index>.75 && middle>.75 && ring+pinky<.72 && length(points[8],points[12])>.33*palm) style = 'peace';
   else if (spread<.18 && ring+pinky>1.4) style = 'together';
   return {
     x:(face.x-wrist.x)/face.width,
@@ -34,32 +39,136 @@ const poses = {
   point:[274,480,137,374,.81], thumb:[274,480,137,374,.81], together:[274,480,137,374,.81]
 };
 
+// Sprite pixels in MediaPipe order, four (x,y) pairs per digit starting
+// at the thumb base. Curled fingertips are estimated under the other digits.
+// Node zero is the actual rig wrist, shared by the cuff and the hand.
+const fingerNodes={
+  palm:[
+    234,519, 157,421, 115,354, 36,301,
+    244,285, 223,205, 207,138, 190,65,
+    316,275, 322,182, 327,103, 334,18,
+    385,290, 413,208, 437,132, 461,59,
+    444,345, 486,286, 524,234, 557,181
+  ],
+  back:[
+    242,522, 157,426, 108,368, 40,307,
+    247,311, 225,207, 207,137, 196,67,
+    318,306, 325,186, 332,104, 338,22,
+    387,320, 417,213, 440,132, 464,60,
+    446,352, 494,291, 527,237, 561,183
+  ],
+  together:[
+    88,312, 59,247, 50,202, 29,149,
+    96,179, 101,118, 103,77, 108,28,
+    133,168, 134,111, 135,65, 136,11,
+    166,178, 165,121, 164,77, 163,28,
+    197,198, 197,156, 195,123, 193,81
+  ],
+  peace:[
+    107,302, 71,262, 100,226, 152,212,
+    106,173, 95,115, 88,75, 78,26,
+    143,170, 158,116, 171,77, 182,26,
+    179,211, 177,186, 155,227, 138,268,
+    203,246, 202,220, 178,246, 154,276
+  ],
+  point:[
+    99,305, 64,251, 85,205, 139,199,
+    102,174, 110,115, 114,75, 121,26,
+    144,206, 142,169, 125,213, 125,247,
+    177,224, 177,192, 157,230, 150,260,
+    207,252, 204,224, 185,249, 173,271
+  ],
+  fist:[
+    96,302, 62,252, 87,208, 141,201,
+    89,217, 110,167, 110,204, 108,237,
+    131,221, 152,178, 140,215, 133,251,
+    168,229, 188,192, 175,231, 160,258,
+    207,251, 213,216, 199,240, 186,264
+  ],
+  thumb:[
+    110,284, 110,204, 119,146, 104,83,
+    165,194, 227,191, 181,199, 153,211,
+    182,236, 241,235, 185,239, 155,246,
+    187,277, 241,275, 186,277, 158,281,
+    183,315, 229,315, 187,311, 162,306
+  ]
+};
+
+// Interpolate inside the same two triangles per cell as render.js. At a
+// bent wrist the rasterized triangle differs from the continuous curve.
+function meshPoint(x,y,cols,rows,project){
+  const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j;
+  const lower=u+v>1;
+  const a=project((i+1)/cols,j/rows),b=project(i/cols,(j+1)/rows);
+  const c=lower?project((i+1)/cols,(j+1)/rows):project(i/cols,j/rows);
+  const wa=lower?1-v:u,wb=lower?1-u:v,wc=1-wa-wb;
+  return {x:a.x*wa+b.x*wb+c.x*wc,y:a.y*wa+b.y*wb+c.y*wc};
+}
+
 const wrap = angle => Math.atan2(Math.sin(angle),Math.cos(angle));
 const moveAngle = (angle,target,limit) => angle+clamp(wrap(target-angle),-limit,limit);
+
+// In shoulder space, the elbow lies on a ray and the wrist bounds the
+// possible length of that ray. Constrain it before placing the sleeve so a
+// difference in performer and model proportions doesn't drag the hand away.
+function fitElbow(angle,length,dx,dy,upper,lower,previous) {
+  const reach=Math.max(.01,Math.hypot(dx,dy));
+  const wrist=Math.atan2(dx,dy);
+  const limit=(u,r)=>Math.acos(clamp((reach*reach+u*u-r*r)/(2*reach*u),-1,1));
+  // The widest possible angle occurs at the tangent to the forearm disk.
+  const tangent=clamp(Math.sqrt(Math.max(0,reach*reach-lower*lower)),170,upper);
+  const maximum=limit(tangent,lower);
+  let delta=wrap(angle-wrist);
+  const prior=wrap(previous-wrist);
+  // During a vertical lift the elbow can lie almost exactly opposite the
+  // wrist. Preserve the existing side of the bend across the angle wrap.
+  if(Math.abs(delta)>Math.max(maximum,2.65) && Math.abs(prior)>.12)delta=Math.sign(prior)*Math.abs(delta);
+  delta=clamp(delta,-maximum,maximum);
+  const along=reach*Math.cos(delta);
+  const free=Math.sqrt(Math.max(0,lower*lower-(reach*Math.sin(delta))**2));
+  length=clamp(length,Math.max(170,along-free),Math.min(upper,along+free));
+  // Keep enough visible forearm for the cuff when pointing into the lens.
+  const minimum=limit(length,110);
+  if(Math.abs(delta)<minimum){
+    const sign=Math.abs(delta)<.13 ? Math.sign(prior)||1 : Math.sign(delta);
+    delta=sign*minimum;
+  }
+  return {angle:wrist+delta,length};
+}
+
+// Relaxed forearms cross the waist from the outside, with the backs of
+// the hands facing the viewer. Coordinates are relative to the sleeve seam.
+const idle={x:-73,y:273,elbowX:110,elbowY:220,spread:.05,depth:.31,
+  fingers:[.6,.79,.84,.74,.64],bend:-.48};
 
 export class Arm {
   raise = 0;
   angle = 0;
-  spread = .75;
-  fingers = [1,1,1,1,1];
-  style = 'palm';
+  spread = idle.spread;
+  fingers = [...idle.fingers];
+  style = 'back';
   pending = '';
   hold = 0;
   missing = 1;
   transition = 1;
-  depth = .47;
+  depth = idle.depth;
   dt = 1/32;
   liftRate = 2.7;
-  upperAngle = 0;
-  upperLength = 385;
-  radius = 650;
+  upperAngle = Math.atan2(idle.elbowX,idle.elbowY);
+  upperLength = Math.hypot(idle.elbowX,idle.elbowY);
+  radius = Math.hypot(idle.x-idle.elbowX,idle.y-idle.elbowY);
+  guide = 0;
+  guideAngle = 0;
+  guideLength = 385;
+  guideAge = Infinity;
 
   constructor(side) {
     this.side = side;
-    this.x = 552+side*392;
-    this.y = 792;
-    this.forearm = side*Math.PI;
-    this.handAngle = this.forearm;
+    this.x = 552+side*(306+idle.x);
+    this.y = 812+idle.y;
+    this.forearm = side*Math.atan2(idle.x-idle.elbowX,idle.elbowY-idle.y);
+    this.bend=idle.bend*side;
+    this.handAngle = this.forearm+this.bend;
   }
 
   step(found,dt,settings,origin) {
@@ -67,30 +176,75 @@ export class Arm {
     this.transition=Math.min(1,this.transition+dt/.115);
     this.missing = found ? 0 : this.missing+dt;
     const raised = settings.hands && this.missing < .185;
-    // A constant phase eased in joints() keeps the acceleration bounded both
-    // when an arm enters the crop and when it falls back after tracking loss.
+    // Tracking loss returns the hand to the waist without hiding the limb.
     const entering = this.raise === 0;
+    // Keep the correction through the last part of the bend so that the
+    // cuff does not spring back when a large initial reach slows down.
+    this.pursuit=(this.pursuit||0)*Math.exp(-dt*8);
     if (!found || !raised) {
+      this.guideAge+=dt;
       if(!raised){
-        const distance = Math.hypot(this.x-origin.x-this.side*363,this.y-1850);
-        this.raise=clamp(this.raise-dt*clamp(3050/distance,1.85,3.45));
+        this.guide*=Math.exp(-dt*15);
+        const distance = Math.hypot(this.x-origin.x-this.side*(306+idle.x),this.y-812-idle.y);
+        this.raise=clamp(this.raise-dt*clamp(3050/distance,1.95,3.45));
+        const relax=1-Math.exp(-dt*12);
+        this.depth=lerp(this.depth,idle.depth,relax);
+        this.spread=lerp(this.spread,idle.spread,relax);
+        for(let i=0;i<5;i++)this.fingers[i]=lerp(this.fingers[i],idle.fingers[i],relax);
+        if(this.raise<.6&&this.style!=='back'&&this.transition===1){
+          this.previousStyle=this.style;
+          this.style='back';
+          this.transition=0;
+        }
       }
       return;
     }
     const unit = 354*(found.confidence==null?1:(settings.reach??70)/70);
+    this.live=found.confidence!=null||found.poseOnly||Number.isFinite(found.elbowConfidence);
+    // Shoulder translation stays with the bodice. Retarget the measured
+    // upper-arm vector relative to that seam, including foreshortening.
+    const ux=(found.elbowX-found.shoulderX)*this.side;
+    const uy=found.elbowY-found.shoulderY;
+    const span=Math.hypot(ux,uy);
+    const strength=Number.isFinite(span)&&Number.isFinite(found.elbowConfidence)
+      ? ease((found.elbowConfidence-.18)/.66)*ease((span-.08)/.26) : 0;
+    // The elbow often leaves the camera crop while the wrist remains in
+    // view. Bridge short gaps before relaxing back to wrist-only IK.
+    this.guideAge=strength>.12?0:this.guideAge+dt;
+    if(strength>.12){
+      const alpha=this.guide<.01?1:1-Math.exp(-25*dt);
+      this.guideAngle+=wrap(Math.atan2(ux,uy)-this.guideAngle)*alpha;
+      this.guideLength=lerp(this.guideLength,clamp(span*unit*.65,170,410),alpha);
+      this.guide=lerp(this.guide,strength,1-Math.exp(-(strength>this.guide?20:10)*dt));
+    }else if(this.guideAge>.125){
+      this.guide*=Math.exp(-dt*8);
+    }
     const x = found.worldX ?? origin.x + clamp(found.x*unit,-890,890);
     const y = clamp(found.worldY ?? origin.y-77+found.y*unit,-95,1640);
-    if(entering){
+    if(this.live&&this.raise<1){
+      // A camera already supplies the path. Pursue each sample from the
+      // current cuff, even when tracking resumes during a return to rest.
+      this.x=this.wrist?.x??origin.x+this.side*(306+idle.x);
+      this.y=this.wrist?.y??812+idle.y;
+      this.swing=0;
+      this.raise=1;
+    }else if(entering){
       const outward=(x-origin.x)*this.side-308;
-      this.liftRate=clamp(3050/Math.hypot(outward-55,1850-y),1.95,3.45);
-      this.swing=outward>-45 || y<300
-        ? 145+115*ease((310-Math.abs(outward))/230)
-        : -80;
+      this.liftRate=clamp(3050/Math.hypot(outward-idle.x,812+idle.y-y),1.95,3.45);
+      this.swing=outward>0?Math.min(55,outward*.25):-24;
     }
     this.raise=clamp(this.raise+dt*this.liftRate);
     const distance = Math.hypot(x-this.x,y-this.y);
-    const speed=entering?1:1-Math.exp(-22*dt);
-    const travel=entering?1:Math.min(speed,3600*dt/Math.max(1,distance));
+    const rate=found.poseOnly?16:22;
+    const speed=1-Math.exp(-rate*dt);
+    // Retain the old small-motion filter for jitter. Respond faster to a
+    // deliberate reach, especially when the camera samples below 32 Hz.
+    const response=this.live
+      ? 1-Math.exp(-lerp(rate,found.poseOnly?28:43,ease((distance-5)/36))*dt)
+      : speed;
+    const travel=entering&&!this.live?1:Math.min(response,(this.live?4900:3600)*dt/Math.max(1,distance));
+    if(this.live)this.pursuit=Math.max(this.pursuit,ease((distance*travel/dt-400)/1500));
+    else this.pursuit=0;
     this.x = lerp(this.x,x,travel);
     this.y = lerp(this.y,y,travel);
     this.angle += wrap(found.angle-this.angle)*speed;
@@ -105,10 +259,7 @@ export class Arm {
       this.hold = 0;
     }
     this.hold += dt;
-    if (entering) {
-      this.style=style;
-      this.transition=1;
-    } else if(this.hold>=.06 && this.style!==style && this.transition===1) {
+    if ((entering||this.hold>=.06) && this.style!==style && this.transition===1) {
       this.previousStyle=this.style;
       this.style=style;
       this.transition=0;
@@ -117,11 +268,10 @@ export class Arm {
 
   joints(shoulder) {
     const lift = ease(this.raise);
-    // Bring the wrist in front of the body on the way up. A straight lift
-    // through the elbow made the projected forearm flip in a single frame.
+    // Follow the torso at rest, with the wrists resting near the waist.
     const swing = 4*lift*(1-lift)*ease((1640-this.y)/490)*(this.swing??0);
-    const wristX = lerp(shoulder.x + this.side*55,this.x,lift)+this.side*swing;
-    const wristY = lerp(1850,this.y,lift);
+    const wristX = lerp(shoulder.x + this.side*idle.x,this.x,lift)+this.side*swing;
+    const wristY = lerp(812+idle.y+(shoulder.y-812)*.35,this.y,lift);
     const rawX = wristX-shoulder.x, rawY = wristY-shoulder.y;
     // Two-bone IK. Shorten the projected links when the wrist points at
     // the lens. Blend toward a bent, low elbow near the shoulder singularity.
@@ -147,14 +297,24 @@ export class Arm {
     // Limit the upper arm in shoulder space so the sleeve never shrinks
     // to a point or flips as the wrist crosses overhead.
     const dt=this.dt;
-    const ex=lerp(20,dx*this.side+(elbowX-dx*this.side)/excess,lift);
-    const ey=lerp(385,dy+(elbowY-dy)/excess,lift);
-    const target=Math.atan2(ex,ey);
-    const lengthUpper=clamp(Math.hypot(ex,ey),170,upper);
-    const upperAngle=moveAngle(this.upperAngle,target,dt*9);
-    const upperLength=lerp(this.upperLength,lengthUpper,1-Math.exp(-24*dt));
-    const sx=this.side*Math.sin(upperAngle)*upperLength;
-    const sy=Math.cos(upperAngle)*upperLength;
+    const ex=lerp(idle.elbowX,dx*this.side+(elbowX-dx*this.side)/excess,lift);
+    const ey=lerp(idle.elbowY,dy+(elbowY-dy)/excess,lift);
+    let target=Math.atan2(ex,ey);
+    let lengthUpper=clamp(Math.hypot(ex,ey),170,upper);
+    if(this.live&&lift>.28){
+      // Fit *after* blending. Two reachable arm poses can have an
+      // unreachable intermediate angle when visibility drops partway.
+      const angle=target+wrap(this.guideAngle-target)*this.guide;
+      const span=lerp(lengthUpper,this.guideLength,this.guide);
+      const guided=fitElbow(angle,span,dx*this.side,dy,upper,lower,this.upperAngle);
+      const contact=ease((lift-.28)/.72);
+      target+=wrap(guided.angle-target)*contact;
+      lengthUpper=lerp(lengthUpper,guided.length,contact);
+    }
+    let upperAngle=moveAngle(this.upperAngle,target,dt*9);
+    let upperLength=lerp(this.upperLength,lengthUpper,1-Math.exp(-24*dt));
+    let sx=this.side*Math.sin(upperAngle)*upperLength;
+    let sy=Math.cos(upperAngle)*upperLength;
     // Near the lens the projected forearm has no reliable direction.
     // Keep the previous bend plane and enough sleeve to carry the cuff.
     const fx=dx-sx, fy=sy-dy;
@@ -162,6 +322,19 @@ export class Arm {
     const toward=Math.atan2(fx,fy);
     const forearm=moveAngle(this.forearm,toward,dt*16*ease((projected-20)/90));
     const radius=clamp(projected*Math.max(.4,Math.cos(toward-forearm)),110,lower+166*(1-lift));
+    // While the forearm rotates through a tight lift, let the projected
+    // upper arm shorten to meet the wrist instead of swinging the hand
+    // sideways. Fade this correction out as the measured hand settles.
+    if(this.pursuit>0){
+      const ux=dx-Math.sin(forearm)*radius,uy=dy+Math.cos(forearm)*radius;
+      const amount=this.pursuit*clamp(Math.hypot(ux-sx,uy-sy)/60);
+      const turn=wrap(Math.atan2(this.side*ux,uy)-upperAngle);
+      upperAngle=moveAngle(this.upperAngle,upperAngle+turn*amount,dt*9);
+      const requested=lerp(upperLength,clamp(Math.hypot(ux,uy),170,upper),amount);
+      upperLength=this.upperLength+clamp(requested-this.upperLength,-dt*2400,dt*2400);
+      sx=this.side*Math.sin(upperAngle)*upperLength;
+      sy=Math.cos(upperAngle)*upperLength;
+    }
     // Rate-limit the two links together. Clamping the wrist separately
     // would leave the cuff behind or stretch the sleeve after a dropout.
     const wx=shoulder.x+sx+Math.sin(forearm)*radius, wy=shoulder.y+sy-Math.cos(forearm)*radius;
@@ -182,7 +355,7 @@ export class Arm {
     this.tilt=this.raise===0?0:moveAngle(this.tilt??0,tilt,dt*8);
     let bend=wrap(this.angle-this.forearm);
     if(Math.abs(bend)>2.5) bend=Math.abs(bend)*(Math.sign(wrap(this.handAngle-this.forearm))||this.side);
-    const hand=this.forearm+clamp(bend,-1.65,1.65)*ease(lift/.58);
+    const hand=this.forearm+lerp(idle.bend*this.side,clamp(bend,-1.65,1.65),ease(lift/.58));
     const goal=moveAngle(this.handAngle,hand,dt*12);
     this.bend=clamp(wrap(goal-this.forearm),-1.7,1.7);
     this.handAngle=this.forearm+this.bend;
@@ -254,17 +427,37 @@ export class Arm {
     },opacity);
   }
 
+  landmarks() {
+    if(!this.wrist||!this.elbow)return null;
+    const nodes=[{...this.wrist}];
+    // Use the draw pass as a geometry visitor. This includes the exact
+    // mirrored sprite, finger deformation, scale and wrist rotation.
+    this.draw((style,cols,rows,project,opacity)=>{
+      if(style==='sleeve')return;
+      const [width,height]=poses[style],xy=fingerNodes[style];
+      for(let i=0;i<20;i++){
+        const p=meshPoint(xy[2*i]*cols/width,xy[2*i+1]*rows/height,cols,rows,project);
+        const prev=nodes[i+1];
+        // The two hand passes use square-root opacity during a crossfade.
+        if(prev){
+          p.x=lerp(prev.x,p.x,opacity*opacity);
+          p.y=lerp(prev.y,p.y,opacity*opacity);
+        }
+        nodes[i+1]=p;
+      }
+    });
+    return nodes;
+  }
+
   draw(draw) {
     const {side,elbow,wrist,style} = this;
     const dx = elbow.x-wrist.x, dy = elbow.y-wrist.y;
     const length = Math.max(1,Math.hypot(dx,dy));
     const nx=dy/length, ny=-dx/length;
     const zoom = clamp(1+(this.depth-.47)*.72,.88,1.21);
-    if(this.raise>.001) {
-      const mix=ease(this.transition);
-      if(mix<1)this.drawHand(draw,this.previousStyle,Math.sqrt(1-mix),zoom,nx,ny);
-      if(mix>0)this.drawHand(draw,style,Math.sqrt(mix),zoom,nx,ny);
-    }
+    const mix=ease(this.transition);
+    if(mix<1)this.drawHand(draw,this.previousStyle,Math.sqrt(1-mix),zoom,nx,ny);
+    if(mix>0)this.drawHand(draw,style,Math.sqrt(mix),zoom,nx,ny);
     draw('sleeve',6,20,(u,v)=>{
       const w = (u-.5)*side*lerp(182*zoom,173,v);
       const t = .99*v + (5+47*v)/length;

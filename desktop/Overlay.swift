@@ -1,11 +1,28 @@
 import AppKit
 import WebKit
 
+// NSScreen's visible frame excludes the Dock and menu bar. Its origin is
+// the lower left, including on displays with negative desktop coordinates.
+private enum OverlayLayout {
+    static let aspect: CGFloat = 0.71
+    static func initial(in bounds: NSRect) -> NSRect {
+        let margin = (bounds.width * 0.01).rounded()
+        let h = min(bounds.height * 0.353, (bounds.width - margin) / aspect).rounded()
+        let w = min(bounds.width - margin, (h * aspect).rounded())
+        return NSRect(x:bounds.maxX-margin-w, y:bounds.minY, width:w, height:h)
+    }
+
+    static func reset(_ window: NSWindow?) {
+        guard let window, let screen = window.screen ?? NSScreen.main else { return }
+        window.setFrame(initial(in:screen.visibleFrame), display:true)
+    }
+}
+
 // The window has no browser chrome and no camera or microphone permissions.
 // Only the transparent output page runs here.
 final class DragSurface: NSView {
     override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { resize(to: 480) }
+        if event.clickCount == 2 { OverlayLayout.reset(window) }
         else { window?.performDrag(with: event) }
     }
     override func rightMouseDown(with event: NSEvent) { NSApp.terminate(nil) }
@@ -17,8 +34,8 @@ final class DragSurface: NSView {
     func resize(to value: CGFloat) {
         guard let window, let screen = window.screen else { return }
         let f = window.frame, bounds = screen.visibleFrame
-        let h = max(160, min(bounds.height, value))
-        let w = h * 1.12
+        let h = min(bounds.height, bounds.width / OverlayLayout.aspect, max(160, value))
+        let w = h * OverlayLayout.aspect
         let x = max(bounds.minX, min(bounds.maxX-w, f.midX-w/2))
         let y = max(bounds.minY, min(bounds.maxY-h, f.minY))
         window.setFrame(NSRect(x:x,y:y,width:w,height:h), display:true)
@@ -34,7 +51,7 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     init(_ url: URL) { source = url }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let screen = NSScreen.main!.visibleFrame
-        let rect = NSRect(x:screen.maxX-555,y:screen.minY+6,width:538,height:480)
+        let rect = OverlayLayout.initial(in:screen)
         panel = NSPanel(contentRect:rect, styleMask:[.borderless,.nonactivatingPanel],
                         backing:.buffered, defer:false)
         panel.isFloatingPanel=true
@@ -44,7 +61,8 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         panel.hasShadow=false
         panel.level = .floating
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-        panel.setFrameAutosaveName("LunariaOverlay")
+        // Do not restore a pre-portrait window's saved landscape rectangle.
+        panel.setFrameAutosaveName("LunariaOverlayPortrait")
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let container=panel.contentView!
@@ -76,8 +94,7 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         item.state=panel.ignoresMouseEvents ? .on:.off
     }
     @objc func resetPosition(){
-        guard let screen=NSScreen.main?.visibleFrame else { return }
-        panel.setFrame(NSRect(x:screen.maxX-555,y:screen.minY+6,width:538,height:480),display:true)
+        OverlayLayout.reset(panel)
     }
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,
                  decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
@@ -86,7 +103,9 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { webView.reload() }
 }
 
-guard let line=readLine(), let source=URL(string:line), source.scheme=="http",
+guard let line=readLine(),
+      line.range(of:#"^http://127\.0\.0\.1:[0-9]{1,5}/output/[a-f0-9]{64}/$"#,options:.regularExpression) != nil,
+      let source=URL(string:line+"#desktop"), source.scheme=="http",
       source.host=="127.0.0.1",source.path.hasPrefix("/output/") else { exit(1) }
 let app=NSApplication.shared
 let delegate=Delegate(source)

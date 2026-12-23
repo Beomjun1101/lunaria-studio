@@ -52,5 +52,6 @@ test('12 gestures, overlapping limbs, body inertia and return to rest',()=>{
   };
   for(const style of ['palm','peace','thumb','together','fist','point','both','pat','flower','cross','heart','stretch',''])sample(style);
   assert.ok(peak>4);
-  assert.ok(rig.arms.every(a=>a.raise<.001&&a.wrist.y>1800));
+  assert.ok(rig.arms.every(a=>a.raise<.001&&a.wrist.y>1020&&a.wrist.y<1150));
+  assert.ok(rig.arms.every(a=>a.landmarks().every(p=>p.y<1320)));
 });

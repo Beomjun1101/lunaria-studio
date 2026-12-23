@@ -1,4 +1,5 @@
 import {clamp, ease, express, rest} from './physics.js';
+import {loadLunaria,bindLunaria} from './lunaria.js';
 import {makeFace} from './face.js';
 import {RenderBudget} from './clock.js';
 import {handSprites} from './hands.js';
@@ -222,6 +223,48 @@ function canvasRenderer(canvas,parts) {
   return {begin,draw,budget:new RenderBudget()};
 }
 
+// The wide view keeps a fixed scale, including during a wave. Pointer
+// inversion and broadcast rendering must use the same crop as the preview.
+export function projection(w,h,view,settings){
+  const zoom=view.zoom??1;
+  // At extreme zoom a narrow window may be smaller than the face itself.
+  // Reserve the horizontal range of the eyes and the vertical range from
+  // the crown through the mouth, including a little room for head motion.
+  const fit=base=>Math.min(base*zoom,w/700,h/670);
+  function constrain(x,y,scale){
+    const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
+    const center=clamp(x+552*scale,half,w-half);
+    // Never expose the cut edge of the bodice. Once the portrait fills
+    // the canvas vertically, pan within the headroom of a close-up.
+    const waist=h-1440*scale;
+    const headroom=clamp(-waist,0,60*scale);
+    return {
+      x:center-552*scale,
+      y:clamp(y,Math.max(waist,headroom),h-610*scale),
+      scale
+    };
+  }
+  if(view.broadcast || view.desktop){
+    // The native window is already placed and sized by the OS. The OBS
+    // browser source instead covers the entire scene, including transparent
+    // space around the avatar where the sleeves and hands can move.
+    const center=view.desktop ? .5 : .922;
+    const height=view.desktop?h:h*.353;
+    const width=view.desktop?w:w*.138;
+    const span=settings.wideArms?2*(1-center)*w/2500:width/1000;
+    const scale=fit(Math.min(span,height/1440));
+    const x=(center+(view.x??0))*w-scale*552;
+    const y=(1+(view.y??0))*h-scale*1440+
+      ((settings.position??7)-7)*.01*Math.min(height,scale*1440);
+    return constrain(x,y,scale);
+  }
+  const scale=fit(Math.min(w/(settings.wideArms?2500:1086),h/1525));
+  const x=w*.5-scale*552+(view.x??0)*w;
+  const y=h-scale*1440+Math.max(0,scale*1525-h)*.925+(view.y??0)*h+
+    (settings.position??7)/100*(settings.wideArms?Math.min(h,scale*1525):h);
+  return constrain(x,y,scale);
+}
+
 export async function createModel(canvas) {
   const parts = await loadParts();
   // Keep the shoulder lace on the body. Both arm segments are drawn as
@@ -273,7 +316,25 @@ export async function createModel(canvas) {
   shade.fillRect(-1,-1,2,2);
   parts.shadow=shadow;
   let {begin,draw,budget} = renderer(canvas,parts);
-  let lost=false;
+  let lost=false,driver,live;
+  function status(label){
+    const node=document.getElementById?.('rigStatus');
+    if(node)node.textContent=label;
+  }
+  function fallback(){
+    driver=null;
+    live?.dispose();
+    live=null;
+    status('Live2D 연결 실패 · 기본 모션 사용 중');
+  }
+  if(typeof window!=='undefined'){
+    loadLunaria().then(core=>{
+      live=core;
+      driver=bindLunaria(core);
+      status('Live2D 연결됨');
+    }).catch(fallback);
+    window.addEventListener('pagehide',e=>{if(!e.persisted)live?.dispose();},{once:true});
+  }
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
   canvas.addEventListener('webglcontextrestored',()=>{
     ({begin,draw,budget}=renderer(canvas,parts));
@@ -296,11 +357,14 @@ export async function createModel(canvas) {
   function render(rig,view) {
     if(lost)return;
     const w = canvas.width, h = canvas.height;
-    const scale = Math.min(w / 1086,h / 1525) * view.zoom;
-    const x = w*.5 - scale*552 + view.x*w;
-    const y = h - scale*1440 + Math.max(0,scale*1525 - h)*.925 + (view.y+(rig.settings.position??7)/100)*h;
+    const {x,y,scale}=projection(w,h,view,rig.settings);
     begin(x,y,scale);
-    face.paint(rig.pose);
+    let frame;
+    if(driver){
+      try{frame=driver(rig);}catch{fallback();}
+    }
+    const head=frame?.head??((u,v)=>rig.head(u,v));
+    face.paint(frame?.pose??rig.pose);
     const jewelry = rig.settings.jewels/72;
     const ornaments = jewelry * rig.settings.dress/70;
     const dangle = (key, root, angle, width, height, pivot) => {
@@ -329,8 +393,8 @@ export async function createModel(canvas) {
     }
     dangle('jewel',rig.torso(552,927),rig.pendant.angle()*ornaments*.64,124,160,.125);
     dangle('drop',rig.torso(552,1343),rig.waist.angle()*ornaments,32,45,.04);
-    draw('head',44,40,(u,v)=>rig.head(u*1378,v*1142));
-    draw('face',32,26,(u,v)=>rig.head(380+u*644,490+v*544));
+    draw('head',44,40,(u,v)=>head(u*1378,v*1142));
+    draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
     let previousEnd;
     for (let i=0;i<2;i++) {
       const point = rig.pins[i];
