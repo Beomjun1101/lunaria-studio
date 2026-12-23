@@ -70,6 +70,7 @@ async function studio(missing=[],storage=new Map()){
     BlinkGate,HeadContinuity,avatarWindow,projection:()=>({x:0,y:0,scale:1}),avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupPresets(){},
+    setupBackgrounds(){return {reset(){},selection:()=>'sky',restore:async()=>''};},
     setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},

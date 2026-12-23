@@ -77,6 +77,18 @@ test('Default portable motion controls match the actual studio range and toggle 
   }
 });
 
+test('Image presets reference only an imported picture and its fit, not a URL or inline data',()=>{
+  const id='01af'.repeat(16),preset=sample();
+  for(const fit of ['cover','contain']){
+    preset.scene={id,fit};
+    assert.deepEqual(decodePreset(JSON.stringify(preset)).scene,{id,fit});
+  }
+  for(const scene of [{id,fit:'auto'},{id,fit:'cover',path:'/file.jpg'},{id:'blob:invalid',fit:'cover'},
+      {id:id.slice(1),fit:'contain'},{id:[id],fit:'contain'},'custom',null]){
+    assert.throws(()=>decodePreset(JSON.stringify({...preset,scene})));
+  }
+});
+
 test('Unknown versions, oversized data, unsupported controls and unsafe payloads never reach apply',async()=>{
   const target=memory([['lunaria.avatar','lunaria']]);
   assert.throws(()=>decodePreset('not json'));

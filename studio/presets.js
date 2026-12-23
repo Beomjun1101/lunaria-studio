@@ -48,11 +48,18 @@ function validVoice(v){
   return validFields&&['local','vcclient','virtual'].includes(v.mode)&&
     typeof v.robot==='boolean'&&Number.isInteger(v.pitch)&&within(v.pitch,-12,12);
 }
+// The image stays local. A preset can only refer to an exact image already
+// imported in this browser, never a file path, URL or inline payload.
+export function validScene(scene){
+  return ['sky','iris','night','green','alpha'].includes(scene)||
+    (exact(scene,'id','fit')&&typeof scene.id==='string'&&/^[0-9a-f]{64}$/.test(scene.id)&&
+     ['cover','contain'].includes(scene.fit));
+}
 function validate(p){
   if(!exact(p,'format','version','name','avatar','pose','mount','scene','attention','closeup','voice','profiles')||
     p.format!==format||p.version!==version||!validName(p.name)||!avatars.includes(p.avatar)||
     !poses.includes(p.pose)||!['front','lap'].includes(p.mount)||typeof p.attention!=='boolean'||
-    !['sky','iris','night','green','alpha'].includes(p.scene)||typeof p.closeup!=='boolean'||
+    !validScene(p.scene)||typeof p.closeup!=='boolean'||
     !validVoice(p.voice)||!exact(p.profiles,...avatars)||!avatars.every(id=>validProfile(p.profiles[id])))
     throw Error('Invalid preset');
   return p;

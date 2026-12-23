@@ -8,6 +8,7 @@ import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
 import {createModel,projection} from './render.js';
 import {setupVoice} from './voice.js';
 import {setupPresets} from './presets.js';
+import {setupBackgrounds} from './backgrounds.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
@@ -20,6 +21,7 @@ let avatar = $('avatar');
 let motion={Rig,ExpressionMixer,BlinkGate,HeadContinuity},project=projection;
 let blinks=new BlinkGate(),continuity=new HeadContinuity();
 const icons = {
+  trash:'<path d="M3 6h18m-12 0V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   window:'<rect x="2" y="4" width="20" height="16" rx="3"/><rect x="10" y="10" width="9" height="7" rx="1" fill="currentColor"/>',
   solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
   broadcast:'<rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3m-2-13 5 3-5 3Z"/>',
@@ -306,11 +308,7 @@ defaultPose.onchange=()=>{
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
 const keys=expressionKeys(name=>selectPose(name,true),poses.map(b=>b.dataset.pose));
 const keymap=shortcutEditor($,poses,keys,readJSON,writeSetting);
-function scene(name) {
-  stage.dataset.scene = name;
-  for (const item of $('scenes').children) item.setAttribute('aria-pressed',item.dataset.scene===name);
-}
-for (const item of $('scenes').children) item.onclick = ()=>scene(item.dataset.scene);
+const backgrounds=setupBackgrounds($);
 
 const layoutKey='lunaria.broadcastLayout';
 const placement={placeX:.922,placeY:1,placeSize:1};
@@ -469,7 +467,7 @@ $('reset').onclick = ()=>{
   $('wideArms').onchange();
   $('studioCloseup').checked=false;
   voice?.reset();
-  scene('sky');
+  backgrounds.reset();
   fit();
   toast('기본 설정으로 돌아왔어요.');
 };
@@ -509,7 +507,9 @@ sky.src='studio/twilight.png';
 function paintShot(shot) {
   const w = shot.width, h = shot.height;
   const ctx = shot.getContext('2d');
-  if (stage.dataset.scene==='sky') {
+  if (stage.dataset.scene==='custom') {
+    backgrounds.paint(ctx,w,h);
+  } else if (stage.dataset.scene==='sky') {
     const cover = getComputedStyle(stage).backgroundSize==='cover';
     const scale = Math.max(w/sky.width,h/sky.height);
     if (cover) ctx.drawImage(sky,(w-sky.width*scale)*.25,(h-sky.height*scale)/2,sky.width*scale,sky.height*scale);
@@ -564,6 +564,10 @@ $('record').onclick=()=>{
   const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
   let stream;
   try {
+    // captureStream can emit the initial bitmap before the next animation
+    // tick. Start from a fully composed scene, including any local photo.
+    if(rig.settings)model.render(rig,view);
+    paintShot(canvas);
     stream=canvas.captureStream(manual?0:FPS);
     const track=voice?.track();
     if(track)stream.addTrack(track.clone());
@@ -581,6 +585,7 @@ $('record').onclick=()=>{
     };
     recorder.onerror=()=>{stopRecording();toast('녹화가 중단됐어요.');};
     recorder.start(1000);
+    stream.getVideoTracks()[0].requestFrame?.();
     recording={recorder,stream,canvas,timer:setTimeout(stopRecording,300000)};
     syncClock();
     $('record').classList.add('live');
@@ -834,7 +839,7 @@ try {
   };
   setupPresets($,{
     capture:()=>({
-      avatar:current,pose:selected,scene:stage.dataset.scene,mount,
+      avatar:current,pose:selected,scene:backgrounds.selection(),mount,
       attention:settings.attention,closeup:$('studioCloseup').checked,
       voice:voice?.getSettings()??{mode:'local',pitch:0,robot:false,noiseReduction:false},
       profile:{
@@ -853,11 +858,11 @@ try {
         await choose(preset.avatar,false,true);
         blinks.reset();greeting.reset();
         selectPose(preset.pose);
-        scene(preset.scene);
+        const backgroundNote=await backgrounds.restore(preset.scene);
         setAttention(preset.attention);
         $('studioCloseup').checked=preset.closeup;
         resetPreview();
-        const notes=[];
+        const notes=backgroundNote?[backgroundNote]:[];
         // Changing camera position restarts its live calibration. Preserve
         // that calibration if a user imports during a tracking session.
         if(camera.active&&mount!==preset.mount)notes.push('연결 중인 카메라 위치는 유지했어요.');
