@@ -16,13 +16,16 @@ export function puppyEye(c,parts,p,i,only=''){
   const open=clamp((1-shut)*(1+.18*p.wide-.045*p.smile),0,1.2);
   const wants=k=>!only||only===k;
   const brow=p['brow'+side];
+  const smile=clamp(p.smile-p.frown);
+  const lift=5*joy+3*smile;
   c.save();
   c.translate(250-92*sign,296);
   c.scale(sign,1);
   if(wants('brow')){
     c.save();
-    c.translate(0,-63-18*brow+shut*4);
-    c.rotate((brow>0?-.19:.19)*p.frown-.11*brow);
+    c.translate(0,-68-16*brow+shut*4);
+    // Level the inner tips and lift the outer tails with the cheek.
+    c.rotate((brow>0?-.19:.19)*p.frown-.08*brow+.15*smile);
     c.fillStyle='#906763';
     c.beginPath();
     c.moveTo(-39,7);
@@ -34,15 +37,17 @@ export function puppyEye(c,parts,p,i,only=''){
   }
   if(wants('cheek')){
     const warmth=clamp(p.blush||0);
-    const lift=5*joy+2*p.smile;
-    cheek(c,-17,65-lift,78+6*warmth,39+6*warmth,.14,.104+.184*warmth);
+    cheek(c,-18,73-lift,85+6*warmth,44+6*warmth,.10,.192+.17*warmth+.035*smile);
+    cheek(c,-18,70-lift,55,21,.10,.052+.045*warmth);
   }
+  // Keep the eye centres, cheekbones and brows on their tracking points.
+  c.scale(1.12,1.15);
   // Raise the lower lid during a laugh. Ease the arch back down before
   // the eye reopens so the iris does not pop in above the closed lash.
   const happy=joy*ease(shut);
-  const outer=8+shut*3,inner=3+7*shut;
+  const outer=lerp(7-10*smile,11,shut),inner=3+7*shut;
   const fold=17-13*shut*p.smile-(20+8*p.smile)*happy;
-  const top=fold-open*65, bottom=fold+open*30;
+  const top=fold-open*65, bottom=fold+open*(30-3*smile);
   function upper(){
     c.moveTo(-55,outer);
     c.bezierCurveTo(-39,top,31,top-6,43,inner);
@@ -133,20 +138,24 @@ export function puppyEye(c,parts,p,i,only=''){
 export function puppyMouth(c,parts,p){
   const jaw=clamp(p.jaw), smile=clamp(p.smile), round=ease(p.round*1.3);
   const grin=smile-.96*p.frown;
-  const w=lerp(21+smile*12+ease(jaw/.7)*(19-4*(p.joy||0)),15+7*jaw,round);
+  const w=lerp(21+smile*20+ease(jaw/.7)*(12-4*(p.joy||0)),15+7*jaw,round);
   const h=jaw*(26+42*jaw+9*round);
-  const arc=grin*(7+4*jaw+2*(p.joy||0));
+  const cornerLift=4*smile*(1-ease(jaw/.43));
+  const arc=grin*(7+4*smile+cornerLift+3*jaw+2*(p.joy||0))*(1-.68*round);
   c.save();
   c.translate(250,429+jaw*7);
-  const blend=ease(jaw/.12);
-  if(blend<1&&grin>0){
-    c.globalAlpha=(1-blend)*ease(grin/.5);
-    c.drawImage(parts.lip,-w,-4,2*w,15);
-  }
-  c.globalAlpha=1-(1-blend)*ease(grin/.5);
-  const rim=-arc*(.6+.25*(p.joy||0));
-  c.beginPath();c.moveTo(-w,rim);
+  // Keep one lip line from rest into speech. The old flat closed-mouth
+  // sprite is used only for the soft colour underneath the lower lip.
+  const rim=-arc*(.66+.19*(p.joy||0));
   const span=w*(.54+round*.63);
+  if(grin>0&&jaw<.35){
+    c.save();
+    c.globalAlpha=.60*ease(grin/.5)*(1-ease(jaw/.35));
+    c.drawImage(parts.lip,0,parts.lip.height*.5,parts.lip.width,parts.lip.height*.5,
+      -w*.79,arc*.41,w*1.58,9);
+    c.restore();
+  }
+  c.beginPath();c.moveTo(-w,rim);
   c.bezierCurveTo(-span,arc*.75-h*.59,span,arc*.75-h*.59,w,rim);
   c.bezierCurveTo(span,arc*.75+h*.78,-span,arc*.75+h*.78,-w,rim);
   const shadow=c.createLinearGradient(0,-h*.45,0,h*.64+1);
@@ -154,7 +163,12 @@ export function puppyMouth(c,parts,p){
   shadow.addColorStop(.8,'#b74d5b');
   shadow.addColorStop(1,'#fd9e96');
   c.fillStyle=shadow;c.fill();
-  c.strokeStyle='#87413f';c.lineWidth=1.9;c.stroke();
+  c.strokeStyle='#863e3e';c.lineWidth=2.5-.55*jaw;c.lineJoin='round';c.stroke();
+  if(cornerLift>0){
+    for(const side of [-1,1]){
+      oval(c,side*w,rim,1.95,1.65,'rgba(151,65,57,'+cornerLift*.19+')');
+    }
+  }
   if(jaw>.06){
     c.clip();
     oval(c,0,h*.54+arc*.2,w*.85,h*.34,'#ffaaa0');

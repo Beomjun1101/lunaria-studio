@@ -127,6 +127,32 @@ test('Held expressions reach normal avatar output, X restores smile and reset cl
   assert.equal(ui.shortcuts.dataset.active,'happy');
 });
 
+test('Maltese opens on a smile and settles back after laughing and waving',async()=>{
+  const store=new Map([['lunaria.avatar','maltese'],['lunaria.defaultPose.maltese','natural'],
+    ['lunaria.defaultPose','natural']]);
+  const {state,ui,tick,key}=await studio([],store);
+  assert.equal(ui.defaultPose.value,'happy');
+  ui.webcam.onclick();
+  state.live={frown:.8};
+  const checkSmile=()=>{
+    const {goal}=state.packet;
+    assert.ok(goal.smile>=.72);
+    assert.equal(goal.frown,0);
+    for(const field of ['closedL','closedR','jaw'])assert.equal(goal[field],0);
+  };
+  tick();checkSmile();
+  for(const code of ['KeyZ','KeyC']){
+    key('keydown',code);
+    for(let i=0;i<28;i++)tick();
+    if(code==='KeyZ')assert.equal(state.packet.goal.closedL,1);
+    else assert.ok(state.packet.goal.smile>.8);
+    key('keyup',code);
+    for(let i=0;i<44;i++)tick();
+    checkSmile();
+  }
+  assert.equal(store.get('lunaria.defaultPose'),'natural');
+});
+
 test('Saved default survives reload and remains independent of X',async()=>{
   const storage=new Map([['lunaria.defaultPose','bogus']]);
   const {ui,key,happy}=await studio([],storage);

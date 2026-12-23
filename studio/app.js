@@ -260,16 +260,17 @@ function selectPose(name) {
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
 const defaultPose=$('defaultPose');
-const preference='lunaria.defaultPose';
+// Start Maltese on the new smile once. Keep subsequent user choices and
+// Lunaria's own preference independent of this change.
+const preference=()=>current==='maltese'?'lunaria.defaultPose.v2':'lunaria.defaultPose';
 function useDefault(name,save=false){
   const pose=poses.some(b=>b.dataset.pose===name)?name:'happy';
   defaultPose.value=pose;
   selectPose(pose);
   if(save){
-    writeSetting(preference,pose);
+    writeSetting(preference(),pose);
   }
 }
-useDefault(readSetting(preference));
 defaultPose.onchange=()=>{
   useDefault(defaultPose.value,true);
   defaultPose.blur?.();
@@ -444,7 +445,9 @@ function restoreProfile(id){
   $('profileNote').textContent=profile.name+'의 배치, 기본 표정, 동작을 따로 저장해요.';
   $('jointProfile').textContent=profile.name+' 전용 관절 · 얼굴과 양팔, 손가락 최대 53점';
   layout({...placement,...readJSON(layoutKey)},false);
-  useDefault(readSetting(preference));
+  useDefault(readSetting(preference()));
+  // Warm up only the new avatar. Later expression changes still crossfade.
+  Object.assign(rig.pose,mixer.sample(rest,selected,1));
   bindKeys(readJSON('lunaria.keys'));
   resize();
 }

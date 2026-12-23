@@ -9,31 +9,12 @@ export const maltesePaths=Object.fromEntries(
   'long lip knit lace pad cuff skin eyes chestnut ruby fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
 );
 
-// One tapered streak in the screen-left bangs. The tint and
-// specular band move with one lock, never with the whole white fringe.
-function chestnutLock(){
-  const canvas=document.createElement('canvas');
-  canvas.width=88;canvas.height=1024;
-  const c=canvas.getContext('2d');
-  const paint=(d,fill,edge)=>{
-    const p=new Path2D(d);
-    c.fillStyle=fill;c.fill(p);
-    if(edge){c.strokeStyle=edge;c.lineWidth=2;c.stroke(p);}
-  };
-  const color=c.createLinearGradient(0,0,0,1024);
-  for(const [t,value] of [[0,'#775343'],[.29,'#926047'],[.49,'#bd8660'],[.6,'#a06d52'],[.81,'#93614d'],[1,'#cca184']])color.addColorStop(t,value);
-  paint('M44 3 C26 145 11 327 15 495 C16 684 8 795 43 1019 C39 858 83 692 74 482 C70 255 59 114 44 3Z',color,'#754b3d');
-  paint('M25 237 Q15 540 39 905 Q8 655 25 237Z','#e5b48b');
-  paint('M60 230 Q70 575 46 949 Q82 510 60 230Z','#81513e');
-  paint('M29 384 Q40 355 46 391 L53 376 Q59 403 58 458 L49 437 L46 462 L37 426 L31 455Z','rgba(255,222,183,.47)');
-  paint('M39 36 Q45 270 31 663 Q46 522 39 36Z','rgba(244,197,151,.38)');
-  paint('M57 485 Q60 679 43 922 Q56 645 57 485Z','#d99773');
-  paint('M39 607 Q44 775 41 838 L45 723Z','#e9b298');
-  return canvas;
-}
-function lockPoint(u,v){
-  const x=-54-166*v+92*v*v;
-  return {x:x+32*(u-.5),y:-39+290*v};
+// The chestnut lock is dyed into the fringe. A small region of that same
+// mesh can bend, with zero influence at the parting and on the face frame.
+export function lockWeight(u,v){
+  const tip=ease((v-.14)/.4)*ease((.70-v)/.13);
+  const centre=.27+.16*(1-ease((v-.085)/.35));
+  return tip*ease(1-Math.abs(u-centre)/.105);
 }
 
 // Coordinates are local to the face. Both eyelid halves follow the
@@ -61,6 +42,13 @@ export function makeMaltese(parts){
   hair.fillRect(202,135,356,384);
   hair.restore();
   hair.drawImage(source,0,0);
+  hair.globalCompositeOperation='source-atop';
+  const ends=hair.createLinearGradient(0,back.height*.52,0,back.height);
+  ends.addColorStop(0,'rgba(243,197,190,0)');
+  ends.addColorStop(.65,'rgba(244,172,167,.10)');
+  ends.addColorStop(1,'rgba(187,150,212,.18)');
+  hair.fillStyle=ends;
+  hair.fillRect(0,0,back.width,back.height);
   parts.long=back;
 
   // The lace, bow and bell share an image. Anchor the ribbon at its
@@ -86,9 +74,8 @@ export function makeMaltese(parts){
     parts[key]=part;
   }
 
-  parts.extension=chestnutLock();
   // Reflected peach light from the shoulders. At the centre of the
-  // face the base is (248,234,228) and the sweater's skin is (251,224,208).
+  // face the base is (248,234,228) and the sweater's skin is (251,222,206).
   // Match those midtones before adding live blush, eyes or mouth.
   const lit=document.createElement('canvas');
   lit.width=430;lit.height=505;
@@ -97,10 +84,36 @@ export function makeMaltese(parts){
   light.globalCompositeOperation='source-atop';
   const bounce=light.createLinearGradient(0,0,0,505);
   bounce.addColorStop(0,'rgba(255,194,150,.19)');
-  bounce.addColorStop(.6,'rgba(255,194,150,.25)');
-  bounce.addColorStop(1,'rgba(255,194,150,.26)');
+  bounce.addColorStop(.6,'rgba(255,192,150,.27)');
+  bounce.addColorStop(1,'rgba(255,192,150,.28)');
   light.fillStyle=bounce;
   light.fillRect(0,0,430,505);
+  // Bake soft form shadows into the skin once. Source-atop preserves the
+  // existing antialiasing at the jaw and the original skin midtones.
+  const glow=(x,y,w,h,rgb,alpha)=>{
+    light.save();
+    light.translate(x,y);light.scale(w,h);
+    const g=light.createRadialGradient(0,0,0,0,0,1);
+    g.addColorStop(0,'rgba('+rgb+','+alpha+')');
+    g.addColorStop(.5,'rgba('+rgb+','+alpha*.37+')');
+    g.addColorStop(1,'rgba('+rgb+',0)');
+    light.fillStyle=g;light.fillRect(-1,-1,2,2);
+    light.restore();
+  };
+  const edge=light.createRadialGradient(215,315,90,215,276,228);
+  edge.addColorStop(0,'rgba(170,75,62,0)');
+  edge.addColorStop(.68,'rgba(172,78,67,.04)');
+  edge.addColorStop(1,'rgba(149,65,56,.20)');
+  light.fillStyle=edge;light.fillRect(0,0,430,505);
+  for(const side of [-1,1]){
+    glow(215+side*99,228,105,66,'162,77,74',.15);
+    glow(215+side*104,321,56,25,'255,250,231',.32);
+  }
+  glow(223,347,19,36,'199,98,68',.16);
+  glow(215,359,19,10,'177,88,71',.20);
+  glow(210,321,13,36,'255,249,230',.38);
+  glow(215,424,28,8,'180,79,65',.16);
+  glow(215,452,58,24,'255,244,222',.35);
   parts.litSkin=lit;
   const face=document.createElement('canvas');
   face.width=500;
@@ -109,6 +122,18 @@ export function makeMaltese(parts){
   function paint(p){
     ctx.clearRect(0,0,500,540);
     ctx.drawImage(parts.litSkin,35,20);
+    // Turn the light across the cheeks without recolouring the eyes.
+    if(Math.abs(p.yaw)>.01){
+      ctx.save();
+      ctx.globalCompositeOperation='source-atop';
+      ctx.globalAlpha=Math.min(1,Math.abs(p.yaw));
+      const cast=ctx.createLinearGradient(p.yaw>0?40:460,0,p.yaw>0?460:40,0);
+      cast.addColorStop(0,'rgba(149,62,54,.16)');
+      cast.addColorStop(.6,'rgba(206,105,86,0)');
+      cast.addColorStop(1,'rgba(255,243,219,.13)');
+      ctx.fillStyle=cast;ctx.fillRect(0,0,500,540);
+      ctx.restore();
+    }
     puppyEye(ctx,parts,p,0);
     puppyEye(ctx,parts,p,1);
     puppyMouth(ctx,parts,p);
@@ -122,11 +147,6 @@ export function makeMaltese(parts){
     c.drawImage(parts.long,-510,-96,1020,1190);
     c.drawImage(face,-250,0);
     c.drawImage(parts.fringe,-280,-79,560,598);
-    const lock=parts.extension;
-    for(let j=0;j<64;j++){
-      const {x,y}=lockPoint(0,j/64);
-      c.drawImage(lock,0,16*j,88,16,x,y,32,5);
-    }
     c.drawImage(parts.left,earX(0),-33,earWidth,295);
     c.drawImage(parts.right,earX(1),-33,earWidth,295);
   }
@@ -143,7 +163,14 @@ export function drawMaltese(draw,rig,head,front,garment){
   draw('knit',36,56,(u,v)=>{
     const width=770+24*ease((v-.13)/.07)-52*ease((v-.265)/.14);
     const rib=ease((v-.205)/.14)*ease((.57-v)/.21);
-    return rig.torso(552+(u-.5)*width,535+1330*v+22*rib);
+    // Carry the cable pattern over the rounded fold. Leave the upper
+    // lace, centre bow and sleeve overlap fixed to the torso.
+    const across=2*u-1;
+    const drape=ease((v-.22)/.13)*ease((.505-v)/.12)
+      *ease((.95-Math.abs(across))/.3);
+    const curve=drape*Math.sin(across*Math.PI);
+    return rig.torso(552+(u-.5)*width+curve*10+drape*rig.chestYaw*12,
+      535+1330*v+22*rib+drape*10*across**2);
   });
   garment?.(rig);
   if(rig.settings.accessory!==0){
@@ -171,16 +198,14 @@ export function drawMaltese(draw,rig,head,front,garment){
     const smile=rig.pose.smile+rig.pose.joy*.45;
     return project(x+cheek*smile*x*.018,y-cheek*smile*6);
   });
+  const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
   draw('fringe',28,32,(u,v)=>{
     const x=560*u-280,y=598*v-79;
-    return rig.fringePoint(x,y,project(x,y));
-  });
-  const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
-  draw('extension',4,32,(u,v)=>{
-    const {x,y}=lockPoint(u,v),pt=rig.fringePoint(x,y,project(x,y));
-    const tail=rig.extension.offset(v,gain);
-    const free=ease((v-.22)/.78);
-    return {x:pt.x+free*8*Math.tanh(tail.x/40),y:pt.y+free*3*Math.tanh(tail.y/23)};
+    const pt=rig.fringePoint(x,y,project(x,y));
+    const weight=lockWeight(u,v);
+    if(!weight)return pt;
+    const tail=rig.extension.offset(clamp((v-.085)/.47),gain);
+    return {x:pt.x+weight*4*Math.tanh(tail.x/40),y:pt.y+weight*1.5*Math.tanh(tail.y/23)};
   });
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;

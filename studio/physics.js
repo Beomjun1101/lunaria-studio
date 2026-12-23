@@ -486,7 +486,8 @@ export class Rig {
     const dog=this.profile===avatars.maltese;
     const depth = Math.max(0, 1 - (x/(dog?233:238))**2 - ((y + (dog?137:123))/255)**2);
     const nose = Math.exp(-((x*x + (y+49)**2)/2700));
-    const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?12:9)-9);
+    const cheek=dog?Math.exp(-(((Math.abs(x)-103)**2+(y+78)**2)/4700)):0;
+    const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9);
     const jaw = 10 * this.pose.jaw * ease((v - 874)/195);
     const dy = y + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
     const cos = this.cos, sin = this.sin;

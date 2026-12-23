@@ -85,25 +85,34 @@ test('With identical head turns the two sets of attachments and hair physics rem
   assert.ok(Object.isFrozen(m.profile.arms.left));
 });
 
-test('Only one brown streak follows the left bangs, with a pinned root and a tip above the eye',()=>{
+test('Chestnut strand shares the fringe mesh, with a pinned parting and no folding through turns',()=>{
   const rig=new Rig();
   let maximum=0;
   for(let i=0;i<128;i++){
     const yaw=Math.sin(i/8)*.93,roll=Math.cos(i/12)*.6;
     rig.step({...rest,yaw,roll},1/32,i/32,{avatar:1});
     const layers=[];
-    drawMaltese((id,cols,rows,project)=>{if(id==='extension')layers.push(project);},
-      rig,(x,y)=>rig.head(x,y),true);
+    drawMaltese((id,cols,rows,project)=>{
+      assert.notEqual(id,'extension');
+      if(id==='fringe')layers.push({project,cols,rows});
+    },rig,(x,y)=>rig.head(x,y),true);
     assert.equal(layers.length,1);
-    const project=layers[0];
-    const root=project(.5,0),tip=project(.5,1),anchor=rig.crown(...rig.profile.roots.extension);
+    const {project,cols,rows}=layers[0];
+    const root=project(243/560,52/598),tip=project(152/560,332/598);
+    const anchor=rig.crown(...rig.profile.roots.extension);
     assert.ok(Math.hypot(root.x-anchor.x,root.y-anchor.y)<1);
     const eye=rig.head(rig.profile.eyes.left,rig.profile.eyes.y);
     assert.ok(tip.y<eye.y-20);
     assert.ok(tip.x<rig.origin.x);
     const length=Math.hypot(tip.x-root.x,tip.y-root.y);
-    assert.ok(length>236&&length<350);
+    assert.ok(length>220&&length<350);
     maximum=Math.max(maximum,Math.abs(rig.extension.angle()));
+    const area=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y);
+    for(let x=4;x<=13;x++)for(let y=3;y<22;y++){
+      const a=project(x/cols,y/rows),b=project((x+1)/cols,y/rows);
+      const c=project(x/cols,(y+1)/rows),d=project((x+1)/cols,(y+1)/rows);
+      assert.ok(area(a,b,c)>0&&area(d,c,b)>0);
+    }
   }
   assert.ok(maximum>.01);
 });
