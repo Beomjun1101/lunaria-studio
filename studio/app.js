@@ -529,7 +529,38 @@ window.addEventListener('pagehide',()=>{backgroundClock?.terminate();backgroundC
 try {
   resize();
   model = await createModel(avatar);
-  for (const button of poses) model.thumbnail(button.firstElementChild,button.dataset.pose);
+  const picker=$('avatarPicker');
+  let current='lunaria';
+  async function choose(id){
+    picker.disabled=true;
+    $('onair').disabled=true;
+    try{
+      await model.select(id);
+      current=id;
+      avatar.setAttribute('aria-label',id==='maltese'?'말티즈 실시간 상반신 모델':'루나리아 실시간 상반신 모델');
+      try{localStorage.setItem('lunaria.avatar',id);}catch{}
+    }catch(error){
+      console.error(error);
+      toast('아바타를 불러오지 못해 현재 모델을 유지해요.');
+    }finally{
+      picker.value=current;
+      picker.disabled=false;
+      $('onair').disabled=false;
+    }
+    for(const button of poses)model.thumbnail(button.firstElementChild,button.dataset.pose);
+  }
+  let saved;
+  try{saved=localStorage.getItem('lunaria.avatar');}catch{}
+  await choose(saved==='maltese'?'maltese':'lunaria');
+  picker.onchange=()=>{
+    if(output.active||recording){
+      picker.value=current;
+      toast('방송 출력이나 녹화를 종료한 뒤 아바타를 바꿔 주세요.');
+      return;
+    }
+    choose(picker.value);
+    picker.blur();
+  };
   $('loading').hidden = true;
   modeButton();
   requestAnimationFrame(animate);

@@ -1,0 +1,94 @@
+import {clamp,ease,express,rest} from './physics.js';
+import {drawMouth} from './face.js';
+
+export const maltesePaths=Object.fromEntries(
+  'long lip knit lace pad cuff skin eyes fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
+);
+
+// Coordinates are local to the face. Both eyelid halves follow the
+// same projection as the cheeks, even at maximum yaw.
+export function makeMaltese(parts){
+  const face=document.createElement('canvas');
+  face.width=500;
+  face.height=540;
+  const ctx=face.getContext('2d');
+  const lips=document.createElement('canvas');
+  lips.width=240;
+  lips.height=220;
+  const layer=lips.getContext('2d');
+  layer.translate(120-703,110-941);
+  const mouths={...parts,neutral:parts.lip};
+  function paint(p){
+    ctx.clearRect(0,0,500,540);
+    ctx.drawImage(parts.skin,35,20,430,505);
+    for(const [i,side] of ['L','R'].entries()){
+      const shut=clamp(p['closed'+side]),mix=ease((shut-.59)/.36);
+      const x=250+(i?1:-1)*88;
+      const y=294+7*shut;
+      const height=(94+12*p.wide-6*p.smile)*(1-.79*shut);
+      const half=(img,alpha,h,offset)=>{
+        ctx.globalAlpha=alpha;
+        ctx.drawImage(img,i*img.width/2,0,img.width/2,img.height,
+          x-88+offset,y-h/2,176,h);
+      };
+      ctx.save();
+      ctx.strokeStyle='#997369';
+      ctx.lineWidth=2.7;
+      ctx.lineCap='round';
+      const brow=232-p['brow'+side]*18;
+      ctx.beginPath();
+      ctx.moveTo(x-38,brow+(i?0:7));
+      ctx.quadraticCurveTo(x,brow-13,x+38,brow+(i?7:0));
+      ctx.stroke();
+      half(parts.eyes,1-mix,height,p.gazeX*3);
+      half(parts.blink,mix,46,0);
+      ctx.restore();
+    }
+    layer.clearRect(583,831,240,220);
+    drawMouth(layer,mouths,p);
+    ctx.drawImage(lips,164,354,172,154);
+  }
+  function thumbnail(target,style){
+    target.width=target.height=200;
+    const c=target.getContext('2d');
+    paint(express(rest,style));
+    c.scale(.31,.31);
+    c.translate(322,85);
+    c.drawImage(parts.long,-510,-96,1020,1190);
+    c.drawImage(face,-250,0);
+    c.drawImage(parts.fringe,-280,-79,560,598);
+    c.drawImage(parts.left,-388,-33,208,295);
+    c.drawImage(parts.right,180,-33,208,295);
+  }
+  return {face,paint,thumbnail};
+}
+
+export function drawMaltese(draw,rig,head,front){
+  if(!front){
+    draw('long',30,40,(u,v)=>rig.rear(42+1020*u,24+1190*v));
+    return;
+  }
+  draw('knit',36,56,(u,v)=>rig.torso(167+770*u,535+1330*v));
+  draw('lace',12,8,(u,v)=>{
+    const swing=rig.pin[0].angle()*rig.settings.jewels/72;
+    return rig.frame(444+216*u+Math.sin(swing)*22*v*v,615+88*v);
+  });
+  const project=(x,y)=>{
+    const v=925+(y-427)/.526;
+    const pt=head(702+x/.526,Math.max(0,v));
+    const dy=Math.min(0,v)*.526;
+    return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
+  };
+  draw('dogFace',28,32,(u,v)=>project(500*u-250,540*v));
+  draw('fringe',28,32,(u,v)=>project(560*u-280,598*v-79));
+  for(const [i,key] of ['left','right'].entries()){
+    const swing=rig.pin[i].angle()*rig.settings.earrings/75;
+    draw(key,10,16,(u,v)=>{
+      const x=(i?180:-388)+208*u;
+      const pt=project(clamp(x,-340,340),295*v-33);
+      const extra=x-clamp(x,-340,340);
+      return {x:pt.x+extra*rig.cos+Math.sin(swing)*50*v*v,
+        y:pt.y+extra*rig.sin-15*(1-Math.cos(swing))*v};
+    });
+  }
+}

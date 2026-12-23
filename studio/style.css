@@ -271,3 +271,6 @@ dialog a{color:#c6baff}
 body.only .tools,body.only aside,body.only #notice{display:none}
 body.only #stage{height:100dvh}
 @media(max-width:480px){#onair{padding:0 8px;font-size:12px}#onair svg{display:none}.row{gap:6px}#mode{padding:0 9px;font-size:12px}}
+
+#character section.expression-title{justify-content:space-between;margin-bottom:0}
+#avatarPicker{min-height:34px;width:52%;padding:4px 10px;border-radius:9px}

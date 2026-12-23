@@ -4,6 +4,7 @@ import {FrameClock,PoseStream} from './clock.js';
 
 const canvas=document.querySelector('canvas');
 const model=await createModel(canvas);
+if(canvas.dataset.avatar==='maltese')await model.select('maltese');
 const rig=new Rig();
 const desktop=location.hash==='#desktop';
 const view={x:0,y:0,zoom:1,desktop,broadcast:!desktop};

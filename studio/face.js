@@ -214,7 +214,7 @@ const shapes = [
   [.48,'ah-medium'],[.75,'smile'],[1,'ah']
 ];
 
-function drawMouth(ctx, parts, pose) {
+export function drawMouth(ctx, parts, pose) {
   const jaw = clamp(pose.jaw);
   const round = clamp(pose.round * 1.5);
   const smile = clamp(pose.smile);

@@ -8,7 +8,7 @@ import {validFrame} from './studio/clock.js';
 import {mocPath,validMoc} from './auth.mjs';
 
 const files=new Set(['overlay.html','studio/overlay.js','studio/overlay.css','studio/clock.js',
-  'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js',
+  'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js','studio/maltese.js',
   'studio/cubism-params.js','studio/lunaria.js',mocPath.slice(1),
   ...Object.values(paths).map(s=>'parts/'+s+'.png')]);
 const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png',moc3:'application/octet-stream'};
@@ -62,7 +62,7 @@ export function outputService(origin){
       if(body.desktop&&!live?.child&&!desktopAvailable(command))return new Response(null,{status:501});
       if(!live){
         const id=randomBytes(32).toString('hex');
-        live={owner,id,model,clients:new Set(),last:Date.now()};
+        live={owner,id,avatar:body.avatar==='maltese'?'maltese':'lunaria',model,clients:new Set(),last:Date.now()};
       }
       const url=origin+'/output/'+live.id+'/';
       if(command){
@@ -116,7 +116,10 @@ export function outputService(origin){
     const channel=live;
     const data=path.startsWith('parts/')?await channel.model?.('/'+path):await readFile(new URL('./'+path,import.meta.url));
     if(!data || channel!==live || ('/'+path===mocPath&&!validMoc(data)))return res.writeHead(404,headers).end();
-    res.writeHead(200,{...headers,'Content-Type':types[path.split('.').pop()]}).end(data);
+    const result=path==='overlay.html'&&channel.avatar==='maltese'
+      ?Buffer.from(data).toString('utf8').replace('<canvas ','<canvas data-avatar="maltese" ')
+      :data;
+    res.writeHead(200,{...headers,'Content-Type':types[path.split('.').pop()]}).end(result);
   }
   return {control,output,end,logout:owner=>{if(live && live.owner===owner)end();}};
 }

@@ -36,7 +36,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     if(starting)return;
     const attempt=starting={};
     try{
-      const response=await post('start',{desktop});
+      const response=await post('start',{desktop,avatar:$('avatarPicker')?.value});
       if(desktop && (response.status===501 || response.status===503))showDesktop(false);
       if(!response.ok)throw Error();
       const {url}=await response.json();
@@ -141,5 +141,5 @@ export function connectOutput($,toast,onChange=()=>{}){
   }
   window.addEventListener('keydown',e=>{if(e.key==='Escape')leave();});
   $('stage').addEventListener('dblclick',leave);
-  return {stop,send,get active(){return broadcasting;}};
+  return {stop,send,get active(){return broadcasting||!!starting;}};
 }

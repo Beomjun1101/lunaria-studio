@@ -1,3 +1,4 @@
+import {maltesePaths,makeMaltese,drawMaltese} from './maltese.js';
 import {clamp, ease, express, rest} from './physics.js';
 import {loadLunaria,bindLunaria} from './lunaria.js';
 import {makeFace} from './face.js';
@@ -14,9 +15,11 @@ for (const name of handSprites) paths[name] = 'hands/' + name;
 for (const name of ['neutral','barely-open','parted','ah-medium','ah','smile','o-medium','o']) {
   paths[name] = 'mouth/' + name;
 }
-async function loadParts() {
+const initialPaths={...paths};
+Object.assign(paths,maltesePaths);
+async function loadParts(source=initialPaths) {
   const images = {};
-  await Promise.all(Object.entries(paths).map(async ([name,path]) => {
+  await Promise.all(Object.entries(source).map(async ([name,path]) => {
     const image = new Image();
     image.src = 'parts/' + path + '.png';
     await image.decode();
@@ -79,8 +82,8 @@ function renderer(canvas, parts) {
   function bind(key) {
     if (textures[key]) {
       gl.bindTexture(gl.TEXTURE_2D,textures[key]);
-      if (key === 'face') {
-        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,parts.face);
+      if (key === 'face'||key==='dogFace') {
+        gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,parts[key]);
         // At broadcast scale a mouth can be only a few pixels tall. Keep
         // the filtered levels in sync on every paint, including speech.
         if(modern)gl.generateMipmap(gl.TEXTURE_2D);
@@ -330,7 +333,37 @@ export async function createModel(canvas) {
     lost=false;
   });
 
+  let dog,active=false;
+  async function select(id){
+    if(id==='maltese'&&!dog){
+      Object.assign(parts,await loadParts(maltesePaths));
+      // Split the knit at the elbow with a shared overlap for bends.
+      for(const [key,start,end] of [['upper',.16,.63],['lower',.50,1]]){
+        const crop=document.createElement('canvas'),img=parts.cuff;
+        crop.width=img.width;
+        crop.height=Math.round(img.height*(end-start));
+        const layer=crop.getContext('2d');
+        const w=crop.width,h=crop.height;
+        // Keep a rounded cap on each side of the flexing elbow.
+        layer.beginPath();
+        if(key==='lower'){
+          layer.rect(0,.23*h,w,h);
+          layer.ellipse(.53*w,.235*h,.39*w,.234*h,0,0,2*Math.PI);
+        }else{
+          layer.rect(0,0,w,.76*h);
+          layer.ellipse(.49*w,.755*h,.39*w,.244*h,0,0,2*Math.PI);
+        }
+        layer.clip();
+        layer.drawImage(img,0,-Math.round(start*img.height));
+        parts[key]=crop;
+      }
+      dog=makeMaltese(parts);
+      parts.dogFace=dog.face;
+    }
+    active=id==='maltese';
+  }
   function thumbnail(target,style) {
+    if(active)return dog.thumbnail(target,style);
     target.width = 200;
     target.height = 200;
     const ctx = target.getContext('2d');
@@ -353,7 +386,8 @@ export async function createModel(canvas) {
       try{frame=driver(rig);}catch{fallback();}
     }
     const head=frame?.head??((u,v)=>rig.head(u,v));
-    face.paint(frame?.pose??rig.pose,!!budget);
+    if(active)dog.paint(frame?.pose??rig.pose);
+    else face.paint(frame?.pose??rig.pose,!!budget);
     const jewelry = rig.settings.jewels/72;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
@@ -363,46 +397,60 @@ export async function createModel(canvas) {
       });
     };
 
-    draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
+    if(active)drawMaltese(draw,rig,head,false);
+    else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
     const under=arm=>ease((arm.wrist.y-arm.shoulder.y-470)/155)*
       ease(((arm.wrist.x-arm.shoulder.x)*arm.side+180)/150);
+    function costume(key,cols,rows,project,alpha){
+      if(!active)return draw(key,cols,rows,project,alpha);
+      if(key==='palm')return draw('pad',cols,rows,(u,v)=>project(.09+.82*u,.065+.91*v),alpha);
+      if(key!=='sleeve')return draw(key,cols,rows,project,alpha);
+      const upper=rows===10;
+      draw(upper?'upper':'lower',8,20,(u,v)=>{
+        const t=upper?.16+.47*v:.50+.50*v;
+        return project(.5+(u-(.82-.56*t))*1.58,upper?v:1-v);
+      },alpha);
+    }
     function drawArm(arm,back){
       const opacity=back?under(arm):1-under(arm);
-      if(opacity>=1)arm.draw(draw);
+      if(opacity>=1)arm.draw(costume);
       else if(opacity>0)arm.draw((key,cols,rows,project,alpha=1)=>
-        draw(key,cols,rows,project,alpha*Math.sqrt(opacity)));
+        costume(key,cols,rows,project,alpha*Math.sqrt(opacity)));
     }
     for (const arm of rig.arms){
-      arm.drawUpper(draw);
+      arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
-    draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
-    for (let i=0; i<2; i++) {
-      draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
-    }
-    draw('head',44,40,(u,v)=>head(u*1378,v*1142));
-    draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
-    let previousEnd;
-    for (let i=0;i<2;i++) {
-      const point = rig.pins[i];
-      const length = i ? 31 : 47;
-      const swing = rig.pin[i].angle() * jewelry * rig.settings.hairpin / 78;
-      // Limit the short pendant's inward swing so that the two stones
-      // retain clearance, while keeping both chain lengths constant.
-      const min = previousEnd ? Math.asin(clamp((previousEnd.x + 16 - point.x)/length,-.72,.72)) : -.68;
-      const angle = clamp(swing,min,.68);
-      const end = {x:point.x+Math.sin(angle)*length,y:point.y+Math.cos(angle)*length};
-      previousEnd = end;
-      dangle('chain',point,angle,5,length-5,0);
-      dangle('drop',end,angle,24,31,.52);
-      draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
+    if(active)drawMaltese(draw,rig,head,true);
+    else {
+      draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
+      draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
+      for (let i=0; i<2; i++) {
+        draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
+      }
+      draw('head',44,40,(u,v)=>head(u*1378,v*1142));
+      draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
+      let previousEnd;
+      for (let i=0;i<2;i++) {
+        const point = rig.pins[i];
+        const length = i ? 31 : 47;
+        const swing = rig.pin[i].angle() * jewelry * rig.settings.hairpin / 78;
+        // Limit the short pendant's inward swing so that the two stones
+        // retain clearance, while keeping both chain lengths constant.
+        const min = previousEnd ? Math.asin(clamp((previousEnd.x + 16 - point.x)/length,-.72,.72)) : -.68;
+        const angle = clamp(swing,min,.68);
+        const end = {x:point.x+Math.sin(angle)*length,y:point.y+Math.cos(angle)*length};
+        previousEnd = end;
+        dangle('chain',point,angle,5,length-5,0);
+        dangle('drop',end,angle,24,31,.52);
+        draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
+      }
     }
     const [left,right]=rig.arms;
     if(rig.nearest===left){drawArm(right,false);drawArm(left,false);}
     else {drawArm(left,false);drawArm(right,false);}
   }
-  return {render,thumbnail,get budget(){return budget;}};
+  return {render,thumbnail,select,get budget(){return budget;}};
 }
