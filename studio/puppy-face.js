@@ -1,4 +1,4 @@
-import {cheek,cubic} from './face.js';
+import {cheek,cubic,drawTongue} from './face.js';
 import {clamp,ease,lerp} from './physics.js';
 
 const oval=(c,x,y,w,h,color)=>{
@@ -29,20 +29,23 @@ export function puppyEye(c,parts,p,i,only=''){
   const brow=p['brow'+side];
   const smile=clamp(p.smile-p.frown);
   const lift=5*joy+3*smile;
+  const laugh=ease(joy)*ease(shut);
+  const accent=clamp(laugh+.16*smile*shut);
   c.save();
   c.translate(250-92*sign,296);
   c.scale(sign,1);
   if(wants('brow')){
     c.save();
-    c.translate(0,-68-16*brow+shut*4);
+    // Keep the arc just below the bangs when the cheeks lift.
+    c.translate(-3*accent,-68-16*brow+shut*4+5*accent);
     // Level the inner tips and lift the outer tails with the cheek.
     c.rotate((brow>0?-.19:.19)*p.frown-.08*brow+.15*smile);
-    c.fillStyle='#906763';
+    c.fillStyle='rgb('+Math.round(144-39*accent)+','+Math.round(103-41*accent)+','+Math.round(99-39*accent)+')';
     c.beginPath();
-    c.moveTo(-39,7);
-    c.quadraticCurveTo(-8,-11,41,-2);
-    c.quadraticCurveTo(46,2,39,2);
-    c.quadraticCurveTo(-3,-6,-39,7);
+    c.moveTo(-39-5*accent,7+2*accent);
+    c.quadraticCurveTo(-8,-11-7*accent,41+2*accent,-2);
+    c.quadraticCurveTo(46+2*accent,2,39,2+2*accent);
+    c.quadraticCurveTo(-3,-6-2*accent,-39-5*accent,7+2*accent);
     c.fill();
     c.restore();
   }
@@ -129,16 +132,18 @@ export function puppyEye(c,parts,p,i,only=''){
   }
   if(wants('upper')){
     c.fillStyle='#412429';
+    const edge=outer-10-1.7*accent;
+    const a=top-17+2*shut-3.1*accent,b=top-13-1.7*accent;
     c.beginPath();upper();
-    c.bezierCurveTo(32,top-13,-33,top-17+2*shut,-57,outer-10);
-    c.quadraticCurveTo(-68,outer-2,-78,outer-6);
+    c.bezierCurveTo(32,b,-33,a,-57,edge);
+    c.quadraticCurveTo(-68,outer-2-3*accent,-78-3*accent,outer-6-5*accent);
     c.quadraticCurveTo(-67,outer+2,-55,outer+4);
     c.closePath();c.fill();
     // Match the reverse cubic of the upper lash band through every blink.
     for(const [t,reach,rise,width] of fan){
       const x=cubic(t,-57,-33,32,43);
-      const y=cubic(t,outer-10,top-17+2*shut,top-13,inner);
-      lash(c,x,y+2.5,reach,rise*(1-.42*shut),width);
+      const y=cubic(t,edge,a,b,inner);
+      lash(c,x,y+2.5,reach*(1+.20*accent),rise*(1-.42*shut+.72*accent),width*(1+.46*accent));
     }
     c.lineCap='round';
     c.beginPath();
@@ -154,19 +159,21 @@ export function puppyEye(c,parts,p,i,only=''){
 export function puppyMouth(c,parts,p){
   const jaw=clamp(p.jaw), smile=clamp(p.smile), round=ease(p.round*1.3);
   const grin=smile-.96*p.frown;
-  const w=lerp(21+smile*20+ease(jaw/.7)*(12-4*(p.joy||0)),15+7*jaw,round);
+  const speaking=lerp(21+smile*20+ease(jaw/.7)*(12-4*(p.joy||0)),15+7*jaw,round);
+  const w=lerp(speaking,Math.min(speaking,22.5),ease((jaw-.50)/.37));
   const h=jaw*(26+42*jaw+9*round);
   const cornerLift=4*smile*(1-ease(jaw/.43));
   const arc=grin*(7+4*smile+cornerLift+3*jaw+2*(p.joy||0))*(1-.68*round);
   c.save();
   c.translate(250,429+jaw*7);
+  c.globalAlpha*=1-ease((p.tongue||0)/.84);
   // Keep one lip line from rest into speech. The old flat closed-mouth
   // sprite is used only for the soft colour underneath the lower lip.
   const rim=-arc*(.66+.19*(p.joy||0));
   const span=w*(.54+round*.63);
   if(grin>0&&jaw<.35){
     c.save();
-    c.globalAlpha=.60*ease(grin/.5)*(1-ease(jaw/.35));
+    c.globalAlpha*=.60*ease(grin/.5)*(1-ease(jaw/.35));
     c.drawImage(parts.lip,0,parts.lip.height*.5,parts.lip.width,parts.lip.height*.5,
       -w*.79,arc*.41,w*1.58,9);
     c.restore();
@@ -195,4 +202,5 @@ export function puppyMouth(c,parts,p){
     }
   }
   c.restore();
+  drawTongue(c,p.tongue,250,427);
 }

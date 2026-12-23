@@ -5,7 +5,8 @@ import {maltesePaths,drawMaltese} from '../studio/maltese.js';
 import {Rig,rest} from '../studio/physics.js';
 
 test('Maltese assets are unique and in the authenticated model registry',()=>{
-  assert.equal(new Set(Object.values(maltesePaths)).size,14);
+  assert.equal(new Set(Object.values(maltesePaths)).size,13);
+  assert.equal(maltesePaths.long,undefined);
   for(const [id,file] of Object.entries(maltesePaths)){
     assert.match(file,/^maltese\/[a-z]+$/);
     assert.equal(paths[id],file);
@@ -31,20 +32,23 @@ test('Maltese hair and ears stay inside Cubism sampling bounds during head turns
   }
 });
 
-test('Shoulder-length Maltese hair retains a continuous mesh from crown through curled ends',()=>{
-  const rig=new Rig();rig.rear=(x,y)=>({x,y});
+test('A single front bob frames the ears and tucks in at the jaw',()=>{
+  const r=new Rig();
+  r.step(rest,1/32,0,{avatar:1});
+  const head=(x,y)=>r.head(x,y);
+  drawMaltese(()=>assert.fail('unexpected rear layer'),r,head,false);
+  const layers=[];
   drawMaltese((key,w,h,project)=>{
-    assert.equal(key,'long');
-    for(const u of [0,.5,1]){
-      let prev=project(u,0);
-      for(let row=1;row<=h;row++){
-        const point=project(u,row/h);
-        assert.ok(point.y>prev.y);
-        prev=point;
-      }
-      assert.ok(prev.y>860&&prev.y<920);
+    layers.push(key);
+    if(key!=='fringe')return;
+    for(const u of [.23,.77]){
+      const end=project(u,1),mid=project(u,.60);
+      assert.ok(Math.abs(end.y-r.chin.y)<20);
+      assert.ok(Math.abs(end.x-r.origin.x)<Math.abs(mid.x-r.origin.x)-35);
     }
-  },rig,null,false);
+  },r,head,true);
+  assert.deepEqual(layers.slice(-3),['fringe','left','right']);
+  assert.ok(!layers.includes('long'));
 });
 
 test('Blush eases in and fades independently of speech for both avatars',()=>{
@@ -128,7 +132,7 @@ test('A lost head pose never whips the ear tips or unpins the parting',()=>{
     previous=r.earSwing[0];
     const d=r.frontHair.offset(.39,.1);
     assert.equal(Math.hypot(d.x,d.y),0);
-    for(const layer of [r.frontHair,r.rearHair])for(const {chain} of layer.guides){
+    for(const {chain} of r.frontHair.guides){
       for(let j=1;j<chain.points.length;j++){
         const a=chain.points[j-1],b=chain.points[j];
         assert.ok(Math.abs(Math.hypot(a.x-b.x,a.y-b.y)-chain.link)<1e-6);

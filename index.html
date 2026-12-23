@@ -29,7 +29,7 @@
         <button aria-label="배치 초기화" title="배치 초기화" id="fit"><i data-icon="focus"></i></button>
       </div>
       <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
-      <button class="glass square" id="popAvatar" title="다른 앱 위에 띄우기" aria-label="다른 앱 위에 띄우기" hidden><i data-icon="window"></i></button>
+      <button class="glass" id="popAvatar" hidden><i data-icon="window"></i><span id="popAvatarLabel">다른 화면에 띄우기</span></button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
     </div>
     <div id="notice" role="status" hidden></div>
@@ -105,6 +105,7 @@
             <option value="curious">궁금함</option>
             <option value="flustered">당황</option>
             <option value="sad">슬픔</option>
+            <option value="tongue">메롱</option>
           </select>
         </div>
         <div class="choices" id="expressions">
@@ -115,6 +116,7 @@
         </div>
         <details id="extra"><summary>표정 더 보기</summary>
           <div id="extraPoses" class="choices">
+            <button data-pose="tongue" aria-pressed="false" aria-keyshortcuts="V"><canvas></canvas>메롱</button>
             <button data-pose="shy" aria-pressed="false"><canvas></canvas>부끄러움</button>
             <button data-pose="sleepy" aria-pressed="false"><canvas></canvas>졸림</button>
             <button data-pose="pout" aria-pressed="false"><canvas></canvas>삐짐</button>
@@ -126,15 +128,17 @@
         <div id="shortcuts">
           <span><kbd id="laughCap">Z</kbd>웃기</span>
           <span><kbd id="smileCap">X</kbd>미소</span>
-          <span><kbd id="waveCap">C</kbd>오른손 인사</span>
+          <span><kbd id="waveCap">C</kbd>인사</span>
+          <span><kbd id="tongueCap">V</kbd>메롱</span>
         </div>
-        <p class="hint" id="shortcutStatus" role="status">Z와 C를 놓으면 원래 표정과 자세로 돌아와요.</p>
+        <p class="hint" id="shortcutStatus" role="status">Z, C, V는 키를 놓으면 원래대로 돌아와요.</p>
         <details>
           <summary>단축키 변경</summary>
           <div class="key-grid">
             <label>웃기<select id="laughKey"></select></label>
             <label>미소<select id="smileKey"></select></label>
             <label>인사<select id="waveKey"></select></label>
+            <label>메롱<select id="tongueKey"></select></label>
           </div>
           <p class="hint">영문 키 위치를 사용해요. 같은 키를 고르면 두 동작의 키가 서로 바뀝니다.</p>
         </details>

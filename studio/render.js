@@ -160,7 +160,18 @@ function renderer(canvas, parts) {
     gl.uniform4f(viewport,2*scale/canvas.width,-2*scale/canvas.height,
       x*2/canvas.width - 1,1-y*2/canvas.height);
   }
-  return {begin,draw};
+  // Large high-DPI windows can miss deadlines on the GPU too.
+  // Reuse the frame clock budget with a higher resolution floor.
+  const budget=new RenderBudget();
+  const adjust=budget.update.bind(budget);
+  budget.gpu=true;
+  budget.update=dt=>{
+    const previous=budget.scale;
+    adjust(dt);
+    budget.scale=Math.max(.72,budget.scale);
+    return budget.scale!==previous;
+  };
+  return {begin,draw,budget};
 }
 
 // Browsers with GPU rendering disabled still use the same animated joints.
@@ -487,7 +498,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose);
-    else face.paint(pose,!!budget);
+    else face.paint(pose,!!budget&&!budget.gpu);
     // Both windows share a single face paint and Cubism update. The
     // secondary renderer receives only the avatar layers.
     if(view)paint(canvas,view,rig,head,begin,draw);
@@ -511,8 +522,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       });
     };
 
-    if(active)drawMaltese(draw,rig,head,false);
-    else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
+    if(!active)draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
     const under=arm=>Math.max(ease((arm.behind-.27)/.58),

@@ -44,12 +44,12 @@ function drawEye(ctx, iris, side, pose) {
   ctx.translate(center,eyes.y);
   ctx.scale(side*1.04,1.06);
   ctx.save();
-  ctx.translate(0,-78-brow*21+6*blink);
+  ctx.translate(0,-78-brow*21+6*blink+6*crescent);
   ctx.rotate((brow>0?.22:-.2)*pose.frown+brow*.06);
-  ctx.fillStyle='rgba(99,68,87,.62)';
+  ctx.fillStyle='rgba(99,68,87,'+(.62+.27*crescent)+')';
   ctx.beginPath();
   ctx.moveTo(-90,9);
-  ctx.bezierCurveTo(-58,-10,-25,-8,22,1);
+  ctx.bezierCurveTo(-58,-10-5*crescent,-25,-8-5*crescent,22,1);
   ctx.bezierCurveTo(-25,-2,-45,-6,-90,9);
   ctx.fill();
   ctx.restore();
@@ -180,6 +180,21 @@ function drawEye(ctx, iris, side, pose) {
   ctx.lineWidth=2.4;
   ctx.stroke();
 
+  if(crescent>0){
+    ctx.save();
+    ctx.globalAlpha=crescent;
+    ctx.fillStyle='#241f30';
+    for(const t of [.085,.17,.255]){
+      const x=cubic(t,99-11*blink,41,-54,-85);
+      const y=cubic(t,outer-15+10*blink,top-thickness,top-thickness-11,inner);
+      ctx.beginPath();
+      ctx.moveTo(x-6,y+4);
+      ctx.quadraticCurveTo(x+7,y-2,x+20-33*t,y-15-12*t);
+      ctx.quadraticCurveTo(x+12,y-2,x+4,y+4);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
   // A single upward flick and the fine blue sheen on the upper lash.
   const ridge=cubic(.55,inner,top-5,top-1,outer);
   ctx.fillStyle='#2a2436';
@@ -233,6 +248,35 @@ const shapes = [
   [.48,'ah-medium'],[.75,'smile'],[1,'ah']
 ];
 
+// A common mouth shape in local face coordinates. The upper rim stays
+// pinned while the tip rounds out, then tucks back behind the same lip.
+export function drawTongue(c,amount,x,y,scale=1){
+  if(!amount)return;
+  const t=ease(amount);
+  const w=25+5*t,h=2+32*t;
+  c.save();
+  c.translate(x,y);
+  c.scale(scale,scale);
+  c.globalAlpha*=ease(amount/.60);
+  c.lineJoin=c.lineCap='round';
+  const pink=c.createLinearGradient(0,0,0,h);
+  pink.addColorStop(0,'#cb6872');
+  pink.addColorStop(.23,'#f68f97');
+  pink.addColorStop(.74,'#ffa4a9');
+  pink.addColorStop(1,'#f7979e');
+  c.fillStyle=pink;
+  c.beginPath();c.moveTo(-w,0);
+  c.quadraticCurveTo(0,3,w,0);
+  c.bezierCurveTo(w*.88,h*.57,w*.48,h,0,h);
+  c.bezierCurveTo(-w*.48,h,-w*.88,h*.57,-w,0);
+  c.fill();c.strokeStyle='#cf7780';c.lineWidth=1.25;c.stroke();
+  c.beginPath();c.moveTo(0,1);c.quadraticCurveTo(-1,h*.2,0,h*.48);
+  c.strokeStyle='rgba(188,76,92,.23)';c.lineWidth=1.35;c.stroke();
+  c.beginPath();c.moveTo(-w-2,-.6);c.quadraticCurveTo(0,3,w+2,-.6);
+  c.strokeStyle='#994957';c.lineWidth=2.1;c.stroke();
+  c.restore();
+}
+
 export function drawMouth(ctx, parts, pose) {
   const jaw = clamp(pose.jaw);
   const round = clamp(pose.round * 1.5);
@@ -245,9 +289,10 @@ export function drawMouth(ctx, parts, pose) {
   ctx.translate(703,941 + jaw * 11);
   // Blend a continuous lower lip curve instead of inverting the texture
   // through zero height when a smile changes to a pout.
+  const lipsAlpha=1-ease((pose.tongue||0)/.84);
   const down=ease((pose.frown-.26)/.55)*ease((.21-jaw)/.16);
   if(down>0){
-    ctx.globalAlpha=down;
+    ctx.globalAlpha=down*lipsAlpha;
     ctx.beginPath();
     ctx.moveTo(-width*.42,4*down);
     ctx.quadraticCurveTo(0,-10*down,width*.42,4*down);
@@ -263,7 +308,7 @@ export function drawMouth(ctx, parts, pose) {
   const t = b > a ? ease((jaw-a)/(b-a)) : 0;
   const paint = (name, alpha) => {
     if (alpha <= 0) return;
-    ctx.globalAlpha=alpha*(1-down);
+    ctx.globalAlpha=alpha*(1-down)*lipsAlpha;
     const [center,aperture,scale]=lips[name];
     const h = aperture ? gap/aperture : name==='neutral' ? 33 : 24+112*jaw;
     const w = width*scale;
@@ -283,6 +328,7 @@ export function drawMouth(ctx, parts, pose) {
   blend(first,1-t);
   blend(last,t);
   ctx.restore();
+  drawTongue(ctx,pose.tongue,703,940,1.67);
 }
 
 // A small moving facial texture is projected onto the same mesh as the skin.

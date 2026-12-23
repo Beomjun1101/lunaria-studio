@@ -262,14 +262,14 @@ test('Broadcast interpolates ten joint bends and rejects invalid depth or finger
   }
 });
 
-test('Maltese socket, fringe and rear hair meshes stay oriented through fast reversals',()=>{
+test('Maltese sockets and bob meshes stay oriented through fast reversals',()=>{
   const r=new Rig();
   const settings={avatar:1,turn:100,damping:0,sway:100,rear:100,front:100,elastic:100};
   for(let n=0;n<128;n++){
     r.step({...rest,yaw:Math.sin(n/6),pitch:Math.cos(n/9),roll:Math.sin(n/10),
       x:Math.cos(n/7),smile:1,joy:1},1/32,n/32,settings);
     for(const front of [false,true])drawMaltese((name,cols,rows,project)=>{
-      if(['long','dogFace','fringe'].includes(name))checkMesh(name+' frame '+n,cols,rows,project);
+      if(['dogFace','fringe'].includes(name))checkMesh(name+' frame '+n,cols,rows,project);
     },r,(x,y)=>r.head(x,y),front);
   }
 });

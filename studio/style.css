@@ -24,8 +24,8 @@ body.only #alignedPreview,body.clean #alignedPreview{display:none}
 .tools>*{pointer-events:auto}
 .upper-rail{top:24px}
 .lower-rail{bottom:23px;justify-content:flex-start;gap:10px;flex-wrap:wrap}
-#quickOnly{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
-#quickOnly svg{width:17px;height:17px}
+#quickOnly,#popAvatar{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
+#quickOnly svg,#popAvatar svg{width:17px;height:17px}
 #speechStatus{display:flex;justify-content:center;align-items:center;gap:6px;margin-top:9px;color:var(--secondary);font-size:12px}
 #speechStatus::before{content:"";width:6px;height:6px;background:#9494ae;border-radius:50%}
 #speechStatus[data-active=true]{color:#80f1cf}
@@ -93,7 +93,7 @@ h2 svg{color:#b7abf4}
 #shortcuts{display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px;margin-top:17px;color:var(--secondary);font-size:12px}
 #shortcuts span{display:inline-flex;align-items:center;gap:6px}
 #shortcuts kbd{display:grid;place-items:center;width:22px;height:22px;font:600 12px monospace;border-radius:6px;border:1px solid #ffffff26;background:#ffffff0a}
-#shortcuts[data-active=laugh] span:first-child kbd,#shortcuts[data-active=happy] span:nth-child(2) kbd,#shortcuts[data-active=wave] span:last-child kbd{background:#c7b3ff;color:#211934}
+#shortcuts[data-active=laugh] span:first-child kbd,#shortcuts[data-active=happy] span:nth-child(2) kbd,#shortcuts[data-active=wave] span:nth-child(3) kbd,#shortcuts[data-active=tongue] span:nth-child(4) kbd{background:#c7b3ff;color:#211934}
 #shortcutStatus{text-align:center;margin:7px 0 0}
 .slider{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:14px;color:#dbdbea}
 .slider+.slider{margin-top:clamp(13px,2.2vh,24px)}
@@ -281,12 +281,32 @@ body.only #stage{height:100dvh}
 #avatarScreens .hint{margin:0 0 14px}
 #broadcast{max-height:86dvh;overflow-y:auto}
 .eye-option span{font-size:11px;color:var(--secondary);margin-left:3px}
-@media(max-width:760px){#popAvatar{display:none}}
+/* Keep the pop-out label visible when the settings panel narrows the stage. */
+.lower-rail{container-type:inline-size}
+@container(max-width:535px){
+  .lower-rail .glass{height:36px}
+  #zoom{transform:none;padding:0}
+  #zoom button{width:29px;height:34px}
+  #zoom #percent{width:45px}
+  #zoom #fit{width:32px}
+  #quickOnly,#popAvatar{font-size:12px;gap:5px;padding:0 9px;margin-left:0}
+  #panel{width:36px;margin-left:0}
+}
+@container(max-width:450px){
+  #quickOnly{width:36px;font-size:0;gap:0;padding:0}
+  #quickOnly svg{display:block}
+  #zoom span,#zoom #fit{display:none}
+}
+@container(max-width:330px){
+  #popAvatar svg{display:none}
+  #popAvatar{padding:0 6px}
+}
+@media(max-width:760px){.lower-rail{gap:5px}}
 
 #resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
 
-#extraPoses{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:16px}
-.key-grid,.look-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#extraPoses{row-gap:16px}
+.key-grid,.look-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .look-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .key-grid label,.look-grid label{font-size:12px;color:#cec7f4}
 .key-grid select,.look-grid select{margin-top:6px;padding:4px 8px;min-height:35px}

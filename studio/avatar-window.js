@@ -14,8 +14,8 @@ export function avatarWindow($,toast,onChange,window=globalThis.window){
     const active=!!output;
     $('closeAvatarWindow').hidden=!active;
     quick.setAttribute('aria-pressed',String(active));
-    quick.title=active?'아바타 창 닫기':floats?'다른 앱 위에 띄우기':'별도 창 열기';
-    quick.setAttribute('aria-label',quick.title);
+    $('popAvatarLabel').textContent=active?'아바타 창 닫기':'다른 화면에 띄우기';
+    quick.title=active?'아바타 창 닫기':floats?'아바타만 다른 앱 위에 띄우기':'아바타만 별도 창에 열기';
     for(const button of [quick,top,separate])button.disabled=opening;
   }
   function close(){

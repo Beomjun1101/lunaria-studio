@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Rig,BlinkGate,HeadContinuity,rest} from '../studio/physics.js';
+import {Rig,BlinkGate,HeadContinuity,ExpressionMixer,rest} from '../studio/physics.js';
 import {TrackingFilter} from '../studio/camera.js';
 
 const eyes=value=>({...rest,closedL:value,closedR:value});
@@ -93,4 +93,74 @@ test('Correction stabilizes a resting gaze, preserves fixation on closure and ca
   assert.equal(rig.pose.gazeX,fixed);
   for(let n=41;n<60;n++)rig.step({...rest,gazeX:-1},1/32,n/32,{avatar:1,eyeCorrection:0});
   assert.ok(rig.pose.gazeX<-.9);
+});
+
+test('A one-sample blink animates contact, a short hold and a longer release, including a missed frame',()=>{
+  for(const avatar of [0,1])for(const stall of [-1,0,2,5,7]){
+    const r=new Rig(),samples=[0];
+    for(let i=0;i<12;i++){
+      r.step(eyes(i===0?1:0),i===stall?3/32:1/32,i/32,{avatar});
+      assert.equal(r.pose.closedL,r.pose.closedR);
+      samples.push(r.pose.closedL);
+    }
+    assert.equal(samples.indexOf(1),4);
+    assert.equal(samples.lastIndexOf(1),5);
+    assert.equal(samples.indexOf(0,1),11);
+    for(let i=1;i<samples.length;i++){
+      assert.ok(Math.abs(samples[i]-samples[i-1])<.42);
+      assert.ok(i<=4?samples[i]>=samples[i-1]:samples[i]<=samples[i-1]);
+    }
+  }
+});
+
+test('An independent wink stays closed until released, and a sustained closure survives stale samples',()=>{
+  const r=new Rig();
+  for(let i=0;i<48;i++){
+    r.step({...rest,closedL:i<40?1:0},1/32,i/32,{avatar:1});
+    assert.equal(r.pose.closedR,0);
+    if(i>=4&&i<40)assert.equal(r.pose.closedL,1);
+  }
+  assert.equal(r.pose.closedL,0);
+  const c=new HeadContinuity();
+  for(const t of [0,90,185])c.sample(eyes(1),0,t);
+  assert.equal(c.sample(eyes(0),240,425).closedL,1);
+  assert.equal(c.sample(eyes(0),0,443).closedL,0);
+});
+
+test('Short interruptions do not restart a long ease when the same head pose resumes',()=>{
+  const c=new HeadContinuity();
+  c.sample({...rest,yaw:.30},0,0);
+  assert.equal(c.sample(rest,180,180).yaw,.30);
+  const start=c.sample({...rest,yaw:.34},0,212);
+  assert.ok(start.yaw>.30&&start.yaw<.34);
+  assert.equal(c.sample({...rest,yaw:.34},0,244).yaw,.34);
+});
+
+test('Large vocal and camera openings ease into the reference limit without flattening a smile',()=>{
+  for(const avatar of [0,1]){
+    const r=new Rig();
+    let i=0;
+    for(const [jaw,expected] of [[.36,.36],[.48,.48],[.74,.7075],[1,.87],[1.4,.87],[0,0]]){
+      for(let j=0;j<30;j++)r.step({...rest,jaw},1/32,i++/32,{avatar});
+      assert.ok(Math.abs(r.pose.jaw-expected)<.0001);
+    }
+  }
+});
+
+test('Tongue fades from live speech, allows blinking, yields to laughter and returns to speech',()=>{
+  for(const avatar of [0,1]){
+    const r=new Rig(),m=new ExpressionMixer();let previous=0;
+    for(let i=0;i<112;i++){
+      const action=i<24||i>=53&&i<77?'tongue':i<53?'laugh':'';
+      const goal=m.sample({...eyes(i>=12&&i<16?1:0),jaw:.80},'happy',1/32,action);
+      r.step(goal,1/32,i/32,{avatar});
+      const p=r.pose;
+      assert.ok(Math.abs(p.tongue-previous)<.21);
+      previous=p.tongue;
+      if(i===15)assert.equal(p.closedL,1);
+      if([23,76].includes(i))assert.ok(p.tongue>.99&&Math.abs(p.jaw-.12)<.001);
+      if(i===52)assert.ok(p.tongue<.001&&p.closedL===1);
+      if(i===111)assert.ok(p.tongue<.001&&p.jaw>.73);
+    }
+  }
 });

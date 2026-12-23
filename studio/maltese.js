@@ -6,7 +6,7 @@ const earInset=150,earWidth=208;
 const earX=side=>side?earInset:-earInset-earWidth;
 
 export const maltesePaths=Object.fromEntries(
-  'long lip knit lace pad cuff skin eyes chestnut ruby fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
+  'lip knit lace pad cuff skin eyes chestnut ruby fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
 );
 
 // The chestnut lock is dyed into the fringe. A small region of that same
@@ -20,37 +20,6 @@ export function lockWeight(u,v){
 // Coordinates are local to the face. Both eyelid halves follow the
 // same projection as the cheeks, even at maximum yaw.
 export function makeMaltese(parts){
-  // The long-hair sheet has a face cutout for the original head pose.
-  // Carry the shaded inner strands across that opening on the same mesh
-  // so the lining cannot drift away from the hair as the neck turns.
-  const back=document.createElement('canvas');
-  const source=parts.long;
-  back.width=source.width;
-  back.height=source.height;
-  const hair=back.getContext('2d');
-  hair.save();
-  hair.scale(back.width/760,back.height/1004);
-  hair.beginPath();
-  hair.ellipse(380,327,178,192,0,0,2*Math.PI);
-  hair.clip();
-  hair.drawImage(source,310*back.width/760,498*back.height/1004,
-    140*back.width/760,318*back.height/1004,202,135,356,384);
-  const shade=hair.createLinearGradient(0,270,0,494);
-  shade.addColorStop(0,'rgba(77,48,68,.32)');
-  shade.addColorStop(1,'rgba(77,48,68,.12)');
-  hair.fillStyle=shade;
-  hair.fillRect(202,135,356,384);
-  hair.restore();
-  hair.drawImage(source,0,0);
-  hair.globalCompositeOperation='source-atop';
-  const ends=hair.createLinearGradient(0,back.height*.52,0,back.height);
-  ends.addColorStop(0,'rgba(243,197,190,0)');
-  ends.addColorStop(.65,'rgba(244,172,167,.10)');
-  ends.addColorStop(1,'rgba(187,150,212,.18)');
-  hair.fillStyle=ends;
-  hair.fillRect(0,0,back.width,back.height);
-  parts.long=back;
-
   // The lace, bow and bell share an image. Anchor the ribbon at its
   // knot, keeping the rigid metal on its own pendulum.
   const lace=parts.lace;
@@ -144,7 +113,6 @@ export function makeMaltese(parts){
     paint(express(rest,style));
     c.scale(.31,.31);
     c.translate(322,85);
-    c.drawImage(parts.long,-510,-96,1020,1190);
     c.drawImage(face,-250,0);
     c.drawImage(parts.fringe,-280,-79,560,598);
     c.drawImage(parts.left,earX(0),-33,earWidth,295);
@@ -154,10 +122,7 @@ export function makeMaltese(parts){
 }
 
 export function drawMaltese(draw,rig,head,front,garment){
-  if(!front){
-    draw('long',32,48,(u,v)=>rig.shortHair(u,v));
-    return;
-  }
+  if(!front)return;
   // Preserve the fitted collar at the shoulder roots. Ease the heavier
   // cable knit outwards underneath the fold, away from the waist.
   draw('knit',36,56,(u,v)=>{
@@ -213,7 +178,13 @@ export function drawMaltese(draw,rig,head,front,garment){
   const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
   draw('fringe',28,32,(u,v)=>{
     const x=560*u-280,y=598*v-79;
-    const pt=rig.fringePoint(x,y,project(x,y));
+    // Curl the existing side tips toward the jaw. Leave the bangs,
+    // parting, coloured lock and ear roots in their original positions.
+    const tip=ease((v-.64)/.35);
+    const tuck=tip*(1-ease((Math.abs(x)-114)/153));
+    const sideX=x*(1-.46*tuck-.059*tip);
+    const sideY=y+tip*(11-24*ease((Math.abs(x)-156)/113))-12*ease((v-.92)/.08);
+    const pt=rig.fringePoint(x,y,project(sideX,sideY));
     const weight=lockWeight(u,v);
     if(!weight)return pt;
     const tail=rig.extension.offset(clamp((v-.085)/.47),gain);

@@ -302,10 +302,14 @@ defaultPose.onchange=()=>{
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
 const keys=expressionKeys(()=>selectPose('happy'));
-const keyIds=['laugh','smile','wave'];
-const originalKeys=['KeyZ','KeyX','KeyC'];
+const keyIds=['laugh','smile','wave','tongue'];
+const originalKeys=['KeyZ','KeyX','KeyC','KeyV'];
 let shortcuts=originalKeys;
 function bindKeys(values,save=false){
+  // Add a fourth binding without taking over an existing custom V.
+  if(Array.isArray(values)&&values.length===3){
+    values=[...values,['KeyV','KeyB','KeyN','KeyM'].find(k=>!values.includes(k))];
+  }
   if(!keys.bind(values)){keys.bind(originalKeys);values=originalKeys;}
   shortcuts=[...values];
   for(const [i,id] of keyIds.entries()){
@@ -313,6 +317,7 @@ function bindKeys(values,save=false){
     $(id+'Cap').textContent=values[i].slice(3);
   }
   poses.find(b=>b.dataset.pose==='happy')?.setAttribute('aria-keyshortcuts',values[1].slice(3));
+  poses.find(b=>b.dataset.pose==='tongue')?.setAttribute('aria-keyshortcuts',values[3].slice(3));
   if(save)writeSetting('lunaria.keys',JSON.stringify(shortcuts));
   $('shortcuts').dataset.active='change';
   showShortcut('');
@@ -331,11 +336,14 @@ for(const [i,id] of keyIds.entries()){
 }
 bindKeys(readJSON('lunaria.keys'));
 function showShortcut(action){
-  const active=action||(selected==='happy'?'happy':'');
+  const active=action||(['happy','tongue'].includes(selected)?selected:'');
   if($('shortcuts').dataset.active===active)return;
   $('shortcuts').dataset.active=active;
   $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · '+shortcuts[0].slice(3)+' 키를 놓으면 돌아와요.':
-    action==='wave'?'오른손으로 인사하는 중이에요.':shortcuts[0].slice(3)+'와 '+shortcuts[2].slice(3)+'를 놓으면 원래 표정과 자세로 돌아와요.';
+    action==='wave'?'오른손으로 인사하는 중이에요.':
+    action==='tongue'?'메롱 · '+shortcuts[3].slice(3)+' 키를 놓으면 돌아와요.':
+    selected==='tongue'?'메롱을 선택했어요. '+shortcuts[1].slice(3)+' 키로 미소를 지을 수 있어요.':
+    [0,2,3].map(i=>shortcuts[i].slice(3)).join(', ')+'는 키를 놓으면 원래대로 돌아와요.';
 }
 function scene(name) {
   stage.dataset.scene = name;
@@ -471,6 +479,7 @@ function restoreProfile(id){
   $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
   looks();
   $('simpleLook').textContent=dog?'리본만':'귀걸이만';
+  $('rear').parentElement.hidden=dog;
   $('earName').textContent=dog?'강아지 귀':'귀걸이';
   $('jewelName').textContent=dog?'목걸이 방울':'머리핀 보석';
   $('profileNote').textContent=profile.name+'의 배치, 기본 표정, 동작을 따로 저장해요.';
@@ -478,7 +487,7 @@ function restoreProfile(id){
   layout({...placement,...readJSON(layoutKey)},false);
   useDefault(readSetting(preference()));
   // Warm up only the new avatar. Later expression changes still crossfade.
-  Object.assign(rig.pose,mixer.sample(rest,selected,1));
+  Object.assign(rig.pose,{tongue:0},mixer.sample(rest,selected,1));
   bindKeys(readJSON('lunaria.keys'));
   resize();
 }

@@ -28,6 +28,8 @@ async function studio(missing=[],storage=new Map()){
   const natural=element('natural');
   natural.dataset.pose='natural';
   ui.expressions.querySelectorAll=()=>[happy,natural];
+  const tongue=element('tongue');tongue.dataset.pose='tongue';
+  ui.extraPoses.querySelectorAll=()=>[tongue];
   ui.tabs.querySelector=()=>tab;
   ui.tabs.children=[tab];
   ui.emotion.defaultValue=ui.emotion.value=80;
@@ -315,4 +317,35 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   assert.equal(again.ui.laughKey.value,'KeyC');
   assert.equal(again.state.packet.settings.placeX,.44);
   assert.equal(again.state.packet.settings.avatar,1);
+});
+
+test('V is momentary, a menu selection is persistent, and X returns to a smile',async()=>{
+  const {ui,tick,state,key}=await studio();
+  const advance=()=>{for(let i=0;i<24;i++)tick();};
+  key('keydown','KeyV');
+  advance();
+  assert.equal(ui.shortcuts.dataset.active,'tongue');
+  assert.equal(state.packet.goal.tongue,1);
+  key('keyup','KeyV');
+  advance();
+  assert.ok(!state.packet.goal.tongue);
+  ui.extraPoses.querySelectorAll()[0].onclick();
+  advance();
+  assert.equal(state.packet.goal.tongue,1);
+  key('keydown','KeyX');key('keyup','KeyX');
+  advance();
+  assert.ok(!state.packet.goal.tongue);
+  assert.equal(ui.shortcuts.dataset.active,'happy');
+});
+
+test('Legacy V binding keeps its action and a different letter is assigned to the tongue',async()=>{
+  const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])]]);
+  const {ui}=await studio([],store);
+  assert.equal(ui.laughKey.value,'KeyV');
+  assert.equal(ui.tongueKey.value,'KeyB');
+  ui.tongueKey.value='KeyC';ui.tongueKey.onchange();
+  assert.equal(ui.waveKey.value,'KeyB');
+  const again=await studio([],store);
+  assert.equal(again.ui.tongueKey.value,'KeyC');
+  assert.equal(again.ui.laughKey.value,'KeyV');
 });
