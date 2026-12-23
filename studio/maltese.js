@@ -6,8 +6,35 @@ const earInset=150,earWidth=208;
 const earX=side=>side?earInset:-earInset-earWidth;
 
 export const maltesePaths=Object.fromEntries(
-  'long lip knit lace pad cuff skin eyes fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
+  'long lip knit lace pad cuff skin eyes chestnut ruby fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
 );
+
+// One tapered streak in the screen-left bangs. The tint and
+// specular band move with one lock, never with the whole white fringe.
+function chestnutLock(){
+  const canvas=document.createElement('canvas');
+  canvas.width=88;canvas.height=1024;
+  const c=canvas.getContext('2d');
+  const paint=(d,fill,edge)=>{
+    const p=new Path2D(d);
+    c.fillStyle=fill;c.fill(p);
+    if(edge){c.strokeStyle=edge;c.lineWidth=2;c.stroke(p);}
+  };
+  const color=c.createLinearGradient(0,0,0,1024);
+  for(const [t,value] of [[0,'#775343'],[.29,'#926047'],[.49,'#bd8660'],[.6,'#a06d52'],[.81,'#93614d'],[1,'#cca184']])color.addColorStop(t,value);
+  paint('M44 3 C26 145 11 327 15 495 C16 684 8 795 43 1019 C39 858 83 692 74 482 C70 255 59 114 44 3Z',color,'#754b3d');
+  paint('M25 237 Q15 540 39 905 Q8 655 25 237Z','#e5b48b');
+  paint('M60 230 Q70 575 46 949 Q82 510 60 230Z','#81513e');
+  paint('M29 384 Q40 355 46 391 L53 376 Q59 403 58 458 L49 437 L46 462 L37 426 L31 455Z','rgba(255,222,183,.47)');
+  paint('M39 36 Q45 270 31 663 Q46 522 39 36Z','rgba(244,197,151,.38)');
+  paint('M57 485 Q60 679 43 922 Q56 645 57 485Z','#d99773');
+  paint('M39 607 Q44 775 41 838 L45 723Z','#e9b298');
+  return canvas;
+}
+function lockPoint(u,v){
+  const x=-54-166*v+92*v*v;
+  return {x:x+32*(u-.5),y:-39+290*v};
+}
 
 // Coordinates are local to the face. Both eyelid halves follow the
 // same projection as the cheeks, even at maximum yaw.
@@ -59,13 +86,29 @@ export function makeMaltese(parts){
     parts[key]=part;
   }
 
+  parts.extension=chestnutLock();
+  // Reflected peach light from the shoulders. At the centre of the
+  // face the base is (248,234,228) and the sweater's skin is (251,224,208).
+  // Match those midtones before adding live blush, eyes or mouth.
+  const lit=document.createElement('canvas');
+  lit.width=430;lit.height=505;
+  const light=lit.getContext('2d');
+  light.drawImage(parts.skin,0,0,430,505);
+  light.globalCompositeOperation='source-atop';
+  const bounce=light.createLinearGradient(0,0,0,505);
+  bounce.addColorStop(0,'rgba(255,194,150,.19)');
+  bounce.addColorStop(.6,'rgba(255,194,150,.25)');
+  bounce.addColorStop(1,'rgba(255,194,150,.26)');
+  light.fillStyle=bounce;
+  light.fillRect(0,0,430,505);
+  parts.litSkin=lit;
   const face=document.createElement('canvas');
   face.width=500;
   face.height=540;
   const ctx=face.getContext('2d');
   function paint(p){
     ctx.clearRect(0,0,500,540);
-    ctx.drawImage(parts.skin,35,20,430,505);
+    ctx.drawImage(parts.litSkin,35,20);
     puppyEye(ctx,parts,p,0);
     puppyEye(ctx,parts,p,1);
     puppyMouth(ctx,parts,p);
@@ -79,6 +122,11 @@ export function makeMaltese(parts){
     c.drawImage(parts.long,-510,-96,1020,1190);
     c.drawImage(face,-250,0);
     c.drawImage(parts.fringe,-280,-79,560,598);
+    const lock=parts.extension;
+    for(let j=0;j<64;j++){
+      const {x,y}=lockPoint(0,j/64);
+      c.drawImage(lock,0,16*j,88,16,x,y,32,5);
+    }
     c.drawImage(parts.left,earX(0),-33,earWidth,295);
     c.drawImage(parts.right,earX(1),-33,earWidth,295);
   }
@@ -126,6 +174,13 @@ export function drawMaltese(draw,rig,head,front,garment){
   draw('fringe',28,32,(u,v)=>{
     const x=560*u-280,y=598*v-79;
     return rig.fringePoint(x,y,project(x,y));
+  });
+  const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
+  draw('extension',4,32,(u,v)=>{
+    const {x,y}=lockPoint(u,v),pt=rig.fringePoint(x,y,project(x,y));
+    const tail=rig.extension.offset(v,gain);
+    const free=ease((v-.22)/.78);
+    return {x:pt.x+free*8*Math.tanh(tail.x/40),y:pt.y+free*3*Math.tanh(tail.y/23)};
   });
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;

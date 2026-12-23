@@ -37,9 +37,12 @@ export function puppyEye(c,parts,p,i,only=''){
     const lift=5*joy+2*p.smile;
     cheek(c,-17,65-lift,78+6*warmth,39+6*warmth,.14,.104+.184*warmth);
   }
-  const outer=8+shut*4,inner=2+8*shut;
-  const fold=18-34*Math.max(joy,shut*p.smile*.46);
-  const top=fold-open*68, bottom=fold+open*29;
+  // Raise the lower lid during a laugh. Ease the arch back down before
+  // the eye reopens so the iris does not pop in above the closed lash.
+  const happy=joy*ease(shut);
+  const outer=8+shut*3,inner=3+7*shut;
+  const fold=17-13*shut*p.smile-(20+8*p.smile)*happy;
+  const top=fold-open*65, bottom=fold+open*30;
   function upper(){
     c.moveTo(-55,outer);
     c.bezierCurveTo(-39,top,31,top-6,43,inner);
@@ -58,26 +61,41 @@ export function puppyEye(c,parts,p,i,only=''){
       c.fillStyle=white;
       c.fillRect(-60,-80,120,150);
     }
-    const x=1+p.gazeX*sign*14, y=4+p.gazeY*9;
-    const w=33-2*p.wide, h=37-2*p.wide;
+    const x=1+p.gazeX*sign*12, y=1+p.gazeY*8;
+    const w=33.5-1.6*p.wide, h=35.5-1.6*p.wide;
     if(wants('iris')){
       c.save();
-      oval(c,x,y,w,h,'#482828');
+      oval(c,x,y,w,h,'#572c32');
       c.clip();
-      const img=parts.eyes;
-      const sx=i?270:60;
-      c.drawImage(img,sx,22,69,79,x-w,y-h,2*w,2*h);
-      const shade=c.createLinearGradient(0,top*.66,0,8);
-      shade.addColorStop(0,'rgba(47,21,34,.48)');
-      shade.addColorStop(1,'rgba(47,21,34,0)');
+      // Two irises without painted catchlights. Keep a chestnut base
+      // under a translucent cherry layer and one shared moving reflection.
+      const iris=img=>c.drawImage(img,x-w*1.01,y-h*1.01,w*2.02,h*2.02);
+      iris(parts.chestnut);
+      c.globalAlpha=.30;
+      iris(parts.ruby);
+      c.globalAlpha=1;
+      const shade=c.createLinearGradient(0,y-h,0,y+h);
+      shade.addColorStop(0,'rgba(63,24,41,.4)');
+      shade.addColorStop(.46,'rgba(85,22,38,.05)');
+      shade.addColorStop(1,'rgba(255,197,149,.1)');
       c.fillStyle=shade;
-      c.fillRect(-64,-62,130,80);
+      c.fillRect(-64,-62,130,130);
+      oval(c,x,y-3,10.6,13.3,'rgba(52,20,31,.72)');
+      oval(c,x-sign*2,y+23,15,6,'rgba(255,214,178,.23)');
       c.restore();
     }
     if(wants('gleam')){
-      const light=x-sign*(12+4*p.yaw+4*p.gazeX);
-      oval(c,light,y-19-4*p.pitch,6.8,4.8,'rgba(255,252,244,.78)');
-      oval(c,x+18*sign,y+14-4*p.pitch,3.3,2,'#fff4e6');
+      const light=x-sign*(12+2.7*p.yaw+2*p.gazeX);
+      c.save();
+      c.globalAlpha=ease(open/.49);
+      c.translate(light,y-15-2*p.pitch);
+      c.rotate(-.48*sign);
+      oval(c,0,0,8,5.7,'rgba(255,254,249,.94)');
+      c.restore();
+      c.save();
+      c.globalAlpha=ease(open/.57);
+      oval(c,x+16*sign,y+12-2*p.pitch,2.7,2.5,'#fff2dc');
+      c.restore();
     }
     c.restore();
     if(wants('lower')){
@@ -90,7 +108,7 @@ export function puppyEye(c,parts,p,i,only=''){
   if(wants('upper')){
     c.fillStyle='#412429';
     c.beginPath();upper();
-    c.bezierCurveTo(32,top-13,-33,top-19,-57,outer-11);
+    c.bezierCurveTo(32,top-13,-33,top-17+2*shut,-57,outer-10);
     c.quadraticCurveTo(-68,outer-2,-78,outer-6);
     c.quadraticCurveTo(-67,outer+2,-55,outer+4);
     c.closePath();c.fill();
@@ -105,7 +123,7 @@ export function puppyEye(c,parts,p,i,only=''){
     c.beginPath();
     c.moveTo(-23,top*.75-12);
     c.quadraticCurveTo(7,top*.77-19,29,top*.61-13);
-    c.strokeStyle='rgba(156,84,75,.43)';c.lineWidth=1.7;c.stroke();
+    c.strokeStyle='rgba(156,84,75,'+(.39-.22*shut)+')';c.lineWidth=1.45;c.stroke();
   }
   c.restore();
 }
@@ -115,9 +133,9 @@ export function puppyEye(c,parts,p,i,only=''){
 export function puppyMouth(c,parts,p){
   const jaw=clamp(p.jaw), smile=clamp(p.smile), round=ease(p.round*1.3);
   const grin=smile-.96*p.frown;
-  const w=lerp(21+smile*12+ease(jaw/.7)*19,15+7*jaw,round);
+  const w=lerp(21+smile*12+ease(jaw/.7)*(19-4*(p.joy||0)),15+7*jaw,round);
   const h=jaw*(26+42*jaw+9*round);
-  const arc=grin*(7+4*jaw);
+  const arc=grin*(7+4*jaw+2*(p.joy||0));
   c.save();
   c.translate(250,429+jaw*7);
   const blend=ease(jaw/.12);
@@ -126,7 +144,7 @@ export function puppyMouth(c,parts,p){
     c.drawImage(parts.lip,-w,-4,2*w,15);
   }
   c.globalAlpha=1-(1-blend)*ease(grin/.5);
-  const rim=-arc*.6;
+  const rim=-arc*(.6+.25*(p.joy||0));
   c.beginPath();c.moveTo(-w,rim);
   const span=w*(.54+round*.63);
   c.bezierCurveTo(-span,arc*.75-h*.59,span,arc*.75-h*.59,w,rim);

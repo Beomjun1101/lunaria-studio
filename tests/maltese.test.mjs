@@ -5,7 +5,7 @@ import {maltesePaths,drawMaltese} from '../studio/maltese.js';
 import {Rig,rest} from '../studio/physics.js';
 
 test('Maltese assets are unique and in the authenticated model registry',()=>{
-  assert.equal(new Set(Object.values(maltesePaths)).size,12);
+  assert.equal(new Set(Object.values(maltesePaths)).size,14);
   for(const [id,file] of Object.entries(maltesePaths)){
     assert.match(file,/^maltese\/[a-z]+$/);
     assert.equal(paths[id],file);
@@ -83,4 +83,27 @@ test('With identical head turns the two sets of attachments and hair physics rem
   }
   assert.ok(m.pins[0].x<m.origin.x&&m.pins[1].x>m.origin.x);
   assert.ok(Object.isFrozen(m.profile.arms.left));
+});
+
+test('Only one brown streak follows the left bangs, with a pinned root and a tip above the eye',()=>{
+  const rig=new Rig();
+  let maximum=0;
+  for(let i=0;i<128;i++){
+    const yaw=Math.sin(i/8)*.93,roll=Math.cos(i/12)*.6;
+    rig.step({...rest,yaw,roll},1/32,i/32,{avatar:1});
+    const layers=[];
+    drawMaltese((id,cols,rows,project)=>{if(id==='extension')layers.push(project);},
+      rig,(x,y)=>rig.head(x,y),true);
+    assert.equal(layers.length,1);
+    const project=layers[0];
+    const root=project(.5,0),tip=project(.5,1),anchor=rig.crown(...rig.profile.roots.extension);
+    assert.ok(Math.hypot(root.x-anchor.x,root.y-anchor.y)<1);
+    const eye=rig.head(rig.profile.eyes.left,rig.profile.eyes.y);
+    assert.ok(tip.y<eye.y-20);
+    assert.ok(tip.x<rig.origin.x);
+    const length=Math.hypot(tip.x-root.x,tip.y-root.y);
+    assert.ok(length>236&&length<350);
+    maximum=Math.max(maximum,Math.abs(rig.extension.angle()));
+  }
+  assert.ok(maximum>.01);
 });

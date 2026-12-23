@@ -335,6 +335,7 @@ export class Rig {
   profile=avatars.lunaria;
   ears=[0,0];
   earSpeed=[0,0];
+  extension=new Strand(4,290,5600,9.7,54);
   tips=[new Strand(5,456,4650,7,38),new Strand(5,437,4480,7.4,36)];
   pose = {...rest};
   velocity = {...rest};
@@ -449,6 +450,7 @@ export class Rig {
     const wind=breeze*(355*Math.sin(airTime*1.39)+130*Math.sin(airTime*2.18));
     this.fringe.solve(this.crown(...roots.front), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
+    if(roots.extension)this.extension.solve(this.crown(...roots.extension),dt,damping,-this.roll*.75,wind*1.16);
     this.locks = [this.crown(...roots.left),this.crown(...roots.right)];
     this.ear = this.profile.ears.map(pt=>this.crown(...pt));
     this.pins = this.profile.pins.map(pt=>this.crown(...pt));
