@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arm,gestureDemo} from '../studio/hands.js';
+import {Arm} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 import {Detector} from '../studio/detector.js';
 import {Rig,rest} from '../studio/physics.js';
 
@@ -36,8 +37,8 @@ test('Camera lifts stay on the sampled path at both 32 Hz and 12 Hz',()=>{
         arm.step(pose,1/64,{hands:true},origin);
         arm.joints(shoulder(side));
       }
-      // The wrist starts at waist level. A target can now cross the
-      // starting height, so use distance to the next movement segment.
+      // The wrist starts below the crop. Measure the deviation from
+      // each movement segment, including the initial rise into view.
       const dx=target.x-wrist.x,dy=target.y-wrist.y;
       const progress=((arm.wrist.x-wrist.x)*dx+(arm.wrist.y-wrist.y)*dy)/Math.max(.001,dx*dx+dy*dy);
       const t=Math.max(0,Math.min(1,progress));
@@ -69,6 +70,27 @@ test('A newly visible raised hand reaches its mark without a demo arc',()=>{
       assert.ok(Math.abs(arm.forearm-forearm)<.51);
     }
     assert.ok(distance(arm.wrist,target)<15);
+  }
+});
+
+test('Lost tracking and attention both lower the hands, then rejoin the live wrist path',()=>{
+  const rig=new Rig();
+  const raised=[-1,1].map(side=>sample(side,1.25,.75,.1,1.5));
+  for(let i=0;i<168;i++){
+    const attention=i>=100&&i<136;
+    const visible=i<32||i>=67;
+    const before=rig.arms.map(a=>a.wrist);
+    rig.step(rest,1/32,i/32,{hands:true,attention},visible?raised:[]);
+    for(const [s,arm] of rig.arms.entries()){
+      if(before[s])assert.ok(distance(before[s],arm.wrist)<185);
+      if(i===66||i===135){
+        assert.ok(arm.wrist.y>1480);
+        assert.ok(arm.landmarks().every(p=>p.y>1440));
+        const spread=(arm.elbow.x-arm.shoulder.x)*arm.side;
+        assert.ok(attention?spread<26:spread>60);
+      }
+      if([31,35,99,167].includes(i))assert.ok(distance(arm.wrist,wristTarget(raised[s]))<14);
+    }
   }
 });
 

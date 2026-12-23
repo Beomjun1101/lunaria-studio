@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import {RenderBudget,FrameClock,PoseStream,interval,validFrame} from '../studio/clock.js';
 import {connectOutput} from '../studio/output-control.js';
 import {Rig,rest,demo} from '../studio/physics.js';
-import {gestureDemo} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 
 const near=(a,b,tol=1e-7)=>assert.ok(Math.abs(a-b)<tol,`${a} != ${b}`);
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -143,14 +143,14 @@ test('A slow POST keeps only the latest complete frame, and stop drops pending u
   await $('floating').onclick();
   const hands=gestureDemo('both',0),settings={hands:true};
   for(let n=0;n<8;n++)output.send(rest,n,settings,hands,n*interval);
-  hands[1].worldX=700;
+  hands[1].x=2;
   settings.hands=false;
   assert.equal(calls.length,1);
   calls[0].resolve(new Response(null,{status:204}));
   await new Promise(setImmediate);
   assert.equal(calls.length,2);
   assert.equal(calls[1].body.stamp,7*interval);
-  assert.equal(calls[1].body.hands[1].worldX,undefined);
+  assert.equal(calls[1].body.hands[1].x,gestureDemo('both',0)[1].x);
   assert.equal(calls[1].body.settings.hands,true);
   output.send(rest,9,settings,hands,9*interval);
   output.stop();

@@ -73,7 +73,8 @@ function validHand(hand){
   if(hand?.elbowConfidence!=null&&!guide.every(k=>number(hand[k])))return false;
   return !!hand && handSprites.includes(hand.style) && hand.style!=='sleeve'
     && ['x','y','angle','spread','facing'].every(k=>number(hand[k]))
-    && ['worldX','worldY','size','confidence'].every(k=>hand[k]==null||number(hand[k]))
+    && !('worldX' in hand) && !('worldY' in hand)
+    && ['size','confidence'].every(k=>hand[k]==null||number(hand[k]))
     && Array.isArray(hand.extended)&&hand.extended.length===5
     && hand.extended.every(n=>number(n)&&n>=0&&n<=1);
 }
@@ -85,7 +86,7 @@ export function validFrame(frame){
     && (frame.stamp===undefined || Number.isFinite(frame.stamp))
     && record(frame.goal) && Object.values(frame.goal).every(number)
     && record(frame.settings) && Object.entries(frame.settings).every(([key,n])=>
-      (key==='hands'||key==='wideArms')?typeof n==='boolean':number(n)&&n>=-100&&n<=100)
+      (key==='hands'||key==='wideArms'||key==='attention')?typeof n==='boolean':number(n)&&n>=-100&&n<=100)
     && Array.isArray(frame.hands)&&frame.hands.length<=2&&frame.hands.every(validHand);
 }
 

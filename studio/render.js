@@ -376,7 +376,20 @@ export async function createModel(canvas) {
     };
 
     draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
-    for (const arm of rig.arms) arm.drawUpper(draw);
+    // Tuck a lowered sleeve under the lace in either resting pose. Follow
+    // the moving wrist so the layer does not flip on a camera dropout.
+    const under=arm=>ease((arm.wrist.y-arm.shoulder.y-470)/155)*
+      ease(((arm.wrist.x-arm.shoulder.x)*arm.side+180)/150);
+    function drawArm(arm,back){
+      const opacity=back?under(arm):1-under(arm);
+      if(opacity>=1)arm.draw(draw);
+      else if(opacity>0)arm.draw((key,cols,rows,project,alpha=1)=>
+        draw(key,cols,rows,project,alpha*Math.sqrt(opacity)));
+    }
+    for (const arm of rig.arms){
+      arm.drawUpper(draw);
+      drawArm(arm,true);
+    }
     draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
     draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
     for (let i=0; i<2; i++) {
@@ -411,8 +424,8 @@ export async function createModel(canvas) {
       draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
     }
     const [left,right]=rig.arms;
-    if(rig.nearest===left){right.draw(draw);left.draw(draw);}
-    else {left.draw(draw);right.draw(draw);}
+    if(rig.nearest===left){drawArm(right,false);drawArm(left,false);}
+    else {drawArm(left,false);drawArm(right,false);}
   }
   return {render,thumbnail,get budget(){return budget;}};
 }

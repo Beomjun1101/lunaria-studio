@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Rig,rest} from '../studio/physics.js';
-import {gestureDemo} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 import {HandTracker} from '../studio/hand-tracker.js';
 import {FrameClock} from '../studio/clock.js';
 const settings={turn:70,breath:60,damping:48,sway:60,elastic:58,hands:true};
@@ -52,6 +52,6 @@ test('12 gestures, overlapping limbs, body inertia and return to rest',()=>{
   };
   for(const style of ['palm','peace','thumb','together','fist','point','both','pat','flower','cross','heart','stretch',''])sample(style);
   assert.ok(peak>4);
-  assert.ok(rig.arms.every(a=>a.raise<.001&&a.wrist.y>1020&&a.wrist.y<1150));
-  assert.ok(rig.arms.every(a=>a.landmarks().every(p=>p.y<1320)));
+  assert.ok(rig.arms.every(a=>a.raise<.001&&a.wrist.y>1460&&a.wrist.y<1540));
+  assert.ok(rig.arms.every(a=>a.landmarks().every(p=>p.y>1440)));
 });

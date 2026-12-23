@@ -56,9 +56,20 @@ section+section{border-top:1px solid var(--rule)}
 #webcam.active{color:#f4f2ff;background:#3d385b}
 #status{font-size:12px;line-height:1.6;color:#a9a9c0;text-align:center;margin:11px 0 0;word-break:keep-all}
 #status.error{color:#ffb7bd}
-#calibrate,#shake{width:100%;gap:7px;border-radius:9px;color:#d6ccfb;border:1px solid #ffffff22;margin-top:12px;min-height:36px;font-size:13px}
-#calibrate svg,#shake svg{width:16px}
-#shake:hover{background-color:#29283f}
+#faceGuide{margin:10px 0 5px;background:#211e34;border:1px solid #bba9ff36;border-radius:13px;padding:11px 13px}
+#faceGuide .row{justify-content:space-between;font-size:12px;color:#c6baff}
+#skipGuide{color:#c1bed6;padding:4px 0}
+#skipGuide:hover,#restartGuide:hover{color:white}
+#guideTitle{display:block;font-size:16px;margin-top:6px;word-break:keep-all}
+#guideHint{font-size:13px;color:#d5d3e2;line-height:1.5;word-break:keep-all;margin:6px 0 9px}
+#guideProgress{width:100%;height:6px;display:block;accent-color:#b9a8ff}
+#calibrate,#restartGuide{width:100%;gap:7px;border-radius:9px;color:#d6ccfb;border:1px solid #ffffff22;margin-top:12px;min-height:36px;font-size:13px}
+#calibrate svg{width:16px}
+#cameraMount{display:grid;grid-template-columns:1fr 1.42fr;gap:3px;padding:3px;margin-top:13px;background:#0e0f19;border:1px solid #ffffff12;border-radius:11px}
+#cameraMount button{border-radius:8px;min-height:32px;font-size:13px;color:#acafca}
+#cameraMount button[aria-pressed=true]{background:#373251;color:#e4deff;font-weight:650}
+#mountHint{margin-bottom:0}
+#attention{width:100%;font-weight:650;font-size:15px}
 h2{display:flex;align-items:center;margin:0 0 clamp(16px,2.5vh,26px);gap:9px;font-size:16px;font-weight:650}
 h2 svg{color:#b7abf4}
 .choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
@@ -99,7 +110,6 @@ body.clean aside{display:none}
   h2{margin-bottom:12px}
   header{height:56px}
   details{margin-top:10px}
-  #shake{min-height:32px;margin-top:9px}
   #scenes button{aspect-ratio:1.32}
 }
 @media(max-width:760px){
@@ -172,7 +182,6 @@ input[type=checkbox]{accent-color:var(--accent);margin:0 7px 0 0;width:15px;heig
 .sub,select,meter{width:100%}
 meter{height:12px;margin-top:12px}
 #voice .hint.error{color:#ffb7bd}
-#gestures button:nth-child(2){font-size:12px}
 @media (max-height:790px) and (min-width:761px){#tabs button{min-height:34px}#source{padding-bottom:5px}}
 
 .fps{color:#b8b5d5;font-size:10px;letter-spacing:.02em}

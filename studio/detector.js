@@ -150,6 +150,36 @@ export class Detector {
   lowerScale = 1;
   torsoWidth = 1;
   adjustment=[{x:0,y:0},{x:0,y:0}];
+  mount='front';
+  lap=0;
+  lastPair=-Infinity;
+  setMount(mount){
+    const next=mount==='lap'?'lap':'front';
+    if(this.mount===next)return;
+    this.mount=next;
+    // A camera change may happen while the shoulders are outside the crop.
+    // Restore the original scale when the low-angle correction fades out.
+    if(next==='lap')this.frontScale={width:this.torsoWidth,height:this.lowerScale};
+  }
+  // Keep the camera observations and the hand assignment in image space.
+  // At a low angle the near hand looks larger and projects higher. Filter
+  // the scale cue, never the wrist itself, and pin face contacts to the eyes.
+  lapHand(hand,mapped,correction,blend){
+    const free=clamp01((Math.hypot(hand.x,hand.y)-.8)/.76);
+    const near=clamp01((hand.size-.63)/.61);
+    correction.near=(correction.near??near)*(1-blend)+near*blend;
+    const x=mapped.x-correction.near*Math.max(-.33,Math.min(.33,mapped.x*.19));
+    const y=mapped.y+.24*correction.near*clamp01((1.95-mapped.y)/.9);
+    mapped.x+=this.lap*(hand.x+(x-hand.x)*free-mapped.x);
+    mapped.y+=this.lap*(hand.y+(y-hand.y)*free-mapped.y);
+    if(mapped.elbowConfidence){
+      // Apply the same horizontal fit to both ends of the upper arm.
+      const scale=1+this.lap*(this.torsoWidth-1);
+      mapped.shoulderX*=scale;
+      mapped.elbowX*=scale;
+    }
+    return mapped;
+  }
   // Fit in shoulder spans. Use the mean upper / lower gains from paired
   // performer and avatar motion, so moving an elbow alone cannot move a
   // stationary wrist. Keep the articulated elbow as an independent guide.
@@ -175,21 +205,31 @@ export class Detector {
     correction.time=time;
     correction.x+=blend*(dx-correction.x);
     correction.y+=blend*(dy-correction.y);
-    return {...mapped,x:mapped.x+correction.x,y:mapped.y+correction.y};
+    const result={...mapped,x:mapped.x+correction.x,y:mapped.y+correction.y};
+    return this.lap?this.lapHand(hand,result,correction,blend):result;
   }
   // A real performer's eye-to-shoulder distance differs from the portrait.
   // Preserve face touches and fit lower wrists to the illustrated neckline.
   fitBody(arms,ref,aspect,time){
     const a=arms[0]?.shoulder,b=arms[1]?.shoulder;
-    if(!a||!b||a.x-b.x<ref.width*.95)return null;
-    const center=relative(mean(a,b),ref,aspect);
-    if(center.y<.6||center.y>2.5||Math.abs(center.x)>1.45)return null;
-    const target=Math.min(1.16,Math.max(.64,(1.18-.4)/(center.y-.4)));
-    const blend=this.lastFit==null?1:1-Math.exp(-Math.min(90,time-this.lastFit)/450);
+    const partial=!a||!b;
+    // A cropped shoulder can still provide height and a rough half span.
+    // Never turn it into a synthetic tilt, elbow guide or diagnostic node.
+    if(partial&&(this.mount!=='lap'||!(a||b)||time-this.lastFace>200||time-this.lastPair<300))return null;
+    const center=relative(partial?a||b:mean(a,b),ref,aspect);
+    const width=partial?2*center.x*(a?-1:1):(a.x-b.x)/ref.width;
+    if(width<.95||center.y<.6-.16*this.lap||center.y>2.5||
+      Math.abs(center.x)>(partial?2.25:1.45))return null;
+    const target=Math.min(1.16+.29*this.lap,Math.max(.64,(1.18-.4)/(center.y-.4)));
+    const previous=this.lastFit??(this.lap?this.lastView:null);
+    const blend=(previous==null?1:1-Math.exp(-Math.min(90,time-previous)/450))*
+      (partial ? .36*this.lap : 1);
     this.lowerScale+=(target-this.lowerScale)*blend;
-    const widthScale=Math.max(.74,Math.min(1.1,1.78*ref.width/(a.x-b.x)));
+    const widthScale=Math.max(.74-.12*this.lap,Math.min(1.1,1.78/width));
     this.torsoWidth+=(widthScale-this.torsoWidth)*blend;
     this.lastFit=time;
+    if(partial)return null;
+    this.lastPair=time;
     return {roll:Math.atan2((b.y-a.y)/aspect,a.x-b.x),shift:center.x,height:center.y};
   }
   constructor(faceModel,handModel,poseModel) {
@@ -233,11 +273,22 @@ export class Detector {
     if(reference){
       this.reference=reference;
       this.lastFace=timestamp;
-    }else if(torso){
+    }else if(torso&&(this.mount!=='lap'||timestamp-this.lastFace>250)){
       this.reference=torso;
     }
     const ref=this.reference??{x:.5,y:.35,width:Math.min(.38,.32/aspect)};
+    const mount=this.mount==='lap'?1:0;
+    const elapsed=this.lastView==null?Infinity:Math.max(0,timestamp-this.lastView);
+    const mix=1-Math.exp(-elapsed/130);
+    this.lap+=(mount-this.lap)*mix;
+    if(Math.abs(mount-this.lap)<.001)this.lap=mount;
+    if(!mount&&this.frontScale){
+      this.torsoWidth+=(this.frontScale.width-this.torsoWidth)*mix;
+      this.lowerScale+=(this.frontScale.height-this.lowerScale)*mix;
+      if(!this.lap)this.frontScale=null;
+    }
     const shoulders=this.fitBody(arms,ref,aspect,timestamp);
+    this.lastView=timestamp;
     const wrists=arms.map(arm=>arm?.wrist?{
       ...relative(arm.wrist,ref,aspect),confidence:arm.wrist.confidence}:null);
     const pointsByHand=new Map();
@@ -254,7 +305,7 @@ export class Detector {
       return hand;
     });
     const pair=this.tracker.match(candidates,timestamp,wrists);
-    const nodes={aspect,face:reference||null,reference:ref,arms,poseAvailable:!!(this.poseModel||this.parallelPose),
+    const nodes={aspect,mount:this.mount,face:reference||null,reference:ref,arms,poseAvailable:!!(this.poseModel||this.parallelPose),
       hands:pair.map(hand=>pointsByHand.get(hand)??null)};
     const guided=pair.map((hand,i)=>{
       if(hand)this.lastFingers[i]={time:timestamp,hand};

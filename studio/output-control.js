@@ -77,7 +77,7 @@ export function connectOutput($,toast,onChange=()=>{}){
   // of old gestures after the receiver falls behind.
   function send(goal,time,settings,hands,stamp){
     if(!broadcasting)return;
-    // Manual drags mutate the same hand objects before the POST finishes.
+    // Take a snapshot before the next camera sample changes the frame.
     latest=JSON.stringify({goal,time,settings,hands,stamp});
     flush();
   }

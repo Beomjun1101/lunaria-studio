@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Arm,gestureDemo} from '../studio/hands.js';
+import {Arm} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 
 const origin={x:552,y:466};
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
@@ -26,14 +27,14 @@ test('Wrist lifts, folds and drops without crossing the elbow or flipping a slee
         }
       }
       assert.equal(arm.raise,0);
-      assert.ok(Math.abs(arm.wrist.y-1085)<1);
+      assert.ok(Math.abs(arm.wrist.y-1502)<1);
       assert.equal(arm.style,'back');
-      assert.ok(arm.landmarks().every(p=>p.y<1320));
+      assert.ok(arm.landmarks().every(p=>p.y>1440));
     }
   }
 });
 
-test('Both relaxed hands are visible inside the crop on startup and with tracking disabled',()=>{
+test('Both relaxed hands hang below the crop on startup and with tracking disabled',()=>{
   for(const side of [-1,1]){
     const arm=new Arm(side);
     for(let i=0;i<48;i++){
@@ -45,10 +46,13 @@ test('Both relaxed hands are visible inside the crop on startup and with trackin
       assert.deepEqual(layers,['back','sleeve']);
       const points=arm.landmarks();
       assert.equal(points.length,21);
-      assert.ok((arm.elbow.x-arm.wrist.x)*side>150);
-      assert.ok((arm.wrist.x-points[12].x)*side>130);
-      assert.ok(points[12].y>arm.wrist.y+130);
-      assert.ok(points.every(p=>p.y<1320&&(p.x-552)*side>15));
+      assert.ok(arm.elbow.y-arm.shoulder.y>330);
+      assert.ok(arm.wrist.y-arm.elbow.y>330);
+      assert.ok((arm.elbow.x-arm.wrist.x)*side>10);
+      assert.ok((arm.wrist.x-arm.shoulder.x)*side>45);
+      assert.ok(Math.abs(points[12].x-arm.wrist.x)<60);
+      assert.ok(points[12].y>arm.wrist.y+190);
+      assert.ok(points.every(p=>p.y>1440&&(p.x-552)*side>210));
     }
   }
 });
@@ -128,8 +132,8 @@ test('Rapid pose changes and extreme reaches keep both arm links continuous at 3
       check({...pose,x:side*pose.x,angle:side*pose.angle,facing:side*pose.facing});
     }
     for(const target of targets){
-      const pose=target && {...gestureDemo('palm',0)[1],worldX:552+side*(target[0]-552),
-        worldY:target[1],angle:side*(target[1]>812?3.13:-3.13)};
+      const pose=target && {...gestureDemo('palm',0)[1],x:side*(target[0]-552)/354,
+        y:(target[1]-389)/354,angle:side*(target[1]>812?3.13:-3.13)};
       for(let i=0;i<24;i++)check(pose);
     }
   }

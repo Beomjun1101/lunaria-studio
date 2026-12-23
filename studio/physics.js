@@ -35,8 +35,9 @@ export function demo(time, cursor) {
 export function express(pose, style) {
   switch (style) {
     case 'happy':
-      return {...pose, smile:1, jaw:.32 + pose.jaw * .56, round:0, closedL:.25 + .75 * pose.closedL,
-        closedR:.25 + .75 * pose.closedR, browR:.4, browL:.4, frown:0};
+      // A resting smile leaves speech, gaze and both eyelids under camera control.
+      return {...pose, smile:.72+.28*pose.smile, frown:0,
+        browR:.12+.88*pose.browR, browL:.12+.88*pose.browL};
     case 'wink':
       return {...pose, closedL:1, smile:.88, roll:pose.roll * .62 - .5, browR:.48, frown:0};
     case 'surprise':
@@ -49,6 +50,41 @@ export function express(pose, style) {
 // camera pose so a transition never holds back a blink or syllable.
 export class ExpressionMixer {
   layers=['happy','surprise','wink'].map(style=>({style,weight:0,velocity:0}));
+
+  joy=0;
+  lift=0;
+  settle=0;
+  shoulders=0;
+
+  react(input,dt,enabled=true){
+    // Use the measured expression *before* presets. A resting smile or
+    // speech alone must never trigger a laugh. Lift first, then settle the
+    // chin. Follow slower jaw changes rather than bobbing on each syllable.
+    const smile=enabled?ease((input.smile-.28)/.58):0;
+    const open=ease((input.jaw-.08)/.48);
+    const eyes=Math.min(input.closedL,input.closedR);
+    const intensity=smile*(.24+.57*open+.19*ease(eyes/.52));
+    const follow=(a,b,tau)=>lerp(a,b,1-Math.exp(-dt/tau));
+    this.joy=follow(this.joy,intensity,intensity>this.joy?.075:.23);
+    this.lift=follow(this.lift,intensity,.145);
+    this.settle=follow(this.settle,this.lift,.32);
+    this.shoulders=follow(this.shoulders,this.lift,.19);
+    const joy=enabled?this.joy:0;
+    if(joy<.001)return input;
+    const pose={...input,joy};
+    // A real wink or blink still closes completely. A broad laugh lifts
+    // the lower lids, while relaxed smiles keep both irises visible.
+    const squeeze=.48*joy+.38*joy*eyes;
+    for(const key of ['closedL','closedR'])pose[key]+=squeeze*(1-pose[key]);
+    const room=1-.7*ease(Math.max(Math.abs(input.pitch),Math.abs(input.roll)));
+    const pulse=(this.lift-this.settle)*room;
+    const side=clamp(input.yaw*1.6+input.roll,-1,1);
+    pose.pitch=clamp(input.pitch-.20*pulse+.056*this.settle*room,-1,1);
+    pose.roll=clamp(input.roll+.065*this.settle*side*room,-1,1);
+    pose.y=clamp(input.y-.19*pulse,-1,1);
+    pose.shoulderLift=clamp((input.shoulderLift||0)-.059*this.shoulders-.066*pulse,-.4,.4);
+    return pose;
+  }
 
   sample(pose,selected,dt){
     const seconds=Number.isFinite(dt)?clamp(dt,0,1):0;
@@ -210,6 +246,7 @@ export class Rig {
   advance(goal,dt,time,settings,hands){
 
     const pose = this.pose;
+    pose.joy=lerp(pose.joy??0,clamp(goal.joy||0),1-Math.exp(-dt*24));
     const turn = settings.turn / 70;
     for(const key of channels){
       const target=Number.isFinite(goal[key])?goal[key]:pose[key];
@@ -262,16 +299,20 @@ export class Rig {
     const [a,b]=this.arms;
     const separate=(a.wrist.x+630<b.wrist.x || a.raise<.02 || b.raise<.02);
     if (separate && Math.abs(a.depth-b.depth)>.08) this.nearest=a.depth>b.depth?a:b;
-    const wind = 230 * Math.sin(time * 1.72) + 120 * Math.sin(time * 2.55);
-    this.fringe.solve(this.crown(700, 320), dt, damping, -this.roll, wind);
+    // Slow ambient air continues when the webcam is motionless. Feed it
+    // into the pinned chains, so the roots never slide off the scalp.
+    const breeze=1+.26*Math.sin(time*.68);
+    const wind=breeze*(375*Math.sin(time*1.48)+145*Math.sin(time*2.39));
+    this.fringe.solve(this.crown(700, 320), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
     this.locks = [this.crown(275, 660), this.crown(1120, 660)];
     this.ear = [this.crown(419, 838), this.crown(976, 838)];
     this.pins = [this.crown(1094, 493), this.crown(1142, 479)];
     for (let i = 0; i < 2; i++) {
-      const stream = wind + 250 * Math.sin(1.93 * time + i * 2.65);
+      const stream=wind+260*Math.sin((1.89+.15*i)*time+i*2.31);
+      const trail=stream*.87+170*Math.sin(time*1.27-.67+i*.83);
       this.hair[i].solve(this.locks[i], dt, damping, -this.roll * .91, stream);
-      this.back[i].solve(this.crown(i ? 1090 : 290, 580), dt, damping, -this.roll * .68, stream * 1.45);
+      this.back[i].solve(this.crown(i ? 1090 : 290, 580), dt, damping, -this.roll * .68, trail * 1.45);
       this.earrings[i].solve(this.ear[i], dt, damping, 0, 0);
       this.pin[i].solve(this.pins[i], dt, damping, 0, 0);
       this.pearls[i].solve(this.torso(i ? 860 : 247, 812), dt, damping, 0, 0);

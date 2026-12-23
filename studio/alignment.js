@@ -4,9 +4,9 @@ import {clamp} from './physics.js';
 const zero={x:0,y:0};
 const mean=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const plus=(p,d)=>({x:p.x+(d?.x??0),y:p.y+(d?.y??0)});
-const fingerNames=['엄지','검지','중지','약지','소지'];
-const label=key=>(key[0]==='0'?'왼쪽 ':'오른쪽 ')+
-  ({eye:'눈',shoulder:'어깨',elbow:'팔꿈치',wrist:'손목'}[key.slice(1)]??fingerNames[Math.floor((Number(key.slice(1))-1)/4)]);
+const joints={eye:'눈',shoulder:'어깨',elbow:'팔꿈치'};
+const editable=new Set(['0','1'].flatMap(side=>Object.keys(joints).map(name=>side+name)));
+const label=key=>(key[0]==='0'?'왼쪽 ':'오른쪽 ')+joints[key.slice(1)];
 
 // Fit the portrait to the observed eye midpoint and shoulder span. All
 // corrections are stored in illustration units, independent of camera size.
@@ -55,11 +55,10 @@ export function jointFrame(nodes,rig,width,height){
   return {source,target,scale,x,y,left,top,w,h};
 }
 
-// Apply edits to motion data, not just the diagnostic circles. A joint
-// dragged on the camera corrects its measurement. A target drag adjusts
-// the corresponding illustrated anchor after retargeting.
+// Both calibration layers are limited to eyes, shoulders and elbows.
+// Wrist position, palm rotation and fingers always follow the detector.
 export function correctMotion(live,offsets,reach=70){
-  if(!live||!offsets||!Object.keys(offsets).length)return live;
+  if(!live||!offsets||!Object.keys(offsets).some(key=>editable.has(key)))return live;
   const result={...live};
   const a=offsets['0eye']??zero,b=offsets['1eye']??zero;
   result.x=clamp((live.x||0)+(a.x+b.x)/144,-1,1);
@@ -72,27 +71,15 @@ export function correctMotion(live,offsets,reach=70){
   const unit=354*reach/70;
   result.hands=live.hands?.map((hand,i)=>{
     if(!hand)return null;
-    const adjusted={...hand,extended:[...hand.extended]};
-    for(const joint of ['wrist','shoulder','elbow']){
+    const adjusted={...hand};
+    for(const joint of ['shoulder','elbow']){
       const bias=offsets[i+joint];
       if(!bias)continue;
       for(const key of ['x','y']){
-        const field=joint==='wrist'?key:joint+key.toUpperCase();
+        const field=joint+key.toUpperCase();
         if(Number.isFinite(hand[field]))adjusted[field]+=bias[key]/unit;
       }
     }
-    let change=0,count=0;
-    for(let finger=0;finger<5;finger++){
-      for(let k=1;k<=4;k++){
-        const bias=offsets[i+String(4*finger+k)];
-        if(!bias)continue;
-        const c=Math.cos(hand.angle),s=Math.sin(hand.angle);
-        adjusted.extended[finger]=clamp(adjusted.extended[finger]+(bias.x*s-bias.y*c)/85);
-        change+=(bias.x*c+bias.y*s)/170;
-        count++;
-      }
-    }
-    if(count)adjusted.angle+=clamp(change/count,-.55,.55);
     return adjusted;
   });
   return result;
@@ -101,7 +88,7 @@ export function correctMotion(live,offsets,reach=70){
 function drawSkeleton(ctx,frame,source,offsets,selected){
   const points={};
   for(const [id,p] of Object.entries(frame[source?'source':'target'])){
-    const d=offsets[id]??zero;
+    const d=editable.has(id)?offsets[id]??zero:zero;
     points[id]=plus(p,{x:d.x*frame.scale,y:d.y*frame.scale});
   }
   const color=source?'#65ebd6':'#c2a2ff';
@@ -122,13 +109,13 @@ function drawSkeleton(ctx,frame,source,offsets,selected){
   }
   ctx.stroke();
   for(const [id,p] of Object.entries(points)){
-    const major=/[a-z]/.test(id);
+    const movable=editable.has(id),active=selected&&movable;
     ctx.beginPath();
-    ctx.arc(p.x,p.y,(major?7:3.8)+(selected?1:0),0,2*Math.PI);
-    ctx.fillStyle=selected?color:'#1e2035';
+    ctx.arc(p.x,p.y,movable?(selected?8:7):id.endsWith('wrist')?5:3.8,0,2*Math.PI);
+    ctx.fillStyle=active?color:'#1e2035';
     ctx.fill();
-    ctx.lineWidth=selected?1.6:2;
-    ctx.strokeStyle=selected?'#131624':color;
+    ctx.lineWidth=active?1.6:2;
+    ctx.strokeStyle=active?'#131624':color;
     ctx.stroke();
   }
   ctx.globalAlpha=1;
@@ -203,7 +190,7 @@ export function createAlignment($,onOpen){
   $('alignFreeze').onclick=()=>{
     if(!frame)return;
     freeze(!frozen);
-    if(frozen)status('민트색은 내 관절, 보라색은 아바타 관절이에요. 점을 끌어 보세요.');
+    if(frozen)status('눈·어깨·팔꿈치의 색이 채워진 점을 끌어 보세요.');
   };
   $('alignReset').onclick=()=>{
     draft=[{},{}];applied={};freeze(false);
@@ -211,6 +198,7 @@ export function createAlignment($,onOpen){
   };
   $('alignApply').onclick=()=>{
     for(const group of draft)for(const [key,d] of Object.entries(group)){
+      if(!editable.has(key))continue;
       const p=plus(applied[key]??zero,d);
       applied[key]={x:clamp(p.x,-200,200),y:clamp(p.y,-200,200)};
     }
@@ -221,21 +209,32 @@ export function createAlignment($,onOpen){
     return {x:(e.clientX-r.left)*map.width/r.width,y:(e.clientY-r.top)*map.height/r.height};
   };
   map.onpointerdown=e=>{
-    if(!handles||!frame)return;
+    if(!handles||!frame||drag)return;
     const p=point(e);
+    // A hand can pass in front of an elbow or eye on either layer. Do
+    // not let a click on the visible hand move the underlying anchor.
+    for(const layer of [frame.source,frame.target]){
+      for(const [id,q] of Object.entries(layer)){
+        if(!editable.has(id)&&Math.hypot(q.x-p.x,q.y-p.y)<=9){
+          status('손목과 손가락은 웹캠을 따라가요.');
+          return;
+        }
+      }
+    }
     let key,best=27;
     for(const [id,q] of Object.entries(handles)){
+      if(!editable.has(id))continue;
       const d=Math.hypot(q.x-p.x,q.y-p.y);
       if(d<best){best=d;key=id;}
     }
     if(key==null)return;
     freeze(true);
-    drag={key,p,from:draft[source?0:1][key]??zero};
+    drag={key,p,pointerId:e.pointerId,from:draft[source?0:1][key]??zero};
     map.setPointerCapture(e.pointerId);
     status((source?'내 관절 · ':'아바타 관절 · ')+label(key));
   };
   map.onpointermove=e=>{
-    if(!drag||!frame)return;
+    if(!drag||!frame||e.pointerId!==drag.pointerId)return;
     const p=point(e),{key,from}=drag;
     draft[source?0:1][key]={
       x:clamp(from.x+(p.x-drag.p.x)/frame.scale,-190,190),
@@ -243,7 +242,7 @@ export function createAlignment($,onOpen){
     };
     paint();
   };
-  map.onlostpointercapture=()=>{drag=null;};
+  map.onlostpointercapture=e=>{if(e?.pointerId===undefined||e.pointerId===drag?.pointerId)drag=null;};
   for(const id of ['only','logout','panel','onair'])$(id).addEventListener('click',close);
   $('reset').addEventListener('click',()=>{close();applied={};});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
@@ -286,7 +285,7 @@ export function createAlignment($,onOpen){
     if(!frame||!drawLayers(base,model,frame,rig,view))return lostFrame();
     if(dialog.open){
       paint();
-      status('관절 '+Object.keys(handles).length+'개 연결 · 점을 끌면 영상이 멈춰요.');
+      status('관절 '+Object.keys(handles).length+'개 연결 · 눈·어깨·팔꿈치만 보정할 수 있어요.');
     }
     if(toggle.checked){
       if(preview.width!==map.width)preview.width=map.width;

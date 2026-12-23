@@ -1,5 +1,5 @@
 // Both workers are classic workers so the WASM loader can use importScripts.
-let detector,bodyModel,bodyWorker,bodyTimer;
+let detector,bodyModel,bodyWorker,bodyTimer,mount='front';
 let ready=false,pending=null,lastBody=-Infinity,failures=0;
 
 function stopBody(){
@@ -76,6 +76,13 @@ const turn=()=>new Promise(resolve=>setTimeout(resolve,0));
 self.onmessage=async ({data})=>{
   const {frame,time,type}=data;
   try{
+    if(type==='mount'||type==='load'){
+      mount=data.mount==='lap'?'lap':'front';
+      if(type==='mount'){
+        detector?.setMount(mount);
+        return;
+      }
+    }
     if(type==='load'||type==='loadBody'){
       const {prepare,prepareBody}=await import('./detector.js');
       if(type==='loadBody'){
@@ -85,6 +92,7 @@ self.onmessage=async ({data})=>{
       }else{
         startBody();
         detector=bodyWorker?await prepare({body:false}):await prepare();
+        detector.setMount(mount);
         detector.parallelPose=ready;
         self.postMessage({type:'ready'});
       }

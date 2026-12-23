@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {driveParameters} from '../studio/cubism-params.js';
 import {Rig,demo} from '../studio/physics.js';
-import {gestureDemo} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 
 function fixture(table){
   const ids=Object.keys(table);

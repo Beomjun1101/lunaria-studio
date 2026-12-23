@@ -1,8 +1,7 @@
 import {connectOutput} from './output-control.js';
 import {FPS,FrameClock} from './clock.js';
 import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
-import {createModel,projection} from './render.js';
-import {gestureDemo} from './hands.js';
+import {createModel} from './render.js';
 import {setupVoice} from './voice.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
@@ -40,11 +39,9 @@ const mixer = new ExpressionMixer();
 const view = {zoom:1,x:0,y:0};
 const cursor = {x:0,y:0};
 const settings = {};
-let time = 0, paused = false, selected = 'natural';
+let time = 0, paused = false, selected = 'happy';
 let tracking = 'off', toastTimer, drag, uiTimer;
-let shakeStart = -10;
-let model,handStyle='',manualHands;
-const handles = new Map();
+let model;
 // Check browser support without opening a camera, microphone or audio context.
 // A missing API should leave the other tools and the offline demo usable.
 const policy=document.permissionsPolicy??document.featurePolicy;
@@ -55,8 +52,8 @@ const canVoice=media && policy?.allowsFeature?.('microphone')!==false &&
   typeof window.AudioWorkletNode==='function' && 'audioWorklet' in window.AudioContext.prototype;
 const canSave=typeof URL.createObjectURL==='function' && typeof URL.revokeObjectURL==='function';
 const canRecord=canSave && typeof window.MediaRecorder==='function' && typeof avatar.captureStream==='function';
-$('webcam').hidden=$('status').hidden=$('gestureHint').hidden=!canCamera;
-$('hands').parentElement.hidden=$('reach').parentElement.hidden=!canCamera;
+$('webcam').hidden=$('status').hidden=$('cameraMount').hidden=!canCamera;
+$('reach').parentElement.hidden=!canCamera;
 $('microphone').hidden=$('tabs').querySelector('[data-tab="voice"]').hidden=!canVoice;
 $('webcam').parentElement.hidden=!canCamera&&!canVoice;
 $('paired').parentElement.hidden=!canCamera||!canVoice;
@@ -78,29 +75,13 @@ for(const b of $('tabs').children) b.onclick=()=>{
     $(tab.dataset.tab).hidden=tab!==b;
   }
 };
-function setHand(style) {
-  if(style && alignment.active)alignment.close();
-  handStyle=style;
-  handles.clear();
-  manualHands = style==='manual' ? gestureDemo('both',0).map((hand,i)=>({
-    ...hand,worldX:552+(i?1:-1)*378,worldY:750,angle:0
-  })) : null;
-  $('manual').setAttribute('aria-pressed',!!manualHands);
-  $('manualHint').hidden=!manualHands;
-  for (const b of $('gestures').children) b.setAttribute('aria-pressed',style===b.dataset.hand);
+function setAttention(active){
+  settings.attention=active;
+  settings.hands=!active;
+  $('attention').setAttribute('aria-pressed',String(active));
+  if(active)alignment.close();
 }
-for(const b of $('gestures').children) b.onclick=()=>{
-  paused=false;
-  setHand(handStyle===b.dataset.hand?'':b.dataset.hand);
-  modeButton();
-};
-$('manual').onclick=()=>{paused=false;setHand(manualHands?'':'manual');modeButton();};
-
-function worldPosition(e) {
-  const {left,top,width:w,height:h}=avatar.getBoundingClientRect();
-  const {x,y,scale}=projection(w,h,view,settings);
-  return {x:(e.clientX-left-x)/scale,y:(e.clientY-top-y)/scale};
-}
+$('attention').onclick=()=>setAttention(!settings.attention);
 
 function toast(text) {
   clearTimeout(toastTimer);
@@ -124,17 +105,8 @@ function modeButton() {
 }
 
 const updateJoints=createJointMonitor($,$('input'));
-const alignment=createAlignment($,()=>{
-  setHand('');
-  $('hands').checked=true;
-  $('hands').onchange();
-});
-$('hands').onchange=()=>{
-  if(handStyle)setHand('');
-  settings.hands=$('hands').checked;
-  if(!settings.hands && alignment.active)alignment.close();
-};
-$('hands').onchange();
+const alignment=createAlignment($,()=>setAttention(false));
+setAttention(false);
 const camera = createCamera($('input'),(state,message)=>{
   const connected = state !== 'off';
   tracking = state;
@@ -148,33 +120,73 @@ const camera = createCamera($('input'),(state,message)=>{
     starting:'브라우저에서 카메라 사용을 허용해 주세요.',
     loading:'얼굴·팔·손 추적 모델을 불러오고 있어요.',
     arms:'팔과 손을 따라가고 있어요. 얼굴이 보이면 표정 추적도 다시 시작해요.',
-    looking:'얼굴이 카메라 중앙에 오도록 맞춰 주세요.',
+    looking:mount==='lap'?'화면을 살짝 뒤로 기울여 얼굴이 보이게 해 주세요.':'얼굴이 카메라 중앙에 오도록 맞춰 주세요.',
     live:'표정과 고개 움직임을 따라가고 있어요.'
   };
   $('status').textContent = message || status[state];
   $('status').classList.toggle('error',Boolean(message));
-  $('calibrate').hidden = state!=='live';
-  $('shake').hidden = connected;
+  if(!connected){
+    $('faceGuide').hidden=$('restartGuide').hidden=$('calibrate').hidden=true;
+    $('status').hidden=!canCamera;
+  }
   setButton('webcam',connected?'stop':'webcam',connected?'웹캠 연결 해제':'웹캠 연결');
   modeButton();
 });
+
+const prompts={
+  front:['정면을 바라봐 주세요','눈을 편하게 뜨고 입을 가볍게 다물어 주세요.'],
+  left:['← 왼쪽을 봐 주세요','고개를 왼쪽으로 20~35° 돌려 주세요.'],
+  right:['오른쪽을 봐 주세요 →','고개를 오른쪽으로 20~35° 돌려 주세요.'],
+  closed:['정면에서 입을 다물어 주세요','입술에 힘을 빼고 편하게 다물어 주세요.'],
+  open:['입을 크게 벌려 주세요','정면을 보며 “아” 하듯 입을 열어 주세요.'],
+  smile:['활짝 웃어 주세요','카메라를 보며 입꼬리를 올려 주세요.'],
+  done:['표정 보정 완료','고개 회전, 입 벌림, 웃는 정도를 맞췄어요.']
+};
+const guideSteps=Object.keys(prompts);
+function showGuide(){
+  if(!camera.active)return;
+  const loaded=['looking','live','arms'].includes(tracking);
+  const guide=loaded&&camera.guide;
+  $('faceGuide').hidden=!guide;
+  $('status').hidden=!!guide;
+  $('calibrate').hidden=!!guide || tracking!=='live';
+  $('restartGuide').hidden=!!guide || !loaded;
+  if(!guide)return;
+  const {step,progress,hint}=guide;
+  const [title,help]=prompts[step];
+  const done=step==='done';
+  const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
+  set('guideCount',done?'6 / 6':(guideSteps.indexOf(step)+1)+' / 6 · 0.5초 유지');
+  set('skipGuide',done?'확인':'건너뛰기');
+  set('guideTitle',title);
+  set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 화면 각도를 맞춰 주세요.':hint||help);
+  if($('guideProgress').value!==progress)$('guideProgress').value=progress;
+}
+$('skipGuide').onclick=()=>{camera.cancelGuide();showGuide();};
+$('restartGuide').onclick=()=>{camera.beginGuide();showGuide();};
+
+let mount='front';
+function selectMount(value){
+  if(mount===value)return;
+  mount=value;
+  $('frontMount').setAttribute('aria-pressed',String(value==='front'));
+  $('lapMount').setAttribute('aria-pressed',String(value==='lap'));
+  $('mountHint').hidden=value!=='lap';
+  alignment.close();
+  camera.setMount(value);
+  showGuide();
+}
+$('frontMount').onclick=()=>selectMount('front');
+$('lapMount').onclick=()=>selectMount('lap');
 
 $('webcam').onclick = () => {
   if (camera.active) {
     if ($('paired').checked) voice?.stop();
     return camera.stop();
   }
-  setHand('');
   if ($('paired').checked) voice?.start();
-  selectPose('natural');
-  shakeStart = -10;
   paused = false;
   camera.start();
-};
-$('shake').onclick = ()=>{
-  paused = false;
-  shakeStart = time;
-  modeButton();
 };
 $('calibrate').onclick = ()=>{
   if (camera.calibrate()) toast('현재 자세를 정면으로 맞췄어요.');
@@ -248,29 +260,9 @@ $('minus').onclick = ()=>zoom(view.zoom-.1);
 avatar.ondblclick = fit;
 avatar.onpointerdown = e=>{
   avatar.setPointerCapture(e.pointerId);
-  if (manualHands) {
-    const {x,y}=worldPosition(e);
-    const choices=manualHands.map((h,i)=>{
-      const dx=x-h.worldX,dy=y-h.worldY;
-      return {i,dx,dy,d:Math.hypot(dx-Math.sin(h.angle)*95,dy+Math.cos(h.angle)*95)};
-    }).filter(c=>![...handles.values()].some(p=>p.i===c.i)).sort((a,b)=>a.d-b.d);
-    const pick=choices[0];
-    if(pick) handles.set(e.pointerId,{...pick,rotate:Math.hypot(pick.dx,pick.dy)>147&&pick.d<220});
-    return;
-  }
   drag = {x:e.clientX,y:e.clientY,ox:view.x,oy:view.y};
 };
 avatar.onpointermove = e=>{
-  const active=handles.get(e.pointerId);
-  if (manualHands && active){
-    const h=manualHands[active.i],{x,y}=worldPosition(e);
-    if(active.rotate) h.angle=Math.atan2(x-h.worldX,h.worldY-y);
-    else {
-      h.worldX=clamp(x-active.dx,-320,1424);
-      h.worldY=clamp(y-active.dy,-66,1460);
-    }
-    return;
-  }
   const rect = avatar.getBoundingClientRect();
   if (drag) {
     view.x = clamp(drag.ox+(e.clientX-drag.x)/rect.width,-.42,.42);
@@ -280,7 +272,7 @@ avatar.onpointermove = e=>{
     cursor.y = clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
   }
 };
-avatar.onlostpointercapture = e=>{ drag = null; handles.delete(e.pointerId); };
+avatar.onlostpointercapture = ()=>{ drag = null; };
 avatar.onpointerleave = ()=>{cursor.x=cursor.y=0;};
 avatar.addEventListener('wheel',e=>{
   if (innerWidth<=760 && !e.ctrlKey) return;
@@ -290,13 +282,11 @@ avatar.addEventListener('wheel',e=>{
 
 $('reset').onclick = ()=>{
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
-  selectPose('natural');
-  shakeStart = -10;
-  setHand('');
+  selectPose('happy');
+  selectMount('front');
+  setAttention(false);
   $('wideArms').checked=false;
   $('wideArms').onchange();
-  $('hands').checked=true;
-  $('hands').onchange();
   $('studioCloseup').checked=false;
   voice?.reset();
   scene('sky');
@@ -433,45 +423,34 @@ function renderFrame(now) {
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const live=alignment.correct(camera.read(now),settings.reach);
+  showGuide();
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
   const pose = camera.active ? {...(live || rest)} : demo(time,cursor);
-  const elapsed = time - shakeStart;
-  if (elapsed < 2.6) {
-    const weight = Math.sin(Math.PI*elapsed/2.6)**2;
-    const shake = weight * Math.sin(elapsed*9.7);
-    pose.yaw = shake * .95;
-    pose.roll = -.72 * shake;
-    pose.x = .82 * shake;
-    pose.y = -.52 * weight*Math.cos(elapsed*9.7);
-    pose.pitch = weight * Math.cos(elapsed*5)*.33;
-    pose.gazeX = -shake*.54;
-  }
   const expression = settings.emotion/80;
   for (const key of ['closedL','closedR','smile','jaw','round','wide','frown']) {
     pose[key] = clamp(pose[key]*expression);
   }
   if (paused) Object.assign(pose,rest);
-  const hands=manualHands || (handStyle?gestureDemo(handStyle,time):settings.hands&&live?.hands) || [];
-  const status=handStyle ? '동작 미리보기 중 · 같은 버튼을 다시 누르면 웹캠으로 돌아가요.' :
-    !settings.hands?'손 추적이 꺼져 있어요.' : !camera.active ?
-    '웹캠을 연결하면 관절 위치를 확인할 수 있어요.' :
+  const hands=settings.hands && live?.hands || [];
+  const status=settings.attention?'양팔을 내렸어요. 차렷을 다시 누르면 해제돼요.':
+    !camera.active?'차렷을 누르면 양팔을 몸 옆으로 내려요.':
     hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
-  $('handStatus').hidden=!canCamera && !handStyle;
-  const goal=mixer.sample(pose,selected,dt);
+  const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
+    (selected==='natural'||selected==='happy');
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt);
   delete goal.hands;
   delete goal.nodes;
-  const motion=handStyle?{...settings,hands:true}:settings;
-  rig.step(goal,dt,time,motion,hands);
-  output.send(goal,time,motion,hands,frameClock.stamp);
+  rig.step(goal,dt,time,settings,hands);
+  output.send(goal,time,settings,hands,frameClock.stamp);
   if(!document.hidden || recording){
     if(model.budget){
       model.budget.update(dt);
       resize();
     }
     view.broadcast=document.body.classList.contains('only') ||
-      (!$('studioCloseup').checked && !alignment.active && !manualHands);
+      (!$('studioCloseup').checked && !alignment.active);
     model.render(rig,view);
     // Camera pixels and joint handles are local preview layers. The shot
     // and recording paths below read only the separate avatar canvas.

@@ -29,12 +29,14 @@ function drawEye(ctx, iris, lash, side, pose) {
 
   const corner = 9 - 16 * open;
   const inner = 19 - 8 * open;
-  const top = 36 - 75 * open;
+  const joy=clamp(pose.joy||0);
+  const crescent=54*joy*ease((.82-open)/.7);
+  const top = 36 - 75 * open - crescent;
   // The two curves coincide when closed, including their control points.
   // Fade the entire eye under the closed lash, even for a partial wink.
   const arc = ease(open);
   const lowerX1 = lerp(-45,13,arc), lowerX2 = lerp(17,64,arc);
-  const lowerY1 = 36 + 10*open, lowerY2 = 29 + 10*open + 11*arc;
+  const lowerY1 = 36 + 10*open - crescent, lowerY2 = 29 + 10*open + 11*arc - crescent;
   const opening = ease(open/.32);
   const lid = () => {
     ctx.moveTo(-82, inner);
@@ -88,6 +90,8 @@ function drawEye(ctx, iris, lash, side, pose) {
       ctx.fill();
     }
   }
+  const smileLash=ease(joy/.55);
+  ctx.globalAlpha=opening+(1-opening)*smileLash;
   const ink = ctx.createLinearGradient(-80,0,100,0);
   ink.addColorStop(0,'#643030');
   ink.addColorStop(.52,'#170f1c');
@@ -108,7 +112,7 @@ function drawEye(ctx, iris, lash, side, pose) {
     ctx.quadraticCurveTo(x+8,y-3,x+3,y+3);
     ctx.fill();
   }
-  ctx.globalAlpha = 1-opening;
+  ctx.globalAlpha = (1-opening)*(1-smileLash);
   ctx.drawImage(lash,-98,-9,222,66);
   ctx.globalAlpha = 1;
   ctx.lineWidth=2;

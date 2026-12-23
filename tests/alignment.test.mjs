@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {correctMotion,createAlignment,jointFrame} from '../studio/alignment.js';
 import {Rig,rest} from '../studio/physics.js';
-import {gestureDemo} from '../studio/hands.js';
+import {gestureDemo} from './gesture-fixtures.mjs';
 
 const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-7,`${a} vs ${b}`);
 const view={x:.05,y:0,zoom:1};
@@ -85,14 +85,15 @@ test('Motion correction is reach-independent, bounded and leaves detector sample
     const out=correctMotion(live,{'0wrist':{x:30,y:20},'0elbow':{x:-22,y:-30},
       '0shoulder':{x:4,y:10},'0eye':{x:0,y:100},'08':{x:0,y:-17},'020':{x:0,y:190}},reach);
     const unit=354*reach/70,adjusted=out.hands[0];
-    near((adjusted.x-hand.x)*unit,30);
-    near((adjusted.y-hand.y)*unit,20);
+    assert.equal(adjusted.x,hand.x);
+    assert.equal(adjusted.y,hand.y);
+    assert.equal(adjusted.angle,hand.angle);
     near((adjusted.elbowX-hand.elbowX)*unit,-22);
     near((adjusted.shoulderY-hand.shoulderY)*unit,10);
     assert.equal(out.hands[1],null);
     assert.equal(out.roll,-1);
     assert.equal(out.y,1);
-    assert.deepEqual(adjusted.extended,[.5,.7,.5,.5,0]);
+    assert.deepEqual(adjusted.extended,hand.extended);
     assert.deepEqual(live,before);
   }
 });
@@ -108,8 +109,8 @@ function setup(t){
   }
   const layers=[];
   function canvas(){
-    const obj={...element(),width:960,height:680,raw:false,images:0,
-      getBoundingClientRect:()=>({left:47,top:12,width:480,height:340}),setPointerCapture(){}};
+    const obj={...element(),width:960,height:680,raw:false,images:0,captures:0,
+      getBoundingClientRect:()=>({left:47,top:12,width:480,height:340}),setPointerCapture(){this.captures++;}};
     const ctx=new Proxy({canvas:obj,clearRect(){obj.raw=false;},fillRect(){obj.raw=false;},
       drawImage(src){
         if(src.unavailable)throw Error('Camera stopped');
@@ -133,16 +134,16 @@ function setup(t){
   const {nodes,rig,hands}=sample();
   const draw=()=>align.draw(nodes,rig,view);
   const preview=value=>{$('overlayCamera').checked=value;$('overlayCamera').emit('change');};
-  const drag=(side,dx,dy)=>{
+  const drag=(side,dx,dy,id='0eye')=>{
     const f=jointFrame(nodes,rig,960,680);
-    const p=f[side]['0wrist'];
+    const p=f[side][id];
     const at=(x,y)=>({clientX:47+x/2,clientY:12+y/2,pointerId:1});
     const map=$('alignMap');
     map.onpointerdown(at(p.x,p.y));
     map.onpointermove(at(p.x+dx*f.scale,p.y+dy*f.scale));
     map.onlostpointercapture();
   };
-  return {$,doc,align,draw,preview,drag,live:{...rest,hands},
+  return {$,doc,align,draw,preview,drag,nodes,live:{...rest,hands},
     cleared:()=>layers.every(layer=>!layer.raw)};
 }
 
@@ -160,8 +161,10 @@ test('Drag edits on a scaled canvas freeze the frame and commit only on Apply',t
   $('alignApply').emit('click');
   assert.ok(cleared());
   const changed=align.correct(live,70);
-  near((changed.hands[0].x-live.hands[0].x)*354,30);
-  near((changed.hands[0].y-live.hands[0].y)*354,11);
+  near(changed.x-live.x,30/144);
+  near(changed.y-live.y,11/84);
+  near(changed.roll-live.roll,-11/45);
+  assert.deepEqual(changed.hands,live.hands);
   $('alignOpen').emit('click');
   draw();
   drag('source',20,0);
@@ -169,6 +172,42 @@ test('Drag edits on a scaled canvas freeze the frame and commit only on Apply',t
   assert.deepEqual(align.correct(live,70),changed);
   $('reset').emit('click');
   assert.equal(align.correct(live,70),live);
+});
+
+test('All wrist and finger dots on both layers are visible but read-only',t=>{
+  const {draw,$,live,align,drag}=setup(t);
+  $('alignOpen').emit('click');
+  draw();
+  const ignored={};
+  for(const side of ['source','target']){
+    $(side==='source'?'alignSource':'alignTarget').emit('click');
+    for(const i of [0,1])for(let j=0;j<=20;j++){
+      const id=String(i)+(j||'wrist');
+      ignored[id]={x:80,y:50};
+      drag(side,80,50,id);
+    }
+  }
+  assert.equal($('alignMap').captures,0);
+  assert.equal($('alignFreeze').textContent,'멈춰서 조정');
+  $('alignApply').emit('click');
+  assert.equal(align.correct(live,70),live);
+  assert.equal(correctMotion(live,ignored),live);
+  assert.deepEqual(correctMotion(live,{...ignored,'0eye':{x:10,y:0}}).hands,live.hands);
+});
+
+test('A fingertip over an eye cannot drag the eye underneath it',t=>{
+  const {draw,$,nodes,drag}=setup(t);
+  nodes.hands[0][8]=nodes.eyes[0];
+  $('alignOpen').emit('click');
+  draw();
+  drag('source',30,-10,'08');
+  $('alignTarget').emit('click');
+  drag('source',30,-10,'08');
+  assert.equal($('alignMap').captures,0);
+  assert.match($('alignStatus').textContent,/손가락/);
+  $('alignSource').emit('click');
+  drag('source',10,15,'0elbow');
+  assert.equal($('alignMap').captures,1);
 });
 
 test('Preview never paints into the avatar and erases camera layers on exit or broadcast',t=>{

@@ -17,6 +17,8 @@ function side(nodes,index){
 
 function hint(nodes,sides){
   if(!nodes)return '카메라를 정면으로 보고 두 손을 들어 보세요.';
+  if(nodes.mount==='lap' && sides.some(s=>!s.armFound))
+    return '화면을 약간 뒤로 기울이고 손을 화면 안으로 올려 주세요. 팔꿈치가 가려지면 손목으로 팔 방향을 추정해요.';
   if(nodes.poseAvailable===false)return '팔 추적을 사용할 수 없어 손 위치로 팔꿈치를 추정해요.';
   if(!sides.some(s=>s.armFound||s.count))return '한 걸음 물러서서 어깨와 팔꿈치까지 보여 주세요.';
   if(sides.some(s=>s.count>0&&s.count<21))return '손끝이 화면 안에 들어오도록 손을 조금 내려 보세요.';

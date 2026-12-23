@@ -136,13 +136,14 @@ function fitElbow(angle,length,dx,dy,upper,lower,previous) {
   return {angle:wrist+delta,length};
 }
 
-// Relaxed forearms cross the waist from the outside, with the backs of
-// the hands facing the viewer. Coordinates are relative to the sleeve seam.
-const idle={x:-73,y:273,elbowX:110,elbowY:220,spread:.05,depth:.31,
-  fingers:[.6,.79,.84,.74,.64],bend:-.48};
+// Relaxed arms hang beside the waist, elbows slightly outward and wrists
+// below the portrait crop. Coordinates are relative to the sleeve seam.
+const idle={x:57,y:690,elbowX:72,elbowY:346,spread:.05,depth:.31,
+  fingers:[.6,.79,.84,.74,.64],bend:.08};
 
 export class Arm {
   raise = 0;
+  attention = 0;
   angle = 0;
   spread = idle.spread;
   fingers = [...idle.fingers];
@@ -173,10 +174,12 @@ export class Arm {
 
   step(found,dt,settings,origin) {
     this.dt=dt;
+    if(settings.attention)found=null;
+    this.attention=clamp(this.attention+(settings.attention?1:-1)*dt*2.6);
     this.transition=Math.min(1,this.transition+dt/.115);
     this.missing = found ? 0 : this.missing+dt;
-    const raised = settings.hands && this.missing < .185;
-    // Tracking loss returns the hand to the waist without hiding the limb.
+    const raised = !settings.attention && settings.hands && this.missing < .185;
+    // A sustained tracking loss lowers the whole arm beside the body.
     const entering = this.raise === 0;
     // Keep the correction through the last part of the bend so that the
     // cuff does not spring back when a large initial reach slows down.
@@ -219,8 +222,8 @@ export class Arm {
     }else if(this.guideAge>.125){
       this.guide*=Math.exp(-dt*8);
     }
-    const x = found.worldX ?? origin.x + clamp(found.x*unit,-890,890);
-    const y = clamp(found.worldY ?? origin.y-77+found.y*unit,-95,1640);
+    const x = origin.x + clamp(found.x*unit,-890,890);
+    const y = clamp(origin.y-77+found.y*unit,-95,1640);
     if(this.live&&this.raise<1){
       // A camera already supplies the path. Pursue each sample from the
       // current cuff, even when tracking resumes during a return to rest.
@@ -268,10 +271,12 @@ export class Arm {
 
   joints(shoulder) {
     const lift = ease(this.raise);
-    // Follow the torso at rest, with the wrists resting near the waist.
+    // Follow the torso at rest, with less shoulder lift at the fingertips.
     const swing = 4*lift*(1-lift)*ease((1640-this.y)/490)*(this.swing??0);
-    const wristX = lerp(shoulder.x + this.side*idle.x,this.x,lift)+this.side*swing;
-    const wristY = lerp(812+idle.y+(shoulder.y-812)*.35,this.y,lift);
+    // Attention straightens the slight relaxed bend, even with hands in view.
+    const straight=ease(this.attention);
+    const wristX = lerp(shoulder.x+this.side*lerp(idle.x,34,straight),this.x,lift)+this.side*swing;
+    const wristY = lerp(812+lerp(idle.y,706,straight)+(shoulder.y-812)*.35,this.y,lift);
     const rawX = wristX-shoulder.x, rawY = wristY-shoulder.y;
     // Two-bone IK. Shorten the projected links when the wrist points at
     // the lens. Blend toward a bent, low elbow near the shoulder singularity.
@@ -297,8 +302,8 @@ export class Arm {
     // Limit the upper arm in shoulder space so the sleeve never shrinks
     // to a point or flips as the wrist crosses overhead.
     const dt=this.dt;
-    const ex=lerp(idle.elbowX,dx*this.side+(elbowX-dx*this.side)/excess,lift);
-    const ey=lerp(idle.elbowY,dy+(elbowY-dy)/excess,lift);
+    const ex=lerp(lerp(idle.elbowX,23,straight),dx*this.side+(elbowX-dx*this.side)/excess,lift);
+    const ey=lerp(lerp(idle.elbowY,351,straight),dy+(elbowY-dy)/excess,lift);
     let target=Math.atan2(ex,ey);
     let lengthUpper=clamp(Math.hypot(ex,ey),170,upper);
     if(this.live&&lift>.28){
@@ -355,7 +360,7 @@ export class Arm {
     this.tilt=this.raise===0?0:moveAngle(this.tilt??0,tilt,dt*8);
     let bend=wrap(this.angle-this.forearm);
     if(Math.abs(bend)>2.5) bend=Math.abs(bend)*(Math.sign(wrap(this.handAngle-this.forearm))||this.side);
-    const hand=this.forearm+lerp(idle.bend*this.side,clamp(bend,-1.65,1.65),ease(lift/.58));
+    const hand=this.forearm+lerp(lerp(idle.bend,-.025,straight)*this.side,clamp(bend,-1.65,1.65),ease(lift/.58));
     const goal=moveAngle(this.handAngle,hand,dt*12);
     this.bend=clamp(wrap(goal-this.forearm),-1.7,1.7);
     this.handAngle=this.forearm+this.bend;
@@ -402,6 +407,8 @@ export class Arm {
         const weight = ease((.5-v)/.43);
         y += weight*(1-extension)*60*zoom;
         x *= 1 - (.84-this.spread)*weight*.31;
+        // Bring the fingers together while preserving the cuff width.
+        x *= 1 - .43*ease(this.attention)*ease((.75-v)/.59);
       }
       x *= mirror;
       // In a tight bend, compress the inside of the wrist before its edge
@@ -467,27 +474,3 @@ export class Arm {
 }
 
 export const handSprites = [...Object.keys(poses),'sleeve'];
-
-const fingers = {
-  palm:[1,1,1,1,1], peace:[0,1,1,0,0], point:[0,1,0,0,0],
-  thumb:[1,0,0,0,0], fist:[0,0,0,0,0], together:[1,1,1,1,1]
-};
-export function gestureDemo(style,t) {
-  if (!style) return [];
-  const wave = Math.sin(t*7.2), slow = Math.sin(t*2.6);
-  const hand = (side,pose,x,y,angle,back=false)=>({
-    style:pose, extended:fingers[pose], facing:back ? -side:side, spread:pose==='together'?0:.9,
-    x:side*x, y, angle:side*angle
-  });
-  const pair = (...args)=>[-1,1].map(side=>hand(side,...args));
-  switch(style) {
-    case 'flower':return pair('together',.135,.633+.016*slow,.91+.04*slow);
-    case 'pat':return [null,hand(1,'together',.57+.19*slow,-.97+.041*Math.cos(t*5.2),-1.56+.11*slow,true)];
-    case 'cross':return pair('together',-.29-.23*slow,1.56+.14*slow,-1.03,true);
-    case 'heart':return [hand(-1,'together',.49,1.63+.06*slow,-1.12,true),null];
-    case 'stretch':return pair('palm',1.87+.25*slow,.38-.88*slow,.44+.34*slow);
-    case 'both':return pair('palm',1.18+wave*.12,.8+.12*slow,.49*Math.sin(t*7.2-.6));
-    default:return [null,hand(1,style,1.18+(style==='palm'?wave*.18:0),.78+.065*slow,
-      .06+(style==='palm'?.53*Math.sin(t*7.2-.6):.09*slow))];
-  }
-}

@@ -1,17 +1,35 @@
 import {FPS, interval} from './clock.js';
 import {rest, clamp, ease, lerp} from './physics.js';
 
-export function normalize(raw, center) {
+function angles(raw,center,mount){
+  let yaw=raw.yaw-center.yaw,roll=raw.roll-center.roll;
+  if(mount==='lap'){
+    // A turn seen from below also tilts the projected eye line. Undo the
+    // camera's elevation before applying the usual portrait sensitivities.
+    const pitch=clamp(center.pitch,-.78,.78);
+    const c=Math.cos(pitch),s=Math.sin(pitch);
+    yaw=Math.atan2(Math.sin(yaw)*c,Math.cos(yaw));
+    roll=Math.atan2(Math.sin(roll)*Math.cos(yaw)+s*Math.sin(yaw)*Math.cos(roll),c*Math.cos(roll));
+  }
+  return {yaw,roll};
+}
+
+export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
   const blink = key => raw.eyeMeasured ? clamp(raw[key]) : ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
+  const {yaw,roll}=angles(raw,center,mount);
+  const gain=profile?(yaw<0?profile.left:profile.right):1.95;
+  // Close cameras see a larger displacement for the same physical lean.
+  const scale=mount==='lap'?clamp(.26/(center.faceWidth||.26),.52,1):1;
   return {
     hands:raw.hands,
-    yaw:relative('yaw',1.95), pitch:relative('pitch',2.48), roll:relative('roll',2.65),
-    x:relative('x',3.55), y:relative('y',3.2),
+    yaw:clamp(yaw*gain,-1,1), pitch:relative('pitch',2.48), roll:clamp(roll*2.65,-1,1),
+    x:relative('x',3.55*scale), y:relative('y',3.2*scale),
     gazeX:relative('gazeX',1.8), gazeY:relative('gazeY',1.35),
     closedL:blink('closedL'), closedR:blink('closedR'),
-    jaw:clamp((raw.jaw-Math.min(center.jaw,.065)-.012)*2.15),
-    round:clamp((raw.round-.07)*1.55), smile:clamp((raw.smile-.05)*1.45),
+    jaw:clamp((raw.jaw-(profile?.closed??(Math.min(center.jaw,.065)+.012)))*(profile?.jawGain??2.15)),
+    round:clamp((raw.round-.07)*1.55),
+    smile:clamp((raw.smile-(profile?.neutral??.05))*(profile?.smileGain??1.45)),
     frown:clamp(raw.frown*1.5), wide:clamp(raw.wide*2.2),
     browL:relative('browL',1.7), browR:relative('browR',1.7)
   };
@@ -21,6 +39,92 @@ const channels = Object.keys(rest);
 const head = new Set(['x','y','yaw','pitch','roll']);
 const fast = new Set(['closedL','closedR','jaw']);
 const emptyHands = [null,null];
+
+function medians(samples,keys){
+  const result={};
+  for(const key of keys){
+    const values=samples.map(s=>s?.[key]).filter(Number.isFinite).sort((a,b)=>a-b);
+    if(values.length)result[key]=values[Math.floor(values.length/2)];
+  }
+  return result;
+}
+
+// Collect consecutive camera observations, never predicted display frames.
+// The current calibration stays live until every step has a stable median.
+const steps=['front','left','right','closed','open','smile','done'];
+class Guide {
+  state={step:'front',progress:0};
+  samples=[];
+  reset(hint){
+    this.samples=[];
+    this.state={step:this.state.step,progress:0,hint};
+  }
+  collect(raw,time,mount){
+    const {step}=this.state;
+    if(step==='done')return;
+    if(!raw || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
+       raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
+      return this.reset('얼굴 전체가 카메라에 보이게 해 주세요.');
+    }
+    const front=step==='front',turn=step==='left'||step==='right';
+    const {yaw,roll}=front?raw:angles(raw,this.center,mount);
+    if(Math.abs(roll)>.33 || Math.abs(raw.pitch-(this.center?.pitch??0))>(front ? .95 : .34)){
+      return this.reset('고개를 기울이지 않고 편하게 들어 주세요.');
+    }
+    if(turn){
+      // Detector yaw is mirrored. The performer's left is negative.
+      const directed=step==='left'?-yaw:yaw;
+      if(directed<-.13)return this.reset('반대쪽으로 고개를 돌려 주세요.');
+      if(directed<.29)return this.reset('시선과 함께 고개도 조금 더 돌려 주세요.');
+      if(directed>.77)return this.reset('옆모습까지 돌리지 말고 조금만 돌아와 주세요.');
+    }else if(Math.abs(yaw)>(front ? .24 : .18)){
+      return this.reset('얼굴을 다시 정면으로 돌려 주세요.');
+    }
+    if(front && Math.max(raw.closedL,raw.closedR)>.52)return this.reset('눈을 편하게 떠 주세요.');
+    if((front||step==='closed') && (raw.jaw>(front ? .20 : .14)||raw.smile>.40)){
+      return this.reset('입을 가볍게 다물고 편한 표정을 지어 주세요.');
+    }
+    if(step==='open' && raw.jaw<this.closed+.20)return this.reset('“아” 하듯 입을 조금 더 벌려 주세요.');
+    if(step==='smile' && raw.smile<Math.max(.32,this.neutral+.22))return this.reset('입꼬리를 올려 활짝 웃어 주세요.');
+
+    // Require both elapsed time and multiple samples. A dropped camera feed,
+    // a slow sweep through the target or speaking mid-sample cannot finish it.
+    if(time-this.last>220)this.reset();
+    this.last=time;
+    const unstable=this.samples.some(s=>Math.abs(s.yaw-yaw)>.11 || Math.abs(s.roll-roll)>.14 ||
+      Math.abs(s.pitch-raw.pitch)>.13 || Math.abs(s.x-raw.x)>.055 || Math.abs(s.y-raw.y)>.065 ||
+      (!turn && Math.abs(s.jaw-raw.jaw)>.15) || (step==='smile' && Math.abs(s.smile-raw.smile)>.18));
+    if(unstable)this.reset();
+    if(!this.samples.length)this.since=time;
+    const {hands,...face}=raw;
+    this.samples.push({...face,yaw,roll});
+    const progress=Math.min(1,(time-this.since)/460,this.samples.length/5);
+    if(progress<1){
+      this.state={step,progress};
+      return;
+    }
+    const sample=medians(this.samples,[...channels,'faceWidth']);
+    if(front){
+      this.center=sample;
+      const shoulders=medians(this.samples.map(s=>s.shoulders),['height','shift','roll']);
+      if(Object.keys(shoulders).length===3)this.shoulders=shoulders;
+    }else if(turn){
+      this[step]=clamp(.92/Math.abs(sample.yaw),1.15,3.2);
+    }else if(step==='closed'){
+      this.closed=sample.jaw+.012;
+      this.neutral=sample.smile+.015;
+    }else if(step==='open'){
+      this.jawGain=clamp(.95/(sample.jaw-this.closed),.9,4.8);
+    }
+    this.samples=[];
+    const done=step==='smile';
+    this.state={step:steps[steps.indexOf(step)+1],progress:done?1:0};
+    if(done)return {
+      left:this.left,right:this.right,closed:this.closed,jawGain:this.jawGain,
+      neutral:this.neutral,smileGain:clamp(.95/(sample.smile-this.neutral),.9,4.4)
+    };
+  }
+}
 
 // Predict over the *display* interval. Model inference can already have
 // taken a whole camera frame by the time a fresh result reaches the UI.
@@ -36,6 +140,30 @@ function leadMs(age,period,speed){
 // The camera, detector and renderer run at different rates. Store measurements
 // at capture time, and sample them at render time, even if the feed stalls.
 export class TrackingFilter {
+  constructor(mount='front'){
+    this.mount=mount;
+    this.seating=mount==='lap'?[]:null;
+  }
+
+  #guide=null;
+  get guide(){return this.#guide?.state??null;}
+  beginGuide(){this.#guide=new Guide();}
+  cancelGuide(){this.#guide=null;}
+
+  settle(raw,time){
+    // A brief median rejects the first off-axis sample as the laptop lid
+    // settles. Stop learning so a later nod or gaze shift isn't erased.
+    if(!this.seating)return;
+    const samples=this.seating;
+    if(this.since==null)this.since=time;
+    if(time-this.since>700){this.seating=null;return;}
+    samples.push(raw);
+    if(samples.length>=5||time-this.since>=420){
+      this.center={...raw,...medians(samples,['pitch','roll','yaw','x','y','faceWidth','gazeX','gazeY','browL','browR'])};
+      this.velocity={};
+      this.seating=null;
+    }
+  }
   lastFace = -Infinity;
   faceReceived = -Infinity;
   lastShoulders = -Infinity;
@@ -81,11 +209,21 @@ export class TrackingFilter {
     });
     this.hands=hands;
     this.lastSample=time;
-    if (!raw || raw.occluded || !channels.every(k=>Number.isFinite(raw[k]))) return;
+    const valid=raw && !raw.occluded && channels.every(k=>Number.isFinite(raw[k]));
+    const profile=this.#guide?.collect(valid && arrival-time<300 ? raw : null,time,this.mount);
+    if (!valid) return;
 
     const first=!this.center;
     if (first) this.center=raw;
-    const target=normalize(raw,this.center);
+    this.settle(raw,time);
+    if(profile){
+      this.profile=profile;
+      this.center=this.#guide.center;
+      this.neutralShoulders=this.#guide.shoulders??this.neutralShoulders;
+      this.velocity={};
+      this.seating=null;
+    }
+    const target=normalize(raw,this.center,this.mount,this.profile);
     // Keep an observed closure visible through at least one render tick,
     // even when the next camera sample reopens before the next paint.
     if(raw.eyeMeasured)for(const key of ['closedL','closedR']){
@@ -157,6 +295,8 @@ export class TrackingFilter {
 
   calibrate(time) {
     if (!this.raw || time-this.faceReceived>135) return false;
+    this.cancelGuide();
+    this.seating=null;
     this.center=this.raw;
     this.neutralShoulders=time-this.lastShoulders<165?this.shoulders:null;
     this.velocity={};
@@ -165,7 +305,26 @@ export class TrackingFilter {
 }
 
 export function createCamera(video, update) {
-  let current = null;
+  let current = null,mount='front';
+  function setMount(value){
+    const next=value==='lap'?'lap':'front';
+    if(next===mount)return;
+    mount=next;
+    const session=current;
+    if(!session)return;
+    session.filter=new TrackingFilter(mount);
+    session.filter.beginGuide();
+    session.nodes=null;
+    session.pending=null;
+    // The worker may already own a frame from the old camera angle.
+    session.ignoreBefore=session.lastSent;
+    session.detector?.setMount(mount);
+    session.worker?.postMessage({type:'mount',mount});
+    if(session.ready){
+      session.mode='looking';
+      update('looking');
+    }
+  }
   function stop(message) {
     const session = current;
     current = null;
@@ -194,6 +353,7 @@ export function createCamera(video, update) {
       if (session !== current) return;
       const detector = await prepare();
       if (session !== current) return detector.release();
+      detector.setMount(mount);
       session.detector = detector;
       session.ready = true;
     } catch (error) {
@@ -207,8 +367,11 @@ export function createCamera(video, update) {
     session.busy = false;
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,...measurement}=pose??{};
-    session.nodes=nodes;
-    session.filter.push(pose?measurement:null,time,performance.now());
+    if(time>(session.ignoreBefore??-Infinity)){
+      session.nodes=nodes;
+      if(nodes?.face)measurement.faceWidth=nodes.face.width;
+      session.filter.push(pose?measurement:null,time,performance.now());
+    }
     const pending=session.pending;
     session.pending=null;
     if(session.worker && pending)capture(session,pending.time,pending.mediaTime);
@@ -217,8 +380,9 @@ export function createCamera(video, update) {
   async function start() {
     if (current) return;
     if (!navigator.mediaDevices?.getUserMedia) return stop('로컬 실행 파일로 열고 브라우저의 웹캠 지원을 확인해 주세요.');
-    const session = {filter:new TrackingFilter(), frameTime:-1, lastSent:-Infinity, mode:'starting'};
+    const session = {filter:new TrackingFilter(mount), frameTime:-1, lastSent:-Infinity, mode:'starting'};
     current = session;
+    session.filter.beginGuide();
     update('starting');
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -261,7 +425,7 @@ export function createCamera(video, update) {
           if (data.type === 'pose') accept(session,data.pose,data.time);
           if (data.type === 'error') fallback(session);
         };
-        worker.postMessage({type:'load'});
+        worker.postMessage({type:'load',mount});
       } catch { fallback(session); }
     } catch (error) {
       if (current !== session) return;
@@ -326,5 +490,11 @@ export function createCamera(video, update) {
   function nodes(time){
     return current && time-current.filter.received<245 ? current.nodes:null;
   }
-  return {start,stop,read,calibrate,nodes, get active() {return Boolean(current);}};
+  return {
+    start,stop,read,calibrate,nodes,setMount,
+    beginGuide(){current?.filter.beginGuide();},
+    cancelGuide(){current?.filter.cancelGuide();},
+    get guide(){return current?.filter.guide??null;},
+    get active(){return Boolean(current);}
+  };
 }

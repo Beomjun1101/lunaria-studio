@@ -4,7 +4,6 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
 import {Rig,ExpressionMixer,demo,rest,clamp} from '../studio/physics.js';
-import {gestureDemo} from '../studio/hands.js';
 
 // Run startup and the animation loop with no capture devices, HTTP or GPU.
 const source=readFileSync(new URL('../studio/app.js',import.meta.url),'utf8')
@@ -24,9 +23,10 @@ async function studio(missing=[]){
   ui.expressions.querySelectorAll=()=>[happy];
   ui.tabs.querySelector=()=>tab;
   ui.tabs.children=[tab];
-  ui.emotion.value=80;
-  ui.reach.value=70;
-  ui.hands.checked=true;
+  ui.emotion.defaultValue=ui.emotion.value=80;
+  ui.reach.defaultValue=ui.reach.value=70;
+  ui.frontMount['aria-pressed']='true';
+  ui.lapMount['aria-pressed']='false';
   ui.stage.clientWidth=960;
   ui.stage.clientHeight=540;
   ui.avatar.toBlob=()=>{};
@@ -45,14 +45,18 @@ async function studio(missing=[]){
   const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
   const nodes={privateCameraData:true};
   const context={
-    document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},
-    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,ExpressionMixer,demo,rest,clamp,gestureDemo,
-    setupVoice(){state.voice=true;return {stop(){}};},
+    document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,ExpressionMixer,demo,rest,clamp,
+    setupVoice(){state.voice=true;return {stop(){},reset(){}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
     createCamera:(_,update)=>({
       start(){this.active=true;update('live');},stop(){this.active=false;update('off');},
-      read:()=>({...rest,nodes,hands:[]}),nodes:()=>nodes
+      setMount(mount){state.mount=mount;},
+      beginGuide(){state.guide={step:'front',progress:0};},
+      get guide(){return state.guide;},
+      cancelGuide(){state.guide=null;},
+      read:()=>({...rest,...state.live,nodes,hands:state.live?.hands??[]}),nodes:()=>nodes
     }),
     createAlignment:(_,start)=>{
       state.align=()=>{state.active=true;start();};
@@ -68,17 +72,18 @@ async function studio(missing=[]){
   return {state,ui,tab,happy,tick};
 }
 
-test('Unsupported APIs hide only their own controls while demo and manual gestures still work',async()=>{
+test('Unsupported APIs hide only their own controls while the attention pose still works',async()=>{
   const {ui,tab,state,tick}=await studio(['media','fullscreen','recorder']);
-  for(const item of [ui.webcam,ui.microphone,ui.record,ui.expand,ui.hands.parentElement,ui.reach.parentElement,
-    ui.gestureHint,ui.alignOpen,ui.status,tab])assert.ok(item.hidden,item.id);
+  for(const item of [ui.webcam,ui.microphone,ui.record,ui.expand,ui.cameraMount,ui.reach.parentElement,
+    ui.alignOpen,ui.status,tab])assert.ok(item.hidden,item.id);
   assert.ok(!state.voice && !ui.capture.hidden);
   tick();
   assert.equal(state.view.broadcast,true);
-  ui.manual.onclick();
+  ui.attention.onclick();
   tick();
-  assert.equal(state.view.broadcast,false);
-  assert.equal(state.packet.hands.length,2);
+  assert.equal(state.view.broadcast,true);
+  assert.equal(state.packet.settings.attention,true);
+  assert.equal(state.packet.hands.length,0);
 });
 
 test('Camera, voice, recording and fullscreen capability checks are independent',async()=>{
@@ -95,9 +100,7 @@ test('Alignment restores tracking and keeps raw landmarks out of broadcast packe
   const {ui,tab,happy,state,tick}=await studio();
   assert.ok(!tab.hidden && state.voice && !ui.record.hidden);
   ui.webcam.onclick();
-  ui.hands.checked=false;
-  ui.hands.onchange();
-  ui.manual.onclick();
+  ui.attention.onclick();
   state.align();
   happy.onclick();
   tick();
@@ -120,4 +123,37 @@ test('Alignment restores tracking and keeps raw landmarks out of broadcast packe
   state.only=true;
   tick();
   assert.equal(state.view.broadcast,true);
+});
+
+test('Front and smile start selected, guided setup can be skipped or restarted and attention does not stop the face',async()=>{
+  const {ui,state,happy,tick}=await studio();
+  assert.match(html,/id="frontMount" aria-pressed="true"/);
+  assert.match(html,/data-pose="happy" aria-pressed="true"/);
+  assert.doesNotMatch(html,/data-hand=|id="(?:manual|gestures|shake)"|양손 직접 움직이기/);
+  ui.lapMount.onclick();
+  assert.equal(state.mount,'lap');
+  ui.webcam.onclick();
+  ui.restartGuide.onclick();
+  for(const [i,step] of ['front','left','right','closed','open','smile','done'].entries()){
+    state.guide={step,progress:.7,hint:'테스트'};
+    tick();
+    assert.equal(ui.faceGuide.hidden,false);
+    assert.match(ui.guideCount.textContent,new RegExp('^'+Math.min(6,i+1)+' / 6'));
+    assert.equal(ui.guideProgress.value,.7);
+    assert.ok(!('guide' in state.packet.goal));
+  }
+  ui.skipGuide.onclick();
+  assert.equal(ui.faceGuide.hidden,true);
+  state.live={jaw:.52,closedL:1,yaw:.33};
+  ui.attention.onclick();
+  for(let i=0;i<18;i++)tick();
+  assert.equal(state.packet.settings.attention,true);
+  assert.equal(state.packet.goal.closedL,1);
+  assert.equal(state.packet.goal.jaw,.52);
+  assert.equal(state.packet.goal.yaw,.33);
+  assert.ok(state.packet.goal.smile>.6);
+  ui.reset.onclick();
+  assert.equal(happy['aria-pressed'],true);
+  assert.equal(ui.attention['aria-pressed'],'false');
+  assert.equal(state.mount,'front');
 });

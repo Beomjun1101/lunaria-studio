@@ -12,6 +12,7 @@ const points=Array.from({length:33},(_,i)=>({x:i/33,y:.4}));
 function harness(options={}){
   const replies=[],children=[],copies=[],timers=new Map(),events=[];
   const detector={
+    setMount(mount){this.mount=mount;},
     feedBody(nodes,time){this.bodyTime=time;this.nodes=nodes;},
     scan(frame,time){events.push(['scan',time]);return {frame,time};},
     infer(frame,time,scan){
