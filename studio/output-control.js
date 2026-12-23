@@ -1,22 +1,33 @@
-export function connectOutput($,toast){
-  let broadcasting=false,pending=false,failures=0,scene,clean,waiting=0;
+export function connectOutput($,toast,onChange=()=>{}){
+  let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
   $('onair').onclick=()=>$('broadcast').showModal();
   const post=(action,data,keepalive=false)=>fetch('/broadcast/'+action,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data),keepalive
+    method:'POST',headers:{'Content-Type':'application/json'},body:typeof data==='string'?data:JSON.stringify(data),keepalive
   });
   function change(active){
+    if(active!==broadcasting){
+      epoch++;
+      waiting=0;
+      pending=false;
+      latest=null;
+      failures=0;
+    }
     broadcasting=active;
+    onChange();
     $('onair').classList.toggle('live',active);
     $('endOutput').hidden=!active;
     if(!active){$('obsURL').value='';$('obsURL').hidden=true;}
   }
   async function start(desktop){
+    if(starting)return;
+    const attempt=starting={};
     try{
       const response=await post('start',{desktop});
       if(!response.ok)throw Error();
       const {url}=await response.json();
+      if(starting!==attempt)return;
       change(true);
       if(desktop){
         $('broadcast').close();
@@ -25,28 +36,45 @@ export function connectOutput($,toast){
       }else{
         try{
           await navigator.clipboard.writeText(url);
+          if(starting!==attempt)return;
           $('obs').textContent='복사 완료 · OBS에 붙여 넣으세요';
           setTimeout(()=>$('obs').textContent='OBS 브라우저 주소 복사',3000);
         }catch{
+          if(starting!==attempt)return;
           $('obsURL').value=url;
           $('obsURL').hidden=false;
           $('obsURL').select();
         }
       }
     }catch{
+      if(starting!==attempt)return;
       $('broadcast').close();
       toast(desktop?'운영체제에 맞는 실행 파일로 열어 주세요.':'출력 연결을 확인해 주세요.');
+    }finally{
+      if(starting===attempt)starting=null;
     }
   }
   function stop(){
-    if(!broadcasting)return;
+    if(!broadcasting&&!starting)return;
+    starting=null;
     change(false);
     post('stop',{},true).catch(()=>{});
   }
-  function send(goal,time,settings,hands){
-    if(!broadcasting||pending)return;
+  // Keep one in-flight update and one latest sample. Never replay a backlog
+  // of old gestures after the receiver falls behind.
+  function send(goal,time,settings,hands,stamp){
+    if(!broadcasting)return;
+    // Manual drags mutate the same hand objects before the POST finishes.
+    latest=JSON.stringify({goal,time,settings,hands,stamp});
+    flush();
+  }
+  function flush(){
+    if(pending||!latest||!broadcasting)return;
+    const generation=epoch, update=latest;
+    latest=null;
     pending=true;
-    post('frame',{goal,time,settings,hands}).then(r=>{
+    post('frame',update).then(r=>{
+      if(generation!==epoch)return;
       if(!r.ok)throw Error();
       if(waiting && r.headers.get('X-Overlay-Ready')==='1'){
         toast('투명 창을 드래그해서 옮기세요.');
@@ -57,11 +85,15 @@ export function connectOutput($,toast){
       }
       failures=0;
     }).catch(()=>{
-      if(++failures>=4&&broadcasting){
+      if(generation===epoch && ++failures>=4&&broadcasting){
         stop();
         toast('방송 출력이 끊겼어요. 다시 연결해 주세요.');
       }
-    }).finally(()=>{pending=false;});
+    }).finally(()=>{
+      if(generation!==epoch)return;
+      pending=false;
+      flush();
+    });
   }
   $('floating').onclick=()=>start(true);
   $('obs').onclick=()=>start(false);

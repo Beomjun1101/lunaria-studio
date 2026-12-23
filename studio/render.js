@@ -1,5 +1,6 @@
 import {clamp, ease, express, rest} from './physics.js';
 import {makeFace} from './face.js';
+import {RenderBudget} from './clock.js';
 import {handSprites} from './hands.js';
 
 export const paths = {
@@ -46,10 +47,11 @@ function programFor(gl) {
     precision mediump float;
     varying vec2 uv;
     uniform sampler2D img;
+    uniform float opacity;
     void main() {
       vec4 color = texture2D(img, uv);
       float alpha = clamp((color.a - 0.03) / 0.95, 0., 1.);
-      gl_FragColor = vec4(color.rgb * (alpha / max(0.005,color.a)), alpha);
+      gl_FragColor = vec4(color.rgb * (alpha / max(0.005,color.a)), alpha)*opacity;
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
@@ -71,6 +73,7 @@ function renderer(canvas, parts) {
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
   gl.vertexAttribPointer(attributes,4,gl.FLOAT,false,0,0);
   const viewport = gl.getUniformLocation(program,'viewport');
+  const opacityLocation=gl.getUniformLocation(program,'opacity');
   const textures = {};
   const meshes = new Map();
 
@@ -92,6 +95,10 @@ function renderer(canvas, parts) {
     }
   }
 
+  // Avoid a texture upload and mipmap generation on the first frame of a
+  // gesture. Unused mouth/eye sources are painted into the face canvas.
+  for(const key of handSprites)bind(key);
+
   function mesh(cols, rows) {
     const vertices = new Float32Array((cols+1)*(rows+1)*4);
     const indices = [];
@@ -112,8 +119,10 @@ function renderer(canvas, parts) {
     return {vertices,elements,count:indices.length};
   }
 
-  function draw(key, cols, rows, project) {
+  function draw(key, cols, rows, project, opacity=1) {
+    if(opacity<=0)return;
     bind(key);
+    gl.uniform1f(opacityLocation,opacity);
     const id = cols * 1000 + rows;
     if (!meshes.has(id)) meshes.set(id,mesh(cols,rows));
     const {vertices,elements,count} = meshes.get(id);
@@ -138,27 +147,79 @@ function renderer(canvas, parts) {
 
 // Browsers with GPU rendering disabled still use the same animated joints.
 function canvasRenderer(canvas,parts) {
-  const ctx = canvas.getContext('2d');
-  function begin(x,y,scale) {
-    ctx.resetTransform();
-    ctx.clearRect(0,0,canvas.width,canvas.height);
-    ctx.setTransform(scale,0,0,scale,x,y);
+  const main=canvas.getContext('2d');
+  const blend=document.createElement('canvas');
+  const layer=blend.getContext('2d');
+  let scale,originX,originY;
+  function begin(x,y,zoom) {
+    scale=zoom;
+    originX=x;
+    originY=y;
+    main.resetTransform();
+    main.clearRect(0,0,canvas.width,canvas.height);
   }
-  function draw(key,cols,rows,project) {
-    const image = parts[key];
-    const bands = Math.min(rows, 24);
-    for (let i=0; i<bands; i++) {
-      const a = project(0,i/bands), b = project(1,i/bands);
-      const c = project(.5,(i+1)/bands);
-      const h = image.height/bands;
-      ctx.save();
-      ctx.transform((b.x-a.x)/image.width,(b.y-a.y)/image.width,
-        (c.x-(a.x+b.x)*.5)/h,(c.y-(a.y+b.y)*.5)/h,a.x,a.y);
-      ctx.drawImage(image,0,h*i,image.width,h,0,0,image.width,h+1.5);
-      ctx.restore();
+
+  function draw(key,cols,rows,project,opacity=1) {
+    if(opacity<=0)return;
+    const image=parts[key];
+    const {width,height}=image;
+    // A crossfade applies to the completed silhouette, not to overlapping
+    // patch edges, otherwise the palm develops a grid while changing pose.
+    const ctx=opacity<1?layer:main;
+    if(ctx===layer){
+      if(blend.width!==canvas.width)blend.width=canvas.width;
+      if(blend.height!==canvas.height)blend.height=canvas.height;
+      layer.resetTransform();
+      layer.clearRect(0,0,canvas.width,canvas.height);
+    }
+    if(key==='shadow'||key==='sleeve'&&cols===3)cols=rows=1;
+    // A full-width strip cannot follow two shoulders that move differently.
+    // Fit small affine patches to all four corners instead. Sample past each
+    // edge so even a diagonal wrist has no uncovered anti-aliased pixels.
+    function patch(u,v,du,dv,a,b,c,d) {
+      const w=du*width,h=dv*height;
+      const error=Math.hypot(a.x+d.x-b.x-c.x,a.y+d.y-b.y-c.y)*.25;
+      if(error*scale>.72 && (du*cols>1 || dv*rows>1)){
+        if(du*cols>1 && (du*cols>=dv*rows||dv*rows<=1)){
+          const l=project(u+du/2,v),r=project(u+du/2,v+dv);
+          patch(u,v,du/2,dv,a,l,c,r);
+          patch(u+du/2,v,du/2,dv,l,b,r,d);
+        }else{
+          const l=project(u,v+dv/2),r=project(u+du,v+dv/2);
+          patch(u,v,du,dv/2,a,b,l,r);
+          patch(u,v+dv/2,du,dv/2,l,r,c,d);
+        }
+        return;
+      }
+      const xx=(b.x-a.x+d.x-c.x)/(2*w),xy=(b.y-a.y+d.y-c.y)/(2*w);
+      const yx=(c.x-a.x+d.x-b.x)/(2*h),yy=(c.y-a.y+d.y-b.y)/(2*h);
+      const edge=.66/scale+error;
+      const ex=Math.min(.25*w,edge/Math.max(.01,Math.hypot(xx,xy)));
+      const ey=Math.min(.25*h,edge/Math.max(.01,Math.hypot(yx,yy)));
+      const x0=Math.max(0,u*width-ex),y0=Math.max(0,v*height-ey);
+      const sw=Math.min(width,(u+du)*width+ex)-x0,sh=Math.min(height,(v+dv)*height+ey)-y0;
+      ctx.setTransform(xx*scale,xy*scale,yx*scale,yy*scale,
+        originX+(a.x+b.x+c.x+d.x)*.25*scale,originY+(a.y+b.y+c.y+d.y)*.25*scale);
+      ctx.drawImage(image,x0,y0,sw,sh,x0-u*width-w/2,y0-v*height-h/2,sw,sh);
+    }
+    // Keep subdivision budgets low on software-only renderers. Gentle
+    // slopes need only a few samples, curved seams refine recursively.
+    const nx=Math.ceil(cols/8),ny=Math.ceil(rows/5);
+    let prev=Array.from({length:nx+1},(_,i)=>project(i/nx,0));
+    for(let j=0;j<ny;j++){
+      const next=Array.from({length:nx+1},(_,i)=>project(i/nx,(j+1)/ny));
+      for(let i=0;i<nx;i++)patch(i/nx,j/ny,1/nx,1/ny,prev[i],prev[i+1],next[i],next[i+1]);
+      prev=next;
+    }
+    if(ctx===layer){
+      main.save();
+      main.resetTransform();
+      main.globalAlpha=opacity;
+      main.drawImage(blend,0,0);
+      main.restore();
     }
   }
-  return {begin,draw};
+  return {begin,draw,budget:new RenderBudget()};
 }
 
 export async function createModel(canvas) {
@@ -196,7 +257,28 @@ export async function createModel(canvas) {
     metal.stroke();
   }
   parts.chain = chain;
-  const {begin,draw} = renderer(canvas,parts);
+  // A diffuse contact shadow follows the underside of the jaw in neck
+  // coordinates. It softens the join without darkening the hair behind it.
+  const shadow=document.createElement('canvas');
+  shadow.width=196;
+  shadow.height=140;
+  const shade=shadow.getContext('2d');
+  shade.scale(98,70);
+  shade.translate(1,1);
+  const falloff=shade.createRadialGradient(0,0,.16,0,0,1);
+  falloff.addColorStop(0,'rgba(137,48,65,.29)');
+  falloff.addColorStop(.56,'rgba(178,79,89,.16)');
+  falloff.addColorStop(1,'rgba(190,97,104,0)');
+  shade.fillStyle=falloff;
+  shade.fillRect(-1,-1,2,2);
+  parts.shadow=shadow;
+  let {begin,draw,budget} = renderer(canvas,parts);
+  let lost=false;
+  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
+  canvas.addEventListener('webglcontextrestored',()=>{
+    ({begin,draw,budget}=renderer(canvas,parts));
+    lost=false;
+  });
 
   function thumbnail(target,style) {
     target.width = 200;
@@ -212,16 +294,15 @@ export async function createModel(canvas) {
   }
 
   function render(rig,view) {
+    if(lost)return;
     const w = canvas.width, h = canvas.height;
     const scale = Math.min(w / 1086,h / 1525) * view.zoom;
     const x = w*.5 - scale*552 + view.x*w;
     const y = h - scale*1440 + Math.max(0,scale*1525 - h)*.925 + (view.y+(rig.settings.position??7)/100)*h;
     begin(x,y,scale);
     face.paint(rig.pose);
-    const hairGain = rig.settings.sway/72 * rig.settings.front/80;
     const jewelry = rig.settings.jewels/72;
     const ornaments = jewelry * rig.settings.dress/70;
-    const earrings = jewelry * rig.settings.earrings/75;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
       draw(key,1,1,(u,v) => {
@@ -232,9 +313,9 @@ export async function createModel(canvas) {
 
     draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     for (const arm of rig.arms) arm.drawUpper(draw);
-    draw('torso',64,72,(u,v)=>rig.torso(u*1086,v*1448));
+    draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
+    draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
     for (let i=0; i<2; i++) {
-      const side = i ? 1 : -1;
       const pearlSwing = rig.pearls[i].offset(1,ornaments);
       draw(i?'pearlR':'pearlL',12,12,(u,v)=>{
         const t = i ? u : 1-u;
@@ -244,22 +325,12 @@ export async function createModel(canvas) {
         p.y += (pearlSwing.y*.7 + 2*Math.sin(rig.time*2.3+i)*ornaments)*free;
         return p;
       });
-      draw(i?'lockR':'lockL',5,26,(u,v)=>{
-        const point = rig.locks[i];
-        const tip = rig.hair[i].offset(v,hairGain);
-        const x = (u - (i?.24:.76)) * (i?207:220);
-        const widthShift = side * 11 * Math.sin(v * 4.6);
-        const bias = 1 - ease(v);
-        return {
-          x:point.x + x + tip.x + widthShift - rig.yaw*29*v + side*9*v,
-          y:point.y + 644*v + tip.y + x*rig.roll*bias
-        };
-      });
+      draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
     }
     dangle('jewel',rig.torso(552,927),rig.pendant.angle()*ornaments*.64,124,160,.125);
     dangle('drop',rig.torso(552,1343),rig.waist.angle()*ornaments,32,45,.04);
     draw('head',44,40,(u,v)=>rig.head(u*1378,v*1142));
-    draw('face',32,26,(u,v)=>rig.crown(380+u*644,490+v*544));
+    draw('face',32,26,(u,v)=>rig.head(380+u*644,490+v*544));
     let previousEnd;
     for (let i=0;i<2;i++) {
       const point = rig.pins[i];
@@ -273,19 +344,11 @@ export async function createModel(canvas) {
       previousEnd = end;
       dangle('chain',point,angle,5,length-5,0);
       dangle('drop',end,angle,24,31,.52);
-      const anchor = rig.ear[i];
-      draw(i?'earR':'earL',2,12,(u,v)=>{
-        const t = clamp((v-.11)/.84);
-        const move = rig.earrings[i].offset(t,earrings);
-        const angle = rig.earrings[i].angle(t) * earrings;
-        const x = (u-.5)*47;
-        return {x:anchor.x + move.x + x * Math.cos(angle),
-          y:anchor.y + (v-.105)*110 + move.y - x * Math.sin(angle)};
-      });
+      draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
     }
     const [left,right]=rig.arms;
     if(rig.nearest===left){right.draw(draw);left.draw(draw);}
     else {left.draw(draw);right.draw(draw);}
   }
-  return {render,thumbnail};
+  return {render,thumbnail,get budget(){return budget;}};
 }

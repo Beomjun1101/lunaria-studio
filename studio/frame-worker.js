@@ -1,7 +1,9 @@
 // Browsers suspend requestAnimationFrame when a different tab is selected.
 self.onmessage=({data})=>{
-  const interval=1000/data;
-  let next=performance.now()+interval;
+  const interval=1000/data.fps;
+  // Match the preview's deadline even though the worker has its own time
+  // origin. Starting a second, unsynchronized timer can skip every other tick.
+  let next=data.deadline-performance.timeOrigin;
   function tick(){
     const now=performance.now();
     if(now>=next){

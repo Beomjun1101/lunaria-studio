@@ -3,11 +3,14 @@ export const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value)
 export const lerp = (from, to, weight) => from + (to - from) * weight;
 export const ease = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
+const defaults={turn:70,breath:60,sway:60,front:80,rear:70,elastic:58,hands:true,earrings:75,hairpin:65,dress:70,jewels:70,damping:48};
 export const rest = {
   yaw:0, pitch:0, roll:0, x:0, y:0, gazeX:0, gazeY:0, closedL:0, closedR:0,
   jaw:0, smile:0, round:0, browL:0, browR:0, wide:0, frown:0
 };
 
+const channels=Object.keys(rest);
+const bodyChannels=new Set(['x','y','pitch','roll','yaw']);
 export function demo(time, cursor) {
   const pulse = (period, origin, width) => {
     const phase = (time + period - origin) % period;
@@ -88,20 +91,25 @@ class Strand {
   }
 
   offset(t, amount) {
-    const top = this.points[0];
-    const position = clamp(t) * (this.points.length - 1);
-    const index = Math.min(Math.floor(position), this.points.length - 2);
-    const a = this.points[index], b = this.points[index + 1];
+    // Interpolate the particle chain with matching tangents on both sides
+    // of each knot. Both ends still pass through the exact simulated point.
+    const p=this.points, n=p.length-1, s=clamp(t)*n;
+    const i=Math.min(n-1,Math.floor(s)), k=s-i;
+    const a=p[i], b=p[i+1], prev=p[Math.max(0,i-1)], next=p[Math.min(n,i+2)];
+    const w=k*k*(3-2*k), u=k*(1-k)*(1-k)*(i>0?.5:1);
+    const v=k*k*(k-1)*(i+1<n?.5:1);
     return {
-      x:(lerp(a.x, b.x, position - index) - top.x) * amount,
-      y:(lerp(a.y, b.y, position - index) - top.y - t * this.length) * amount
+      x:(lerp(a.x,b.x,w)+u*(b.x-prev.x)+v*(next.x-a.x)-p[0].x)*amount,
+      y:(lerp(a.y,b.y,w)+u*(b.y-prev.y)+v*(next.y-a.y)-p[0].y-s*this.link)*amount
     };
   }
 
   angle(t = 1) {
-    const index = Math.max(1, Math.ceil(t * (this.points.length - 1)));
-    const a = this.points[index - 1], b = this.points[index];
-    return Math.atan2(b.x - a.x, b.y - a.y);
+    const points=this.points;
+    const s=clamp(t*(points.length-1)-.5,0,points.length-2);
+    const i=Math.floor(s),j=Math.min(i+1,points.length-2);
+    const a=points[i], b=points[i+1], c=points[j], d=points[j+1];
+    return Math.atan2(lerp(b.x-a.x,d.x-c.x,s-i),lerp(b.y-a.y,d.y-c.y,s-i));
   }
 }
 
@@ -136,6 +144,7 @@ class Bodice {
 
 export class Rig {
   pose = {...rest};
+  velocity = {...rest};
   chestYaw = 0;
   chestLean = 0;
   hair = [new Strand(6, 610, 4100, 6, 31), new Strand(6, 600, 4400, 6.4, 33)];
@@ -151,19 +160,42 @@ export class Rig {
 
   // Coordinates are expressed in the original 1086 x 1448 illustration.
   step(goal, dt, time, settings, hands = []) {
-    settings = {elastic:58,hands:true,...settings};
-    this.settings = settings;
-    this.time = time;
+    const duration=clamp(dt,1/1000,3/32);
+    const steps=Math.ceil(duration*64);
+    const start=this.time??time;
+    this.settings={...defaults,...settings};
+    for(let step=1;step<=steps;step++){
+      this.time=lerp(start,time,step/steps);
+      this.advance(goal,duration/steps,this.time,this.settings,hands);
+    }
+  }
+
+  advance(goal,dt,time,settings,hands){
+
     const pose = this.pose;
     const turn = settings.turn / 70;
-    for (const key of Object.keys(rest)) {
-      const eyelid = key.startsWith("closed");
-      const speed = eyelid ? 54 : key.startsWith('gaze') ? 27 : key === 'jaw' ? 31 : 12;
-      pose[key] = lerp(pose[key], goal[key], 1 - Math.exp(-speed * dt));
+    for(const key of channels){
+      const target=Number.isFinite(goal[key])?goal[key]:pose[key];
+      if(bodyChannels.has(key)){
+        // Critically damped response. Velocities are carried across a new
+        // expression, head reversal or dropped camera sample.
+        const rate=key==='x'||key==='y'?23:27;
+        const error=pose[key]-target;
+        const tangent=this.velocity[key]+rate*error;
+        const decay=Math.exp(-rate*dt);
+        const next=target+(error+tangent*dt)*decay;
+        this.velocity[key]=clamp((this.velocity[key]-rate*tangent*dt)*decay,-9,9);
+        pose[key]+=clamp(next-pose[key],-9*dt,9*dt);
+      }else{
+        const speed=key.startsWith('closed')?54:key.startsWith('gaze')?27:key==='jaw'?31:15;
+        pose[key]=lerp(pose[key],target,1-Math.exp(-speed*dt));
+      }
     }
     this.yaw = clamp(pose.yaw * turn, -1, 1);
     this.nod = clamp(pose.pitch * turn, -1, 1);
     this.roll = clamp(pose.roll * turn, -1, 1) * .265;
+    this.cos=Math.cos(this.roll);
+    this.sin=Math.sin(this.roll);
     this.chestYaw = lerp(this.chestYaw, this.yaw, 1 - Math.exp(-7 * dt));
     this.chestLean = lerp(this.chestLean, this.roll, 1 - Math.exp(-6 * dt));
     this.shift = pose.x * 72 * turn;
@@ -173,6 +205,9 @@ export class Rig {
       x:552 + this.shift + 33 * this.yaw + 125 * this.chestLean,
       y:466 + this.lift + 16 * this.nod - this.breath
     };
+    this.chin=this.crown(701,1075);
+    this.neckRoll=this.chestLean*.33;
+    this.shoulderBreath=1.9*Math.sin(time*1.92)*settings.breath/60;
     const damping = .53 + settings.damping * .012;
     for (let i=0;i<2;i++) {
       this.arms[i].step(hands[i],dt,settings,this.origin);
@@ -186,6 +221,7 @@ export class Rig {
     if (separate && Math.abs(a.depth-b.depth)>.08) this.nearest=a.depth>b.depth?a:b;
     const wind = 230 * Math.sin(time * 1.72) + 120 * Math.sin(time * 2.55);
     this.fringe.solve(this.crown(700, 320), dt, damping, -this.roll, wind);
+    this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
     this.locks = [this.crown(275, 660), this.crown(1120, 660)];
     this.ear = [this.crown(419, 838), this.crown(976, 838)];
     this.pins = [this.crown(1094, 493), this.crown(1142, 479)];
@@ -197,7 +233,7 @@ export class Rig {
       this.pin[i].solve(this.pins[i], dt, damping, 0, 0);
       this.pearls[i].solve(this.torso(i ? 860 : 247, 812), dt, damping, 0, 0);
     }
-    this.pendant.solve(this.torso(552, 928), dt, damping, 0, 0);
+    this.pendant.solve(this.torso(552, 927), dt, damping, 0, 0);
     this.waist.solve(this.torso(552, 1343), dt, damping, 0, 0);
   }
 
@@ -209,14 +245,14 @@ export class Rig {
     const dx = x * (1 - .052 * this.yaw**2) + this.yaw * (depth*37 + nose*9 - 9);
     const jaw = 10 * this.pose.jaw * ease((v - 874)/195);
     const dy = y + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
-    const cos = Math.cos(this.roll), sin = Math.sin(this.roll);
+    const cos = this.cos, sin = this.sin;
     return {x:this.origin.x + cos * dx - sin * dy, y:this.origin.y + sin * dx + cos * dy};
   }
 
   head(u, v) {
     const p = this.crown(u,v);
     const bangs = ease((v - 208)/530) * ease((780-v)/80) * ease((785-u)/112) * ease((u-385)/145);
-    p.x += bangs * this.fringe.offset(.94, this.settings.sway / 85).x * .31;
+    p.x += bangs * this.fringeMove;
     return p;
   }
 
@@ -226,12 +262,16 @@ export class Rig {
     const neck = ease((651-y)/109);
     const arm = ease((Math.abs(x-552)-184)/180);
     const dx = weight * (this.shift * .83 + this.chestYaw*37 + this.chestLean * 125);
-    const roll = this.chestLean * .33;
+    const roll = this.neckRoll;
+    const throat = ease((675-y)/126);
+    const chinX = this.chin.x - 552;
+    const chinY = this.chin.y - 545;
+    const baseY = -dy + this.lift*.73*weight + Math.abs(this.chestYaw)*12*weight;
     const stretch = 1 + this.breath * .0015 * weight - .014 * this.chestYaw**2 * weight;
-    const shoulder = 1.9 * arm * Math.sin(this.time*1.92) * this.settings.breath/60;
+    const shoulder = arm * this.shoulderBreath;
     return {
-      x:552 + (x - 552) * stretch + dx + neck * (this.origin.x - 552 - dx),
-      y:y - dy + (x - 552) * roll * weight + this.lift * weight * .73 - neck * 129 + shoulder + Math.abs(this.chestYaw)*12*weight
+      x:552 + (x - 552)*stretch + lerp(dx,chinX,throat*.85),
+      y:y + lerp(baseY,chinY,throat*.74) + (x - 552)*lerp(roll*weight,this.roll*.65,throat) - neck*129 + shoulder
     };
   }
 
@@ -249,12 +289,56 @@ export class Rig {
     return this.arms[side].attach(x,y,point);
   }
 
+  lock(i,u,v) {
+    const side=i?1:-1, root=this.locks[i], strand=this.hair[i];
+    const gain=this.settings.sway/72*this.settings.front/80;
+    const amount=.92*Math.tanh(gain/.92);
+    const tip=strand.offset(v,amount);
+    const x=(u-(i?.24:.76))*(i?207:220);
+    // A long lock has a wide silhouette. Smooth the rotation over several
+    // links so inner and outer edges both advance through tight bends.
+    const tangent=(strand.angle(v-.17)+2*strand.angle(v)+strand.angle(v+.17))/4;
+    const lean=lerp(-this.roll,.29*Math.tanh(tangent*amount*2.1),ease(v*1.55));
+    return {
+      x:root.x+x*Math.cos(lean)+tip.x+side*11*Math.sin(v*4.6)-this.yaw*29*v+side*9*v,
+      y:root.y+644*v+tip.y*.84-x*Math.sin(lean)
+    };
+  }
+
+  earring(i,u,v) {
+    // The stud follows the ear, then two rigid gems rotate around the
+    // illustrated chain links. Scale their angles, never the link length.
+    const pin=this.ear[i], chain=this.earrings[i];
+    const swing=this.settings.jewels/72*this.settings.earrings/75;
+    const top=-this.roll;
+    const middle=top+.5*Math.tanh((chain.angle(.42)*swing-top)*2);
+    const end=middle+.53*Math.tanh((chain.angle(.9)*swing-middle)/.53);
+    const a=(Math.min(v,.307)-.105)*110;
+    const b=clamp(v-.307,0,.393)*110;
+    const c=Math.max(0,v-.7)*110;
+    const angle=lerp(lerp(top,middle,ease((v-.157)/.3)),end,ease((v-.55)/.3));
+    const width=(u-.5)*47;
+    return {
+      x:pin.x+width*Math.cos(angle)+Math.sin(top)*a+Math.sin(middle)*b+Math.sin(end)*c,
+      y:pin.y-width*Math.sin(angle)+Math.cos(top)*a+Math.cos(middle)*b+Math.cos(end)*c
+    };
+  }
+
   rear(x,y) {
     const p = this.crown((x - 552) / .526 + 702, (y - 466) / .526 + 925);
     const t = clamp((y-274)/1160);
     const root = 1 - ease((y-225)/630);
-    const tail = this.back[x < 552 ? 0 : 1].offset(t, this.settings.sway / 76 * this.settings.rear / 70);
-    const follow = ease(t) * ease(Math.abs(x - 552)/280);
+    // The two sides share the center of the back sheet. Let that center
+    // travel as well, so a long swing never folds hair over a fixed seam.
+    const gain=this.settings.sway/76*this.settings.rear/70;
+    const amount=Math.tanh(gain);
+    const left=this.back[0].offset(t,amount),right=this.back[1].offset(t,amount);
+    const side=ease((x-122)/860);
+    const tail={
+      x:(left.x+right.x)*.5+(side-.5)*208*Math.tanh((right.x-left.x)/208),
+      y:(left.y+right.y)*.29+(side-.5)*58*Math.tanh((right.y-left.y)/100)
+    };
+    const follow = ease(t);
     const top = 1 - ease(y/415);
     return {
       x:lerp(x + this.shift * .46, p.x, root) + tail.x * follow - (x-552) * .13 * top,

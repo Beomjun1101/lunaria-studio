@@ -37,13 +37,13 @@ const rig = new Rig();
 const view = {zoom:1,x:0,y:0};
 const cursor = {x:0,y:0};
 const settings = {};
-let time = 0, last = 0, paused = false, selected = 'natural';
+let time = 0, paused = false, selected = 'natural';
 let tracking = 'off', toastTimer, drag, uiTimer;
 let shakeStart = -10;
 let model,handStyle='',manualHands;
 const handles = new Map();
 const voice=setupVoice($,toast);
-const output=connectOutput($,toast);
+const output=connectOutput($,toast,syncClock);
 $('hands').onchange=()=>{settings.hands=$('hands').checked;};
 $('hands').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -276,10 +276,11 @@ $('expand').onclick = async ()=>{
   } catch { $('panel').click(); }
 };
 
-function resize() {
-  const ratio = Math.min(2,devicePixelRatio,2140/Math.max(stage.clientWidth,stage.clientHeight));
-  avatar.width = Math.max(1,Math.round(stage.clientWidth*ratio));
-  avatar.height = Math.max(1,Math.round(stage.clientHeight*ratio));
+function resize(full=false) {
+  const scale=full===true?1:model?.budget?.scale??1;
+  const ratio=scale*Math.min(2,devicePixelRatio,2140/Math.max(stage.clientWidth,stage.clientHeight));
+  const w=Math.max(1,Math.round(stage.clientWidth*ratio)),h=Math.max(1,Math.round(stage.clientHeight*ratio));
+  if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
 new ResizeObserver(resize).observe(stage);
 
@@ -308,10 +309,12 @@ function captureCanvas(){
   return c;
 }
 $('capture').onclick = ()=>{
-  if (!model) return;
+  if (!model||!rig.settings) return;
+  resize(true);
   const shot=captureCanvas();
   model.render(rig,view);
   paintShot(shot);
+  // The next preview frame restores its adaptive resolution.
   shot.toBlob(blob=>{
     if (!blob) return toast('이미지를 저장할 수 없어요.');
     const link = document.createElement('a');
@@ -327,6 +330,7 @@ function stopRecording(){
   const r=recording;
   if(!r) return;
   recording=null;
+  syncClock();
   clearTimeout(r.timer);
   if(r.recorder.state!=='inactive') r.recorder.stop();
   r.stream.getTracks().forEach(t=>t.stop());
@@ -357,6 +361,7 @@ $('record').onclick=()=>{
     recorder.onerror=()=>{stopRecording();toast('녹화가 중단됐어요.');};
     recorder.start(1000);
     recording={recorder,stream,canvas,timer:setTimeout(stopRecording,300000)};
+    syncClock();
     $('record').classList.add('live');
     $('record').textContent='■ 저장';
     toast(track?'변조된 음성 포함 · 최대 5분':'무음 녹화 · 최대 5분');
@@ -374,8 +379,7 @@ function animate(now) {
 function renderFrame(now) {
   if(!frameClock.due(now)) return;
   if(backgroundClock&&!output.active&&!recording)syncClock();
-  const dt = clamp((now-last)/1000,.001,.05);
-  last = now;
+  const dt = frameClock.seconds;
   if (!paused) time += dt;
   const live = camera.read(now);
   const pose = camera.active ? {...(live || rest)} : demo(time,cursor);
@@ -404,8 +408,14 @@ function renderFrame(now) {
   delete goal.hands;
   const motion=handStyle?{...settings,hands:true}:settings;
   rig.step(goal,dt,time,motion,hands);
-  output.send(goal,time,motion,hands);
-  model.render(rig,view);
+  output.send(goal,time,motion,hands,frameClock.stamp);
+  if(!document.hidden || recording){
+    if(model.budget){
+      model.budget.update(dt);
+      resize();
+    }
+    model.render(rig,view);
+  }
   if(recording){
     recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
     paintShot(recording.canvas);
@@ -415,16 +425,17 @@ function renderFrame(now) {
 let backgroundClock;
 function syncClock(){
   if(document.hidden && (output.active || recording) && model && !backgroundClock){
-    backgroundClock=new Worker(new URL('./frame-worker.js',import.meta.url));
-    backgroundClock.onmessage=()=>renderFrame(performance.now());
-    backgroundClock.postMessage(FPS);
+    const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
+    backgroundClock=worker;
+    worker.onmessage=()=>{if(backgroundClock===worker)renderFrame(performance.now());};
+    worker.postMessage({fps:FPS,deadline:performance.timeOrigin+(frameClock.next??performance.now())});
   }else if(backgroundClock && (!document.hidden||(!output.active&&!recording))){
     backgroundClock.terminate();
     backgroundClock=null;
   }
 }
 document.addEventListener('visibilitychange',syncClock);
-window.addEventListener('pagehide',()=>backgroundClock?.terminate());
+window.addEventListener('pagehide',()=>{backgroundClock?.terminate();backgroundClock=null;});
 
 try {
   resize();

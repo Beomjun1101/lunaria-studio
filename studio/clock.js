@@ -1,14 +1,129 @@
+import {handSprites} from './hands.js';
+
 export const FPS=32;
 export const interval=1000/FPS;
 
 // Keep the fractional remainder on displays whose refresh rate isn't a
 // multiple of 32. Skip stale deadlines instead of running a burst of frames.
 export class FrameClock {
-  next=0;
+  next=null;
+  seconds=1/FPS;
+  stamp=0;
   due(now){
+    if(this.next===null)this.next=now;
     if(now+.02<this.next)return false;
-    const elapsed=Math.max(0,now-this.next);
-    this.next+=interval*(1+Math.floor((elapsed+.02)/interval));
+    const skipped=Math.floor((Math.max(0,now-this.next)+.02)/interval);
+    this.stamp=this.next+skipped*interval;
+    this.next=this.stamp+interval;
+    // A 60 Hz display presents 32 fps on uneven vsync boundaries. Step on
+    // the scheduled clock so that the rig never alternates 16 and 33 ms.
+    this.seconds=Math.min(3,1+skipped)/FPS;
     return true;
+  }
+}
+
+// Only software canvases reduce their internal pixel count. A skipped
+// deadline once in a while (e.g. a 30 Hz OBS source) is not overload.
+export class RenderBudget {
+  scale=1;
+  elapsed=0;
+  frames=0;
+  stable=0;
+  update(dt){
+    this.elapsed+=dt;
+    this.frames++;
+    if(this.elapsed<.75)return false;
+    const ratio=this.frames/(this.elapsed*FPS);
+    this.elapsed=this.frames=0;
+    const old=this.scale;
+    if(ratio<.86){
+      this.scale=Math.max(.42,old*Math.max(.66,Math.sqrt(ratio)*.96));
+      this.stable=0;
+    }else if(ratio>=.99){
+      if(++this.stable>=12){
+        this.scale=Math.min(1,old+.07);
+        this.stable=0;
+      }
+    }else this.stable=0;
+    return this.scale!==old;
+  }
+}
+
+const mix=(a,b,t)=>a+(b-a)*t;
+function interpolate(a,b,t){
+  const out={...(t<.5?a:b)};
+  for(const key of Object.keys(a)){
+    if(Number.isFinite(a[key])&&Number.isFinite(b[key]))out[key]=mix(a[key],b[key],t);
+  }
+  return out;
+}
+function wrist(a,b,t){
+  if(!a||!b)return t<.5?a:b;
+  const value=interpolate(a,b,t);
+  const delta=b.angle-a.angle;
+  value.angle=a.angle+t*Math.atan2(Math.sin(delta),Math.cos(delta));
+  value.extended=a.extended.map((s,i)=>mix(s,b.extended[i],t));
+  return value;
+}
+
+const number=value=>Number.isFinite(value)&&Math.abs(value)<=1e5;
+function validHand(hand){
+  if(hand===null)return true;
+  return !!hand && handSprites.includes(hand.style) && hand.style!=='sleeve'
+    && ['x','y','angle','spread','facing'].every(k=>number(hand[k]))
+    && ['worldX','worldY','size','confidence'].every(k=>hand[k]==null||number(hand[k]))
+    && Array.isArray(hand.extended)&&hand.extended.length===5
+    && hand.extended.every(n=>number(n)&&n>=0&&n<=1);
+}
+// Validate before relaying and before interpolation. One corrupt input must
+// never feed a NaN into a spring that persists across all following frames.
+export function validFrame(frame){
+  const record=value=>!!value&&typeof value==='object'&&!Array.isArray(value);
+  return record(frame) && Number.isFinite(frame.time)
+    && (frame.stamp===undefined || Number.isFinite(frame.stamp))
+    && record(frame.goal) && Object.values(frame.goal).every(number)
+    && record(frame.settings) && Object.entries(frame.settings).every(([key,n])=>
+      key==='hands'?typeof n==='boolean':number(n)&&n>=-100&&n<=100)
+    && Array.isArray(frame.hands)&&frame.hands.length<=2&&frame.hands.every(validHand);
+}
+
+// Move the display clock independently of HTTP deliveries. One frame of
+// history handles variable transit times. The camera and OBS processes can
+// have unrelated performance.timeOrigin values.
+export class PoseStream {
+  queue=[];
+  offset=null;
+  lastArrival=-Infinity;
+  cursor=-Infinity;
+  push(frame,arrival){
+    if(!validFrame(frame)||!Number.isFinite(arrival))return;
+    const stamp=Number.isFinite(frame.stamp)?frame.stamp:arrival;
+    if(arrival-this.lastArrival>350)this.clear();
+    if(this.queue.length && stamp<=this.queue.at(-1).stamp)return;
+    const offset=arrival-stamp;
+    this.offset=this.offset===null?offset:Math.min(offset,this.offset+.08);
+    this.lastArrival=arrival;
+    this.queue.push({stamp,frame});
+    if(this.queue.length>6)this.queue.shift();
+  }
+  sample(now){
+    if(!this.queue.length||now-this.lastArrival>2700)return null;
+    this.cursor=Math.max(this.cursor,now-this.offset-interval-6);
+    while(this.queue.length>1&&this.queue[1].stamp<=this.cursor)this.queue.shift();
+    const [left,right]=this.queue;
+    if(!right||this.cursor<=left.stamp)return left.frame;
+    const t=(this.cursor-left.stamp)/(right.stamp-left.stamp);
+    const a=left.frame,b=right.frame;
+    return {
+      goal:interpolate(a.goal,b.goal,t),
+      time:mix(a.time,b.time,t),
+      settings:t<.5?a.settings:b.settings,
+      hands:[wrist(a.hands[0],b.hands[0],t),wrist(a.hands[1],b.hands[1],t)]
+    };
+  }
+  clear(){
+    this.queue.length=0;
+    this.offset=null;
+    this.lastArrival=this.cursor=-Infinity;
   }
 }

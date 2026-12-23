@@ -1,7 +1,15 @@
 import {clamp, ease, lerp} from './physics.js';
 
+// Small lash roots follow the same cubic as the lid at every aperture.
+function cubic(t,a,b,c,d) {
+  const u=1-t;
+  return a*u*u*u + 3*b*t*u*u + 3*c*t*t*u + d*t*t*t;
+}
+const upperLashes=[[.40,11,8],[.64,10,11],[.78,7,15],[.89,7,17],[.98,8,13]];
+const lowerLashes=[.42,.50,.59,.69];
+
 function drawEye(ctx, iris, lash, side, pose) {
-  const blink = side < 0 ? pose.closedL : pose.closedR;
+  const blink = clamp(side < 0 ? pose.closedL : pose.closedR);
   const open = (1 - blink) * (1 + pose.wide * .29 - pose.smile * .11);
   const center = side < 0 ? 545 : 856;
   const eyebrow = side < 0 ? pose.browL : pose.browR;
@@ -22,17 +30,22 @@ function drawEye(ctx, iris, lash, side, pose) {
   const corner = 9 - 16 * open;
   const inner = 19 - 8 * open;
   const top = 36 - 75 * open;
-  const low = 36 + 10 * open;
+  // The two curves coincide when closed, including their control points.
+  // Fade the entire eye under the closed lash, even for a partial wink.
+  const arc = ease(open);
+  const lowerX1 = lerp(-45,13,arc), lowerX2 = lerp(17,64,arc);
+  const lowerY1 = 36 + 10*open, lowerY2 = 29 + 10*open + 11*arc;
   const opening = ease(open/.32);
   const lid = () => {
     ctx.moveTo(-82, inner);
     ctx.bezierCurveTo(-45,top, 17,top-7, 88,corner);
   };
-  if (open > .014) {
+  ctx.globalAlpha=opening;
+  if (opening > 0) {
     ctx.save();
     ctx.beginPath();
     lid();
-    ctx.bezierCurveTo(64,low+4, 13,low, -82,inner);
+    ctx.bezierCurveTo(lowerX2,lowerY2,lowerX1,lowerY1,-82,inner);
     ctx.closePath();
     ctx.clip();
     const white = ctx.createLinearGradient(0,top,0,40);
@@ -61,13 +74,13 @@ function drawEye(ctx, iris, lash, side, pose) {
     ctx.strokeStyle='rgba(125,59,52,.75)';
     ctx.lineWidth=2.3;
     ctx.beginPath();
-    ctx.moveTo(-68,inner+6);
-    ctx.bezierCurveTo(16,low,65,low+4,88,corner);
+    ctx.moveTo(-82,inner);
+    ctx.bezierCurveTo(lowerX1,lowerY1,lowerX2,lowerY2,88,corner);
     ctx.stroke();
     ctx.fillStyle='#673437';
-    for (let i=0;i<4;i++) {
-      const x = 16 + i*14;
-      const y = lerp(30,38-((x-10)**2)*.006,open);
+    for (const t of lowerLashes) {
+      const x = cubic(t,-82,lowerX1,lowerX2,88);
+      const y = cubic(t,inner,lowerY1,lowerY2,corner);
       ctx.beginPath();
       ctx.moveTo(x-2,y-2);
       ctx.quadraticCurveTo(x+2,y+1,x+6,y+6);
@@ -75,7 +88,6 @@ function drawEye(ctx, iris, lash, side, pose) {
       ctx.fill();
     }
   }
-  ctx.globalAlpha=opening;
   const ink = ctx.createLinearGradient(-80,0,100,0);
   ink.addColorStop(0,'#643030');
   ink.addColorStop(.52,'#170f1c');
@@ -87,7 +99,9 @@ function drawEye(ctx, iris, lash, side, pose) {
   ctx.quadraticCurveTo(101,corner-15,79,corner-23);
   ctx.bezierCurveTo(14,top-31,-51,top-24,-82,inner);
   ctx.fill();
-  for (const [x,y,l] of [[-26,top-3,8],[16,top-2,11],[43,top+6,15],[65,corner-18,17],[83,corner-11,13]]) {
+  for (const [t,inset,l] of upperLashes) {
+    const x = cubic(t,-82,-45,17,88);
+    const y = cubic(t,inner,top,top-7,corner)-inset;
     ctx.beginPath();
     ctx.moveTo(x-7,y);
     ctx.quadraticCurveTo(x+4,y-4,x+11,y-l-4);
@@ -106,29 +120,39 @@ function drawEye(ctx, iris, lash, side, pose) {
   ctx.restore();
 }
 
+// Each image has different transparent margins. Align the centre of the
+// visible mouth and the gap between lips before blending the illustrations.
+// Values are opening centre (v), opening height fraction and width scale.
+const lips = {
+  neutral:[.50,0,1], 'barely-open':[.42,0,1], parted:[.48,.29,.98],
+  'ah-medium':[.46,.41,1], ah:[.50,.65,1.05], smile:[.50,.55,1],
+  'o-medium':[.49,.46,1.31], o:[.50,.55,1.30]
+};
+const shapes = [
+  [0,'neutral'],[.09,'barely-open'],[.22,'parted'],
+  [.48,'ah-medium'],[.75,'smile'],[1,'ah']
+];
+
 function drawMouth(ctx, parts, pose) {
   const jaw = clamp(pose.jaw);
   const round = clamp(pose.round * 1.5);
   const smile = clamp(pose.smile);
   const width = lerp(137 + smile * 53,93,round * .91) * (1-pose.frown*.13);
-  const height = 22 + 109 * jaw + round*jaw*18;
+  const gap = jaw*(41 + jaw*69 + round*10);
   ctx.save();
   ctx.translate(703,927 + jaw * 13);
   ctx.globalCompositeOperation='lighter';
-  const shapes = [
-    [0,'neutral'],[.09,'barely-open'],[.22,'parted'],
-    [.48,'ah-medium'], [.75,'smile'], [1,'ah']
-  ];
   const next = shapes.findIndex(([value]) => value >= jaw);
   const [a, first] = shapes[Math.max(0,next-1)];
   const [b, last] = shapes[next];
-  const t = b > a ? (jaw-a)/(b-a) : 0;
+  const t = b > a ? ease((jaw-a)/(b-a)) : 0;
   const paint = (name, alpha) => {
     if (alpha <= 0) return;
     ctx.globalAlpha=alpha;
-    const h = name === 'neutral' ? 54 : name === 'barely-open' ? 47 : height * 1.24;
-    const w = name === 'o' || name === 'o-medium' ? width*1.42 : width;
-    ctx.drawImage(parts[name],-w/2,-h*.46,w,h);
+    const [center,aperture,scale]=lips[name];
+    const h = aperture ? gap/aperture : name==='neutral' ? 54 : 35+135*jaw;
+    const w = width*scale;
+    ctx.drawImage(parts[name],-w/2,-h*center,w,h);
   };
   const blend=(name,amount)=>{
     if (!['smile','ah','ah-medium'].includes(name)) return paint(name,amount);

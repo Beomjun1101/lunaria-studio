@@ -3,6 +3,7 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import {paths} from './studio/render.js';
+import {validFrame} from './studio/clock.js';
 
 const files=new Set(['overlay.html','studio/overlay.js','studio/overlay.css','studio/clock.js',
   'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js',
@@ -42,6 +43,7 @@ export function outputService(origin){
       }
       const url=origin+'/output/'+live.id+'/';
       if(body.desktop && !live.child){
+        const started=live;
         const command=desktopCommand(process.platform);
         if(!command)return new Response(null,{status:501});
         const child=spawn(...command,
@@ -52,7 +54,7 @@ export function outputService(origin){
           child.once('error',()=>resolve(false));
           child.once('spawn',()=>resolve(true));
         });
-        if(!ok||!live){child.kill();return new Response(null,{status:503});}
+        if(!ok||live!==started||live.child){child.kill();return new Response(null,{status:503});}
         live.child=child;
         child.stdin.end(url+'\n');
       }
@@ -60,7 +62,7 @@ export function outputService(origin){
     }
     if(!live || live.owner!==owner) return new Response(null,{status:410});
     if(action==='/broadcast/stop'){end();return new Response(null,{status:204});}
-    if(action!=='/broadcast/frame'||!body.goal||!body.settings||!Array.isArray(body.hands)||!Number.isFinite(body.time))
+    if(action!=='/broadcast/frame'||!validFrame(body))
       return new Response(null,{status:400});
     live.last=Date.now();
     live.frame='data: '+JSON.stringify(body)+'\n\n';
