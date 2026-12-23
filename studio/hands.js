@@ -21,15 +21,33 @@ export function measureHand(points, face, aspect) {
   // Project across the palm, perpendicular to its direction in the raw
   // camera. This sign stays fixed when turning a wrist through 90 degrees.
   const facing = (dx*Math.cos(axis)-dy*Math.sin(axis))/palm;
+  // A fully extended index with three folded fingers has a score of
+  // exactly one. Check isolated fingers before the closed-hand fallback.
   let style = 'palm';
-  if (index+middle+ring+pinky < 1.1) style = thumb>.55 ? 'thumb':'fist';
-  else if (index>.56 && middle<.4 && ring+pinky<.8) style = 'point';
-  else if (index>.75 && middle>.75 && ring+pinky<.72 && length(points[8],points[12])>.33*palm) style = 'peace';
-  else if (spread<.18 && ring+pinky>1.4) style = 'together';
+  if (index>.58 && middle<.42 && ring+pinky<.8) style = 'point';
+  else if (index>.68 && middle>.68 && ring+pinky<.75 && length(points[8],points[12])>.28*palm) style = 'peace';
+  else if (index+middle+ring+pinky < 1.14) style = thumb>.57 ? 'thumb':'fist';
+  else if (spread<.25 && ring+pinky>1.4 && index+middle>1.35) style = 'together';
+
+  // The thumbs-up artwork already has its knuckles turned sideways. Using
+  // the knuckle axis again rotates an upright thumb nearly 60 degrees.
+  const tip=style==='thumb'?points[4]:style==='point'?points[8]:null;
+  const vx=(wrist.x-(tip?.x??across('x')))*aspect;
+  const vy=wrist.y-(tip?.y??across('y'));
+  const angle=tip?Math.atan2(vx,vy)+Math.sign(facing)*(style==='thumb'?.112:.046):axis;
+  const orientation=ease((Math.hypot(vx,vy)/palm-.12)/.42);
+  // Bone directions in the local palm plane. Send small signed offsets
+  // to the mesh, independent of hand size, camera roll and mirroring.
+  const splay=[4,8,12,16,20].map((tip,i)=>{
+    const a=points[tip-3],b=points[tip];
+    const transverse=((b.x-a.x)*aspect*Math.cos(axis)-(b.y-a.y)*Math.sin(axis))*Math.sign(facing);
+    const rest=[-.58,-.16,.05,.22,.33][i];
+    return clamp((transverse/palm-rest*spread)*4,-1,1)*extended[i]*ease(Math.abs(facing)/.38);
+  });
   return {
     x:(face.x-wrist.x)/face.width,
     y:(wrist.y-face.y)/(face.width*aspect),
-    angle:axis, style, spread, extended, facing, size:palm/(face.width*aspect)
+    angle, orientation, style, spread, extended, splay, facing, size:palm/(face.width*aspect)
   };
 }
 
@@ -147,6 +165,8 @@ export class Arm {
   angle = 0;
   spread = idle.spread;
   fingers = [...idle.fingers];
+  splay = [0,0,0,0,0];
+  edge = 0;
   style = 'back';
   pending = '';
   hold = 0;
@@ -181,9 +201,6 @@ export class Arm {
     const raised = !settings.attention && settings.hands && this.missing < .185;
     // A sustained tracking loss lowers the whole arm beside the body.
     const entering = this.raise === 0;
-    // Keep the correction through the last part of the bend so that the
-    // cuff does not spring back when a large initial reach slows down.
-    this.pursuit=(this.pursuit||0)*Math.exp(-dt*8);
     if (!found || !raised) {
       this.guideAge+=dt;
       if(!raised){
@@ -193,7 +210,11 @@ export class Arm {
         const relax=1-Math.exp(-dt*12);
         this.depth=lerp(this.depth,idle.depth,relax);
         this.spread=lerp(this.spread,idle.spread,relax);
-        for(let i=0;i<5;i++)this.fingers[i]=lerp(this.fingers[i],idle.fingers[i],relax);
+        this.edge*=1-relax;
+        for(let i=0;i<5;i++){
+          this.fingers[i]=lerp(this.fingers[i],idle.fingers[i],relax);
+          this.splay[i]*=1-relax;
+        }
         if(this.raise<.6&&this.style!=='back'&&this.transition===1){
           this.previousStyle=this.style;
           this.style='back';
@@ -246,13 +267,18 @@ export class Arm {
       ? 1-Math.exp(-lerp(rate,found.poseOnly?28:43,ease((distance-5)/36))*dt)
       : speed;
     const travel=entering&&!this.live?1:Math.min(response,(this.live?4900:3600)*dt/Math.max(1,distance));
-    if(this.live)this.pursuit=Math.max(this.pursuit,ease((distance*travel/dt-400)/1500));
-    else this.pursuit=0;
     this.x = lerp(this.x,x,travel);
     this.y = lerp(this.y,y,travel);
-    this.angle += wrap(found.angle-this.angle)*speed;
+    // When the fingers point at the lens their projection can reverse
+    // in a single sample. Keep the last usable direction through that turn.
+    this.angle += wrap(found.angle-this.angle)*speed*(found.orientation??1);
+    const edge=found.poseOnly?0:1-ease((Math.abs(found.facing)-.06)/.44);
+    this.edge=lerp(this.edge,edge,1-Math.exp(-dt*15));
     this.spread = lerp(this.spread,found.spread,speed);
-    for(let i=0;i<5;i++) this.fingers[i]=lerp(this.fingers[i],found.extended[i],speed);
+    for(let i=0;i<5;i++){
+      this.fingers[i]=lerp(this.fingers[i],found.extended[i],speed);
+      this.splay[i]=lerp(this.splay[i],found.splay?.[i]??0,speed);
+    }
     this.depth = lerp(this.depth,clamp(found.size ?? .47,.25,.85),speed);
     const facing = found.facing*this.side;
     if (Math.abs(facing)>.21) this.back = facing<0;
@@ -262,7 +288,7 @@ export class Arm {
       this.hold = 0;
     }
     this.hold += dt;
-    if ((entering||this.hold>=.06) && this.style!==style && this.transition===1) {
+    if ((entering||this.hold>=.06||found.splay&&!found.poseOnly) && this.style!==style && this.transition===1) {
       this.previousStyle=this.style;
       this.style=style;
       this.transition=0;
@@ -311,7 +337,16 @@ export class Arm {
       // unreachable intermediate angle when visibility drops partway.
       const angle=target+wrap(this.guideAngle-target)*this.guide;
       const span=lerp(lengthUpper,this.guideLength,this.guide);
-      const guided=fitElbow(angle,span,dx*this.side,dy,upper,lower,this.upperAngle);
+      // A wrist passing over its elbow has two valid bend directions.
+      // Bias the elbow outward near the torso and inward for a wide lift,
+      // keeping a short projected sleeve through the ambiguous frames.
+      const outward=dx*this.side;
+      const guideX=Math.sin(angle)*span,guideY=Math.cos(angle)*span;
+      const close=ease((232-Math.hypot(guideX-outward,guideY-dy))/155);
+      const pole=1.34-2*ease((outward-30)/114);
+      const gx=lerp(guideX,outward+126*Math.sin(pole),close);
+      const gy=lerp(guideY,dy+126*Math.cos(pole),close);
+      const guided=fitElbow(Math.atan2(gx,gy),clamp(Math.hypot(gx,gy),170,upper),outward,dy,upper,lower,this.upperAngle);
       const contact=ease((lift-.28)/.72);
       target+=wrap(guided.angle-target)*contact;
       lengthUpper=lerp(lengthUpper,guided.length,contact);
@@ -324,18 +359,23 @@ export class Arm {
     // Keep the previous bend plane and enough sleeve to carry the cuff.
     const fx=dx-sx, fy=sy-dy;
     const projected=Math.hypot(fx,fy);
-    const toward=Math.atan2(fx,fy);
-    const forearm=moveAngle(this.forearm,toward,dt*16*ease((projected-20)/90));
+    // A lagging elbow can cross the wrist even when the fitted elbow
+    // stays clear. Use the fitted direction through a tight camera lift,
+    // fading it out during a jump in tracking to avoid a sharp turn.
+    const tracking=this.live&&lift>.99;
+    const jump=tracking&&this.wrist&&dt>0?Math.hypot(wristX-this.wrist.x,wristY-this.wrist.y)/dt:0;
+    const direct=tracking?ease((175-projected)/65)*ease((3800-jump)/2100):0;
+    const fitted=Math.atan2(dx-this.side*Math.sin(target)*lengthUpper,Math.cos(target)*lengthUpper-dy);
+    const current=Math.atan2(fx,fy);
+    const toward=current+wrap(fitted-current)*direct;
+    const forearm=moveAngle(this.forearm,toward,dt*16*Math.max(direct,ease((projected-20)/90)));
     const radius=clamp(projected*Math.max(.4,Math.cos(toward-forearm)),110,lower+166*(1-lift));
-    // While the forearm rotates through a tight lift, let the projected
-    // upper arm shorten to meet the wrist instead of swinging the hand
-    // sideways. Fade this correction out as the measured hand settles.
-    if(this.pursuit>0){
+    // Feed the rate-limited cuff direction back into the upper arm.
+    // Even slow lifts need this to keep the wrist on its measured path.
+    if(tracking){
       const ux=dx-Math.sin(forearm)*radius,uy=dy+Math.cos(forearm)*radius;
-      const amount=this.pursuit*clamp(Math.hypot(ux-sx,uy-sy)/60);
-      const turn=wrap(Math.atan2(this.side*ux,uy)-upperAngle);
-      upperAngle=moveAngle(this.upperAngle,upperAngle+turn*amount,dt*9);
-      const requested=lerp(upperLength,clamp(Math.hypot(ux,uy),170,upper),amount);
+      upperAngle=moveAngle(this.upperAngle,Math.atan2(this.side*ux,uy),dt*9);
+      const requested=clamp(Math.hypot(ux,uy),170,upper);
       upperLength=this.upperLength+clamp(requested-this.upperLength,-dt*2400,dt*2400);
       sx=this.side*Math.sin(upperAngle)*upperLength;
       sy=Math.cos(upperAngle)*upperLength;
@@ -401,12 +441,17 @@ export class Arm {
       let x = (u*width-cx)*scale*zoom;
       let y = (v*height-cy)*scale*zoom;
       if (open) {
-        const column = clamp((u-.23-.13*v)*5.75,0,4);
+        const column = clamp((u-.075)*4.45,0,4);
         const a = Math.floor(column), b = Math.min(a+1,4);
         const extension = lerp(this.fingers[a],this.fingers[b],ease(column-a));
         const weight = ease((.5-v)/.43);
         y += weight*(1-extension)*60*zoom;
+        // Move each fingertip around its own knuckle. Bound the shear
+        // even for opposing adjacent digits and keep the cuff anchored.
+        const fan=lerp(this.splay[a],this.splay[b],ease(column-a));
+        x += 11*zoom*fan*ease((.49-v)/.32);
         x *= 1 - (.84-this.spread)*weight*.31;
+        x *= 1 - .32*this.edge*ease((.77-v)/.4);
         // Bring the fingers together while preserving the cuff width.
         x *= 1 - .43*ease(this.attention)*ease((.75-v)/.59);
       }

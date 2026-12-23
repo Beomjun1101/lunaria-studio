@@ -73,10 +73,16 @@
         <h2><i data-icon="smile"></i>표정</h2>
         <div class="choices" id="expressions">
           <button data-pose="natural" aria-pressed="false"><canvas></canvas>자연</button>
-          <button data-pose="happy" aria-pressed="true"><canvas></canvas>미소</button>
+          <button data-pose="happy" aria-pressed="true" aria-keyshortcuts="X"><canvas></canvas>미소</button>
           <button data-pose="wink" aria-pressed="false"><canvas></canvas>윙크</button>
           <button data-pose="surprise" aria-pressed="false"><canvas></canvas>놀람</button>
         </div>
+        <div id="shortcuts">
+          <span><kbd>Z</kbd>웃기</span>
+          <span><kbd>X</kbd>미소</span>
+          <span><kbd>C</kbd>말하기</span>
+        </div>
+        <p class="hint" id="shortcutStatus" role="status">Z와 C는 누르는 동안만 작동해요.</p>
       </section>
       <section>
         <h2><i data-icon="motion"></i>움직임</h2>

@@ -6,6 +6,7 @@ import {setupVoice} from './voice.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
+import {expressionKeys} from './shortcuts.js';
 
 const $ = id=>document.getElementById(id);
 const stage = $('stage'), avatar = $('avatar');
@@ -197,6 +198,7 @@ $('mode').onclick = ()=>{
   modeButton();
 };
 function shutdown() {
+  keys.clear();
   output.stop();
   stopRecording();
   camera.stop();
@@ -237,6 +239,14 @@ function selectPose(name) {
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
+const keys=expressionKeys(()=>selectPose('happy'));
+function showShortcut(action){
+  const active=action||(selected==='happy'?'happy':'');
+  if($('shortcuts').dataset.active===active)return;
+  $('shortcuts').dataset.active=active;
+  $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · Z를 놓으면 돌아와요.':
+    action==='talk'?'말하는 입 모양 · C를 놓으면 돌아와요.':'Z와 C는 누르는 동안만 작동해요.';
+}
 function scene(name) {
   stage.dataset.scene = name;
   for (const item of $('scenes').children) item.setAttribute('aria-pressed',item.dataset.scene===name);
@@ -281,6 +291,7 @@ avatar.addEventListener('wheel',e=>{
 },{passive:false});
 
 $('reset').onclick = ()=>{
+  keys.clear();
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
   selectPose('happy');
   selectMount('front');
@@ -439,7 +450,9 @@ function renderFrame(now) {
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
   const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
     (selected==='natural'||selected==='happy');
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt);
+  const action=keys.active;
+  showShortcut(action);
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt,action);
   delete goal.hands;
   delete goal.nodes;
   rig.step(goal,dt,time,settings,hands);

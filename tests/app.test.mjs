@@ -9,6 +9,8 @@ import {Rig,ExpressionMixer,demo,rest,clamp} from '../studio/physics.js';
 const source=readFileSync(new URL('../studio/app.js',import.meta.url),'utf8')
   .replace(/^import .*;$/gm,'').replaceAll('import.meta.url','"file:///studio/app.js"');
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+const shortcuts=readFileSync(new URL('../studio/shortcuts.js',import.meta.url),'utf8')
+  .replace('export function expressionKeys','function expressionKeys');
 async function studio(missing=[]){
   const ui={},state={},supports=key=>!missing.includes(key);
   function element(id){
@@ -20,7 +22,9 @@ async function studio(missing=[]){
   const tab=element('voiceTab'),happy=element('happy');
   tab.dataset.tab='voice';
   happy.dataset.pose='happy';
-  ui.expressions.querySelectorAll=()=>[happy];
+  const natural=element('natural');
+  natural.dataset.pose='natural';
+  ui.expressions.querySelectorAll=()=>[happy,natural];
   ui.tabs.querySelector=()=>tab;
   ui.tabs.children=[tab];
   ui.emotion.defaultValue=ui.emotion.value=80;
@@ -34,12 +38,14 @@ async function studio(missing=[]){
   ui.broadcast.showModal=ui.alignDialog.showModal=()=>{};
   ui.stage.requestFullscreen=()=>{};
   const document={
+    querySelector:()=>null,
     getElementById:id=>ui[id],querySelectorAll:s=>s.startsWith('input')?[ui.emotion,ui.reach]:[],
     addEventListener(){},exitFullscreen(){},fullscreenEnabled:supports('fullscreen'),
     body:{classList:{contains:name=>name==='only'&&state.only}}
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
-  const window={addEventListener(){},AudioContext:Context,Audio:class {},
+  const events={};
+  const window={addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
     AudioWorkletNode:supports('worklet')?class {}:undefined,
     MediaRecorder:supports('recorder')?class {}:undefined};
   const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
@@ -66,11 +72,55 @@ async function studio(missing=[]){
     },
     createModel:async()=>({thumbnail(){},render(_,view){state.view={...view};}})
   };
+  context.expressionKeys=runInNewContext('(()=>{'+shortcuts+';return expressionKeys;})()',context);
   await runInNewContext('(async()=>{'+source+'})()',context);
+  const key=(type,code)=>events[type].forEach(fn=>fn({code,preventDefault(){}}));
   let now=0;
   const tick=()=>state.next(now+=interval);
-  return {state,ui,tab,happy,tick};
+  return {state,ui,tab,happy,natural,tick,key};
 }
+
+test('Held expressions reach normal avatar output, X restores smile and reset clears holds',async()=>{
+  const {ui,state,natural,happy,tick,key}=await studio();
+  const frames=()=>{for(let i=0;i<20;i++)tick();};
+  const hands=[null,null];
+  ui.webcam.onclick();
+  natural.onclick();
+  state.live={jaw:.19,yaw:.42,hands};
+  key('keydown','KeyZ');
+  frames();
+  assert.equal(state.packet.goal.joy,1);
+  assert.equal(state.packet.goal.yaw,.42);
+  assert.equal(state.packet.hands,hands);
+  assert.equal(ui.shortcuts.dataset.active,'laugh');
+  assert.match(ui.shortcutStatus.textContent,/웃는 중/);
+  key('keydown','KeyC');
+  frames();
+  assert.equal(ui.shortcuts.dataset.active,'talk');
+  assert.match(ui.shortcutStatus.textContent,/입 모양/);
+  assert.ok(!state.packet.goal.joy);
+  assert.ok(!JSON.stringify(state.packet).match(/privateCameraData|Key[ZCX]|talk|laugh/));
+  const jaw=state.packet.goal.jaw;
+  tick();
+  assert.notEqual(state.packet.goal.jaw,jaw);
+  key('keyup','KeyC');
+  frames();
+  assert.equal(state.packet.goal.joy,1);
+  key('keydown','KeyX');
+  key('keyup','KeyX');
+  frames();
+  assert.equal(happy['aria-pressed'],true);
+  assert.equal(ui.shortcuts.dataset.active,'happy');
+  assert.equal(state.packet.goal.smile,.72);
+  assert.equal(state.packet.goal.jaw,.19);
+  key('keyup','KeyZ');
+  key('keydown','KeyC');
+  frames();
+  ui.reset.onclick();
+  frames();
+  assert.equal(state.packet.goal.jaw,.19);
+  assert.equal(ui.shortcuts.dataset.active,'happy');
+});
 
 test('Unsupported APIs hide only their own controls while the attention pose still works',async()=>{
   const {ui,tab,state,tick}=await studio(['media','fullscreen','recorder']);

@@ -23,12 +23,22 @@ export class HandTracker {
     const tracks=this.tracks.map(t=>t && now-t.time<=410 ? t:null);
     const [a,b]=hands.filter(h=>h && [h.x,h.y,h.angle].every(Number.isFinite));
     if(!a)return [null,null];
-    const singleGuided=!b && wrists?.some(visible);
+    const singleUnguided=!b&&!wrists?.some(visible);
+    // The pose model runs independently and can still describe the previous
+    // frame. During a crossing those old wrists may coincide with the wrong
+    // palms. Prefer motion and handedness until fresh joints arrive.
+    const lagged=tracks.some((t,i)=>{
+      const w=wrists?.[i];
+      if(!t || !visible(w) || now-t.time>155)return false;
+      const dt=now-t.time;
+      return Math.hypot(t.vx,t.vy)*dt>.15 &&
+        (w.age>=dt*.75 || Math.hypot(w.x-t.x,w.y-t.y)<.065);
+    });
     const profile=hand=>{
-      const hints=[support(hand,wrists?.[0]),support(hand,wrists?.[1])];
+      const hints=lagged?[0,0]:[support(hand,wrists?.[0]),support(hand,wrists?.[1])];
       const distance=tracks.map(t=>{
         if(!t)return Infinity;
-        const dt=Math.min(90,now-t.time);
+        const dt=Math.min(130,now-t.time);
         return Math.hypot(hand.x-t.x-t.vx*dt,hand.y-t.y-t.vy*dt);
       });
       // Keep the motion prediction through a brief pose swap. A wrist that
@@ -49,10 +59,14 @@ export class HandTracker {
           // A single fast-moving hand can pass the other wrist. Confirm
           // that association across samples before activating the idle arm.
           const active=tracks[1-i];
-          if(singleGuided && active && now-active.time<145 && active.conflicts<2)return Infinity;
+          if(!b && active && now-active.time<145 && active.conflicts<2){
+            const jump=Math.hypot(hand.x-active.x,hand.y-active.y);
+            if(!singleUnguided || jump<1.75 || hand.side!==side || hand.confidence<.85)return Infinity;
+          }
           return .55+.25*Math.min(2,Math.max(0,-hand.x*side))+1.15*label-guide*hints[i];
         }
-        const weight=Math.min(.29,.025+distance[i]);
+        if(singleUnguided && !tracks[1-i] && t.conflicts>=2 && label>.7)return Infinity;
+        const weight=Math.max(Math.min(.29,.025+distance[i]),Math.min(.68,t.uncertainty*1.4));
         return Math.min(2.2,distance[i])+weight*label+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
       });
       return {hand,hints,delta:cost[0]-cost[1]};
@@ -72,8 +86,17 @@ export class HandTracker {
       const decay=Math.exp(-dt/36);
       const velocity=key=>dt>0&&dt<200 ?
         decay*t['v'+key]+(1-decay)*Math.max(-.012,Math.min(.012,(h[key]-t[key])/dt)) : 0;
-      const conflicts=hints[1-i]-hints[i]>.48 ? (t?.conflicts??0)+1 : 0;
-      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,vx:velocity('x'),vy:velocity('y'),time:now,conflicts};
+      // An actual change of hands with no pose estimate needs repeated
+      // evidence after a jump, not one flipped label during a wave.
+      const opposite=i?-1:1;
+      const replacement=singleUnguided && t && h.side===opposite && h.confidence>.85 &&
+        (t.conflicts || (h.x*opposite>.2 && Math.hypot(h.x-t.x,h.y-t.y)>.55));
+      const conflicts=hints[1-i]-hints[i]>.48 || replacement ? (t?.conflicts??0)+1 : 0;
+      const vx=velocity('x'),vy=velocity('y');
+      // A fast reversal makes a linear forecast less trustworthy, even if
+      // it happens to land exactly on the other hand.
+      const uncertainty=dt>0&&dt<200 ? Math.hypot(vx-t.vx,vy-t.vy)*dt : 0;
+      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,vx,vy,time:now,conflicts,uncertainty};
       return h;
     });
   }

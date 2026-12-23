@@ -80,19 +80,40 @@ function withElbow(hand,arm,reference,aspect){
     elbowX:elbow.x,elbowY:elbow.y,elbowConfidence:weight};
 }
 
-function coarseHand(arm,i,ref,aspect,last,now){
+// In a heavy overlap the body model can report the same forearm twice.
+// Wrists alone can legitimately touch, so require matching elbows as well.
+function copiedForearm(arms,ref,aspect){
+  const [a,b]=arms;
+  if(!a?.wrist||!b?.wrist||!a.elbow||!b.elbow ||
+     distance(a.wrist,b.wrist,aspect)>.08*ref.width ||
+     distance(a.elbow,b.elbow,aspect)>.08*ref.width)return -1;
+  const score=arm=>arm.shoulder ? Math.min(arm.wrist.confidence,arm.elbow.confidence)/
+    (1+distance(arm.elbow,arm.shoulder,aspect)/ref.width) : 0;
+  return score(a)>=score(b)?1:0;
+}
+
+function coarseHand(arm,i,ref,aspect,last,now,bodyTime){
   const {wrist,elbow,tip}=arm;
   const pos=relative(wrist,ref,aspect);
   if(wrist.confidence<.55||wrist.x<0||wrist.x>1||wrist.y<0||wrist.y>1)return null;
   // Hold only the finger articulation when hand detection disappears.
   // The wrist continues moving with the forearm during that interval.
   const prior=last&&now-last.time<300?last.hand:null;
-  if(!prior&&(!arm.shoulder||!elbow))return null;
+  const towardTip=tip&&distance(tip,wrist,aspect)>.09*ref.width;
+  // Do not rewind a tracked wrist to an older pose while the hand is hidden.
+  if(prior && bodyTime<=last.time && Math.hypot(pos.x-prior.x,pos.y-prior.y)>.18)return null;
+  if(!prior){
+    if(!arm.shoulder||!elbow)return null;
+    const upper=distance(arm.shoulder,elbow,aspect)/ref.width;
+    const lower=distance(elbow,wrist,aspect)/ref.width;
+    if(upper<.08 || upper>3.6 || lower>3.6 || (lower<.08&&!towardTip))return null;
+  }
   let angle=prior?.angle;
-  if(angle==null){
-    const towardTip=tip&&distance(tip,wrist,aspect)>.09*ref.width;
+  // Keep the finger shape briefly, but provide a fresh direction for
+  // the wrist. The display filter blends from the last confirmed palm.
+  if(towardTip||elbow){
     const a=towardTip?tip:wrist,b=towardTip?wrist:elbow;
-    angle=Math.atan2((b.x-a.x)*aspect,b.y-a.y);
+    if(towardTip||distance(a,b,aspect)>.08*ref.width)angle=Math.atan2((b.x-a.x)*aspect,b.y-a.y);
   }
   const side=i?1:-1;
   const relaxed={style:'together',extended:[.65,.85,.86,.78,.72],spread:.16,
@@ -289,8 +310,9 @@ export class Detector {
     }
     const shoulders=this.fitBody(arms,ref,aspect,timestamp);
     this.lastView=timestamp;
-    const wrists=arms.map(arm=>arm?.wrist?{
-      ...relative(arm.wrist,ref,aspect),confidence:arm.wrist.confidence}:null);
+    const duplicate=copiedForearm(arms,ref,aspect);
+    const wrists=arms.map((arm,i)=>i!==duplicate&&arm?.wrist?{
+      ...relative(arm.wrist,ref,aspect),confidence:arm.wrist.confidence,age:timestamp-this.lastBody}:null);
     const pointsByHand=new Map();
     const candidates=(hands?.landmarks??[]).map((points,i)=>{
       if (points?.length!==21) return null;
@@ -303,7 +325,14 @@ export class Detector {
         side:label?.categoryName==='Left'?-1:1,confidence:label?confidence:.5};
       pointsByHand.set(hand,points.map(p=>({x:p.x,y:p.y})));
       return hand;
-    });
+    }).filter(Boolean);
+    // Two near-identical landmark sets can be detections of one palm.
+    // Compare every finger, so touching wrists or crossed arms stay distinct.
+    const [a,b]=candidates;
+    if(a&&b && pointsByHand.get(a).every((p,j)=>
+      distance(p,pointsByHand.get(b)[j],aspect)<.04*ref.width)){
+      candidates.splice(a.confidence>=b.confidence?1:0,1);
+    }
     const pair=this.tracker.match(candidates,timestamp,wrists);
     const nodes={aspect,mount:this.mount,face:reference||null,reference:ref,arms,poseAvailable:!!(this.poseModel||this.parallelPose),
       hands:pair.map(hand=>pointsByHand.get(hand)??null)};
@@ -313,7 +342,7 @@ export class Detector {
         // A crossing can briefly produce two pose wrists for the same hand.
         const other=pair[1-i];
         if(other&&Math.hypot(other.x-wrists[i].x,other.y-wrists[i].y)<.28)return null;
-        hand=coarseHand(arms[i],i,ref,aspect,this.lastFingers[i],timestamp);
+        hand=coarseHand(arms[i],i,ref,aspect,this.lastFingers[i],timestamp,this.lastBody);
       }
       const value=withElbow(hand,arms[i],ref,aspect);
       if(!value)return null;

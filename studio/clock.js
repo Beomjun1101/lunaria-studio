@@ -63,6 +63,7 @@ function wrist(a,b,t){
   const delta=b.angle-a.angle;
   value.angle=a.angle+t*Math.atan2(Math.sin(delta),Math.cos(delta));
   value.extended=a.extended.map((s,i)=>mix(s,b.extended[i],t));
+  if(a.splay&&b.splay)value.splay=a.splay.map((s,i)=>mix(s,b.splay[i],t));
   return value;
 }
 
@@ -75,6 +76,9 @@ function validHand(hand){
     && ['x','y','angle','spread','facing'].every(k=>number(hand[k]))
     && !('worldX' in hand) && !('worldY' in hand)
     && ['size','confidence'].every(k=>hand[k]==null||number(hand[k]))
+    && (hand.orientation===undefined||number(hand.orientation)&&hand.orientation>=0&&hand.orientation<=1)
+    && (hand.splay===undefined||Array.isArray(hand.splay)&&hand.splay.length===5&&
+      hand.splay.every(n=>number(n)&&Math.abs(n)<=1))
     && Array.isArray(hand.extended)&&hand.extended.length===5
     && hand.extended.every(n=>number(n)&&n>=0&&n<=1);
 }

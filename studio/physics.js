@@ -50,6 +50,7 @@ export function express(pose, style) {
 // camera pose so a transition never holds back a blink or syllable.
 export class ExpressionMixer {
   layers=['happy','surprise','wink'].map(style=>({style,weight:0,velocity:0}));
+  actions=['laugh','talk'].map(style=>({style,weight:0,velocity:0,time:0}));
 
   joy=0;
   lift=0;
@@ -86,12 +87,30 @@ export class ExpressionMixer {
     return pose;
   }
 
-  sample(pose,selected,dt){
+  actionPose(style,t,pose){
+    const cycle=2*Math.PI;
+    if(style==='talk'){
+      // Uneven syllables with a slower change in vowel shape.
+      const phase=cycle*3.35*t+.52*Math.sin(7*t);
+      const open=.5-.5*Math.cos(phase);
+      return {jaw:.026+open*(.54+.13*Math.sin(8*t)+.08*Math.cos(13*t)),
+        round:(.29+.28*Math.sin(9*t))*(.45+.55*open),frown:0};
+    }
+    const phase=cycle*2.8*t+.32*Math.sin(5*t);
+    const pulse=.5+.5*Math.sin(phase);
+    const bounce=.5+.5*Math.sin(phase-.65);
+    return {joy:1,smile:1,round:0,wide:0,frown:0,jaw:.52+.31*pulse,
+      closedL:1,closedR:1,browL:.25,browR:.25,
+      pitch:clamp(pose.pitch-.11+.085*bounce,-1,1),
+      y:clamp(pose.y-.045*bounce,-1,1),
+      shoulderLift:clamp((pose.shoulderLift||0)-.044-.055*bounce,-.4,.4)};
+  }
+
+  sample(pose,selected,dt,action=''){
     const seconds=Number.isFinite(dt)?clamp(dt,0,1):0;
     const rate=26,decay=Math.exp(-rate*seconds);
-    const result={...pose};
-    for(const layer of this.layers){
-      const target=selected===layer.style?1:0;
+    function advance(layer,mode){
+      const target=mode===layer.style?1:0;
       // Exact critically damped step. Keep both weight and velocity through
       // interruptions, including a switch back to the live expression.
       if(seconds){
@@ -104,11 +123,28 @@ export class ExpressionMixer {
           layer.velocity=0;
         }
       }
-      if(!layer.weight)continue;
+      return layer.weight;
+    }
+    const result={...pose};
+    for(const layer of this.layers){
+      if(!advance(layer,selected))continue;
       const styled=express(pose,layer.style);
       for(const key of channels){
         if(styled[key]===pose[key])continue;
         result[key]=layer.weight===1?styled[key]:result[key]+(styled[key]-pose[key])*layer.weight;
+      }
+    }
+    // Keep evaluating the live pose and selected preset under a held key.
+    // Both actions blend from that same base during a direct Z/C switch.
+    let base;
+    for(const layer of this.actions){
+      const weight=advance(layer,action);
+      if(!weight){layer.time=0;continue;}
+      base??={...result};
+      layer.time+=seconds;
+      const target=this.actionPose(layer.style,layer.time,base);
+      for(const [key,value] of Object.entries(target)){
+        result[key]=weight===1?value:(result[key]??0)+(value-(base[key]??0))*weight;
       }
     }
     return result;
@@ -289,8 +325,18 @@ export class Rig {
     this.neckRoll=this.chestLean*.33+this.shoulderTilt;
     this.shoulderBreath=1.9*Math.sin(time*1.92)*settings.breath/60;
     const damping = .53 + settings.damping * .012;
+    // The camera measures from the midpoint of the eyes. For a face
+    // touch follow that same projected landmark through head turns. Blend
+    // back to the shirt's fit when the wrist moves down or out to the side.
+    const eyeL=this.crown(545,714),eyeR=this.crown(856,714);
     for (let i=0;i<2;i++) {
-      this.arms[i].step(hands[i],dt,settings,this.origin);
+      const h=hands[i];
+      const contact=h?.confidence!=null?ease((1.35-Math.hypot(h.x,h.y))/.55):0;
+      const origin=contact?{
+        x:lerp(this.origin.x,(eyeL.x+eyeR.x)*.5,contact),
+        y:lerp(this.origin.y,(eyeL.y+eyeR.y)*.5+77,contact)
+      }:this.origin;
+      this.arms[i].step(h,dt,settings,origin);
       this.arms[i].joints(this.frame(i?860:247,812));
       this.bodice[i].update(this.frame(i?675:429,908),dt,damping,settings.elastic/62);
     }
@@ -382,13 +428,17 @@ export class Rig {
     const gain=this.settings.sway/72*this.settings.front/80;
     const amount=.92*Math.tanh(gain/.92);
     const tip=strand.offset(v,amount);
+    // Relax the S-shaped locks toward the long back layer. The root
+    // stays pinned, with a shallow bend around the cheek and at the tip.
+    const curve=-36*ease(v/.22)+68*ease((v-.22)/.36)
+      -95*ease((v-.63)/.24)+36*ease((v-.9)/.1);
     const x=(u-(i?.24:.76))*(i?207:220);
     // A long lock has a wide silhouette. Smooth the rotation over several
     // links so inner and outer edges both advance through tight bends.
     const tangent=(strand.angle(v-.17)+2*strand.angle(v)+strand.angle(v+.17))/4;
-    const lean=lerp(-this.roll,.29*Math.tanh(tangent*amount*2.1),ease(v*1.55));
+    const lean=lerp(-this.roll,.16*Math.tanh(tangent*amount*2.1),ease(v*1.55));
     return {
-      x:root.x+x*Math.cos(lean)+tip.x+side*11*Math.sin(v*4.6)-this.yaw*29*v+side*9*v,
+      x:root.x+x*Math.cos(lean)+side*curve+tip.x+side*11*Math.sin(v*4.6)-this.yaw*29*v+side*9*v,
       y:root.y+644*v+tip.y*.84-x*Math.sin(lean)
     };
   }

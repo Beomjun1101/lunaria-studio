@@ -37,8 +37,18 @@ export function normalize(raw, center, mount='front', profile) {
 
 const channels = Object.keys(rest);
 const head = new Set(['x','y','yaw','pitch','roll']);
-const fast = new Set(['closedL','closedR','jaw']);
+const eyelids = new Set(['closedL','closedR']);
 const emptyHands = [null,null];
+
+// Smooth small tracking errors in detector units, before the calibrated
+// gain can magnify them. A lip closure or a clear syllable passes at once.
+function trackJaw(previous,target,elapsed,gain=2.15){
+  if(!target || (!previous && target<.025))return 0;
+  if(elapsed>340)return target;
+  const movement=ease((Math.abs(target-previous)/gain-.02)/.045);
+  const smoothing=Math.min(.34,1-Math.exp(-elapsed/96));
+  return lerp(previous,target,lerp(smoothing,1,movement));
+}
 
 function medians(samples,keys){
   const result={};
@@ -137,6 +147,55 @@ function leadMs(age,period,speed){
   return linear+tail*(1-Math.exp((linear-age)/tail));
 }
 
+// A hand sample may be painted several times. Count changes in the
+// detector clock so a single misread cannot turn into a confirmed gesture.
+class HandSamples {
+  time=-Infinity;
+  shape='';
+  update(hand,time){
+    const prior=this.last,dt=time-this.time;
+    if(!hand?.splay)return hand;
+    if(hand.poseOnly){
+      if(!prior||dt>=300)return hand;
+      const out={...hand};
+      for(const k of ['style','facing','spread','extended','splay'])out[k]=prior[k];
+      const blend=ease((dt-60)/210);
+      const turn=Math.atan2(Math.sin(hand.angle-prior.angle),Math.cos(hand.angle-prior.angle));
+      out.angle=prior.angle+turn*blend;
+      out.orientation=lerp(prior.orientation??1,1,blend);
+      return out;
+    }
+    const side=Math.abs(hand.facing)>.21?Math.sign(hand.facing):this.side??0;
+    const shape=side+hand.style;
+    const out={...hand};
+    if(prior&&dt<200){
+      const d=Math.hypot(hand.x-prior.x,hand.y-prior.y);
+      const response=lerp(1-Math.exp(-dt/95),1,ease((d-.008)/.038));
+      out.x=lerp(prior.x,hand.x,response);
+      out.y=lerp(prior.y,hand.y,response);
+      if(shape!==this.shape&&this.candidate!==shape){
+        // Preserve the new wrist and elbow even on a doubtful finger read.
+        for(const k of ['style','facing','spread','extended','splay'])out[k]=prior[k];
+        if(hand.style==='thumb'||prior.style==='thumb')out.angle=prior.angle;
+      }else{
+        this.shape=shape;
+        this.side=side;
+      }
+      const turn=Math.atan2(Math.sin(out.angle-prior.angle),Math.cos(out.angle-prior.angle));
+      const alpha=lerp(1-Math.exp(-dt/85),1,ease((Math.abs(turn)-.025)/.105));
+      out.angle=prior.angle+turn*alpha*(hand.orientation??1);
+      out.angle=Math.atan2(Math.sin(out.angle),Math.cos(out.angle));
+    }else{
+      this.shape=shape;
+      this.side=side;
+    }
+    this.last=out;
+    this.time=time;
+    this.candidate=shape;
+    return out;
+  }
+}
+
 // The camera, detector and renderer run at different rates. Store measurements
 // at capture time, and sample them at render time, even if the feed stalls.
 export class TrackingFilter {
@@ -173,8 +232,10 @@ export class TrackingFilter {
   velocity = {};
   hands = emptyHands;
   handVelocity = [];
+  handSamples = [new HandSamples(),new HandSamples()];
   period = interval;
   delay = 0;
+  jawHold = 150;
   blinkUntil = {closedL:-Infinity,closedR:-Infinity};
 
   push(raw, time, arrival=time) {
@@ -194,7 +255,7 @@ export class TrackingFilter {
     // Preserve a consistent capture clock through worker scheduling jitter.
     this.delay=dt>175?delay:lerp(this.delay,delay,.1);
     this.period=dt>175?interval:clamp(Math.max(dt,this.period*.95),interval,130);
-    const hands=raw?.hands || emptyHands;
+    const hands=(raw?.hands || emptyHands).map((h,i)=>this.handSamples[i].update(h,time));
     this.handVelocity=hands.map((hand,i)=>{
       const prev=this.hands[i];
       if (!hand || !prev || dt>160 || !!hand.poseOnly!==!!prev.poseOnly) return null;
@@ -230,6 +291,11 @@ export class TrackingFilter {
       if(target[key]>=.81)this.blinkUntil[key]=this.received+44;
     }
     const elapsed=time-this.lastFace;
+    // At 8 Hz two samples can be 250 ms apart after a dropped inference.
+    // Hold through one missed result plus scheduling jitter, then relax if
+    // the face really disappears. Never extend this on an occluded frame.
+    const cadence=Math.max(this.period,elapsed<480?Math.min(elapsed,130):interval);
+    this.jawHold=clamp(2*cadence+Math.min(delay,60),150,310);
     const recovering=!first && elapsed>135;
     const previous=recovering ? this.read(time) || rest : this.pose;
     const seconds=(first || recovering ? interval : elapsed)/1000;
@@ -238,11 +304,15 @@ export class TrackingFilter {
         this.pose[key]=target[key];
         continue;
       }
+      if(key==='jaw'){
+        this.pose.jaw=trackJaw(this.pose.jaw,target.jaw,elapsed,this.profile?.jawGain);
+        continue;
+      }
       const offset=target[key]-previous[key];
       const movement=ease(Math.abs(offset)/.16);
-      // Filter small deviations more heavily, but keep blinks and speech fast.
-      const rate=fast.has(key) ? lerp(37,130,movement) : lerp(16,84,movement);
-      const speedLimit=head.has(key) ? 8 : (fast.has(key) && !recovering ? 60 : 22);
+      // Filter small deviations more heavily, but keep blinks fast.
+      const rate=eyelids.has(key) ? lerp(37,130,movement) : lerp(16,84,movement);
+      const speedLimit=head.has(key) ? 8 : (eyelids.has(key) && !recovering ? 60 : 22);
       const limit=speedLimit*seconds;
       // Carry through only a confirmed continuation. Otherwise a variable
       // sample interval also changes the apparent lag of a slow head turn.
@@ -271,7 +341,8 @@ export class TrackingFilter {
     const faceAge=time-this.lastFace-Math.max(0,(this.faceDelay||0)-18);
     const result={};
     for (const key of channels) {
-      const fade=fast.has(key) ? ease((age-90)/168) : ease((age-140)/340);
+      const fade=key==='jaw' ? ease((age-this.jawHold)/70) :
+        eyelids.has(key) ? ease((age-90)/168) : ease((age-140)/340);
       const speed=head.has(key)?(this.velocity[key]||0)/1000:0;
       const prediction=speed?speed*leadMs(faceAge,this.facePeriod,Math.abs(speed)):0;
       result[key]=time<this.blinkUntil[key]?1:lerp(clamp(this.pose[key]+prediction,-1,1),rest[key],fade);

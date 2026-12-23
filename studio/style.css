@@ -79,6 +79,11 @@ h2 svg{color:#b7abf4}
 #expressions button[aria-pressed=true]{color:#cfbfff;font-weight:600}
 #expressions button[aria-pressed=true] canvas,#scenes button[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent)}
 #expressions button[aria-pressed=true] canvas{background:linear-gradient(160deg,#baa4f4,#746acd)}
+#shortcuts{display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px;margin-top:17px;color:var(--secondary);font-size:12px}
+#shortcuts span{display:inline-flex;align-items:center;gap:6px}
+#shortcuts kbd{display:grid;place-items:center;width:22px;height:22px;font:600 12px monospace;border-radius:6px;border:1px solid #ffffff26;background:#ffffff0a}
+#shortcuts[data-active=laugh] span:first-child kbd,#shortcuts[data-active=happy] span:nth-child(2) kbd,#shortcuts[data-active=talk] span:last-child kbd{background:#c7b3ff;color:#211934}
+#shortcutStatus{text-align:center;margin:7px 0 0}
 .slider{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:14px;color:#dbdbea}
 .slider+.slider{margin-top:clamp(13px,2.2vh,24px)}
 details{margin-top:16px}
