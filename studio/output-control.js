@@ -111,12 +111,27 @@ export function connectOutput($,toast,onChange=()=>{}){
   $('floating').onclick=()=>start(true);
   $('obs').onclick=()=>start(false);
   $('endOutput').onclick=()=>{stop();$('broadcast').close();toast('방송 출력을 끝냈어요.');};
-  $('only').onclick=()=>{
+  function only(sceneName){
+    if(document.body.classList.contains('only'))return;
     scene=$('stage').dataset.scene;
     clean=document.body.classList.contains('clean');
     $('broadcast').close();
     document.body.classList.add('only');
-    $('stage').dataset.scene='green';
+    $('stage').dataset.scene=sceneName;
+  }
+  $('only').onclick=()=>only('green');
+  const quick=$('quickOnly');
+  if(local)quick.title='지원되는 컴퓨터에서는 바탕화면 위에 투명 창으로 열어요.';
+  quick.onclick=async()=>{
+    if(quick.disabled)return;
+    if(!local)return only('night');
+    quick.disabled=true;
+    try{
+      const response=await post('capabilities',{});
+      if(response.ok&&(await response.json()).desktop===true)await start(true);
+      else only('night');
+    }catch{only('night');}
+    finally{quick.disabled=false;}
   };
   function leave(){
     if(!document.body.classList.contains('only'))return;

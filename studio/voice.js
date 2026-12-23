@@ -1,3 +1,5 @@
+import {SpeechMouth} from './speech.js';
+
 export async function createProcessor(context) {
   await context.audioWorklet.addModule(new URL('./pitch-worklet.js',import.meta.url));
   return new AudioWorkletNode(context,'voice-pitch',{channelCount:1,channelCountMode:'explicit',outputChannelCount:[1]});
@@ -27,6 +29,7 @@ export function setupVoice($,toast){
     current.node.parameters.get('robot').value=Number(robot);
   }
   function reset(){
+    current?.mouth?.reset();
     robot=false;
     pitch.value='0';
     apply();
@@ -80,17 +83,20 @@ export function setupVoice($,toast){
       }});
       if(session!==current) return stream.getTracks().forEach(t=>t.stop());
       session.stream=stream;
-      stream.getAudioTracks()[0].onended=()=>{if(current===session)stop('마이크 연결이 끊겼어요.');};
+      session.mic=stream.getAudioTracks()[0];
+      session.mic.onended=()=>{if(current===session)stop('마이크 연결이 끊겼어요.');};
       const node=session.node=await createProcessor(context);
       if(session!==current)return;
       const input=context.createMediaStreamSource(stream);
+      const raw=context.createAnalyser();
+      session.mouth=new SpeechMouth(raw,context.sampleRate);
       const compressor=context.createDynamicsCompressor();
       compressor.threshold.value=-15;
       compressor.ratio.value=3;
       const analyser=context.createAnalyser();
       analyser.fftSize=1024;
       const output=session.output=context.createMediaStreamDestination();
-      input.connect(node).connect(compressor).connect(analyser).connect(output);
+      input.connect(raw).connect(node).connect(compressor).connect(analyser).connect(output);
       audio.srcObject=output.stream;
       apply();
       monitor.disabled=false;
@@ -104,7 +110,7 @@ export function setupVoice($,toast){
         session.frame=requestAnimationFrame(volume);
       }
       volume();
-      update('마이크 연결됨 · 녹화에 음성이 포함돼요.');
+      update('마이크 연결됨 · 말소리에 맞춰 입이 움직여요. 녹화에 음성이 포함돼요.');
       if(audio.setSinkId){
         const devices=await navigator.mediaDevices.enumerateDevices().catch(()=>[]);
         if(session!==current)return;
@@ -121,6 +127,11 @@ export function setupVoice($,toast){
     }
   }
   $('microphone').onclick=$('micToggle').onclick=()=>current?stop():start();
+  function speech(dt){
+    if(!current?.mouth)return null;
+    const {context,mic,mouth}=current;
+    return mouth.read(dt,mic.muted||!mic.enabled||context.state!=='running');
+  }
   reset();
-  return {start,stop,reset,track:()=>current?.output?.stream.getAudioTracks()[0]};
+  return {start,stop,reset,speech,track:()=>current?.output?.stream.getAudioTracks()[0]};
 }

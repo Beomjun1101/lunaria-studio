@@ -28,6 +28,7 @@
         <span></span>
         <button aria-label="화면 중앙으로" title="화면 중앙으로" id="fit"><i data-icon="focus"></i></button>
       </div>
+      <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
     </div>
     <div id="notice" role="status" hidden></div>
@@ -50,6 +51,7 @@
         </div>
         <p class="hint" id="mountHint" hidden>화면을 살짝 뒤로 기울이고 편하게 바라보세요. 처음 잡힌 자세를 기준으로 맞춰요.</p>
         <label class="option"><input type="checkbox" id="studioCloseup">크게 보며 조정하기</label>
+        <span id="speechStatus" hidden></span>
         <p id="rigStatus" class="hint" role="status">Live2D 연결 중…</p>
         <p id="status" role="status">카메라 영상은 이 기기에서만 처리돼요.</p>
         <div id="faceGuide" hidden>
@@ -70,7 +72,16 @@
       </nav>
       <div id="character">
       <section>
-        <h2><i data-icon="smile"></i>표정</h2>
+        <div class="expression-title">
+          <h2><i data-icon="smile"></i>표정</h2>
+          <label for="defaultPose">기본 표정</label>
+          <select id="defaultPose" title="다음에 열 때도 이 표정으로 시작해요" autocomplete="off">
+            <option value="natural">자연</option>
+            <option value="happy" selected>미소</option>
+            <option value="wink">윙크</option>
+            <option value="surprise">놀람</option>
+          </select>
+        </div>
         <div class="choices" id="expressions">
           <button data-pose="natural" aria-pressed="false"><canvas></canvas>자연</button>
           <button data-pose="happy" aria-pressed="true" aria-keyshortcuts="X"><canvas></canvas>미소</button>
@@ -80,9 +91,9 @@
         <div id="shortcuts">
           <span><kbd>Z</kbd>웃기</span>
           <span><kbd>X</kbd>미소</span>
-          <span><kbd>C</kbd>말하기</span>
+          <span><kbd>C</kbd>오른손 인사</span>
         </div>
-        <p class="hint" id="shortcutStatus" role="status">Z와 C는 누르는 동안만 작동해요.</p>
+        <p class="hint" id="shortcutStatus" role="status">Z와 C를 놓으면 원래 표정과 자세로 돌아와요.</p>
       </section>
       <section>
         <h2><i data-icon="motion"></i>움직임</h2>
@@ -108,8 +119,6 @@
             <input type="range" id="earrings" value="75" min="0" max="100"></div>
           <div class="slider"><label for="hairpin">머리핀 보석</label><output for="hairpin"></output>
             <input type="range" id="hairpin" value="65" min="0" max="100"></div>
-          <div class="slider"><label for="dress">진주와 펜던트</label><output for="dress"></output>
-            <input type="range" id="dress" value="70" min="0" max="100"></div>
           <div class="slider"><label for="damping">흔들림 감쇠</label><output for="damping"></output>
             <input type="range" id="damping" value="48" min="0" max="100"></div>
           <div class="slider"><label for="breath">호흡 강도</label><output for="breath"></output>
@@ -154,10 +163,10 @@
       </div>
       <div id="voice" hidden>
         <section>
-          <h2><i data-icon="mic"></i>마이크</h2>
+          <h2><i data-icon="mic"></i>마이크와 입 모양</h2>
           <button class="sub" id="micToggle">마이크 연결</button>
           <meter min="0" max="1" value="0" id="level" aria-label="음량"></meter>
-          <p class="hint" id="audioStatus" role="status">음성은 이 브라우저에서 처리돼요.</p>
+          <p class="hint" id="audioStatus" role="status">마이크를 연결하면 말소리에 맞춰 입이 움직여요. 음성은 이 기기에서 처리돼요.</p>
         </section>
         <section>
           <h2>목소리</h2>

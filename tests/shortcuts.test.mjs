@@ -32,14 +32,36 @@ test('Physical keys work with Korean characters and focused buttons, with newest
   assert.equal(keys.active,'laugh');
   assert.ok(down('KeyC',{key:'ㅊ'}));
   down('KeyZ',{repeat:true});
-  assert.equal(keys.active,'talk');
+  assert.equal(keys.active,'wave');
   up('KeyC',{metaKey:true,isComposing:true});
   assert.equal(keys.active,'laugh');
   down('KeyC');
   up('KeyZ');
-  assert.equal(keys.active,'talk');
+  assert.equal(keys.active,'wave');
   up('KeyC');
   assert.equal(keys.active,'');
+});
+
+test('Changing a slider or checking the close-up option does not block a shortcut',t=>{
+  const k=keyboard(t);
+  for(const type of ['range','checkbox','radio']){
+    const input={closest:()=>true,matches:s=>s.includes('input[type="'+type+'"]')};
+    k.doc.activeElement=input;
+    assert.ok(k.down('KeyZ',{target:input}));
+    assert.equal(k.keys.sample(),'laugh');
+    k.up('KeyZ');
+  }
+});
+
+test('A tap shorter than a frame still reaches the animation exactly once',t=>{
+  const k=keyboard(t);
+  for(const [code,action] of [['KeyZ','laugh'],['KeyC','wave']]){
+    k.down(code);k.up(code);
+    assert.equal(k.keys.sample(),action);
+    assert.equal(k.keys.sample(),'');
+    k.down(code);k.win.emit('blur');
+    assert.equal(k.keys.sample(),'');
+  }
 });
 
 test('X clears all holds and requests a smile once per press',t=>{
@@ -96,7 +118,7 @@ test('Blur, composition, editor focus, tab hiding and explicit clear release hel
     ()=>{doc.emit('compositionstart');doc.emit('compositionend');},
     ()=>{doc.hidden=true;doc.emit('visibilitychange');assert.equal(down('KeyX'),false);doc.hidden=false;}]){
     down('KeyC');
-    assert.equal(keys.active,'talk');
+    assert.equal(keys.active,'wave');
     cancel();
     down('KeyC',{repeat:true});
     assert.equal(keys.active,'');

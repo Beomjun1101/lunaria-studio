@@ -13,6 +13,7 @@ function capture() {
     drawImage(name,x,y,w,h){
       if(typeof name==='string')draws.push({name,x,y,w,h,alpha:this.globalAlpha});
     },
+    createRadialGradient(){return {addColorStop(){}};},
     createLinearGradient(){return {addColorStop(){}};},
     getImageData(){return {data:new Uint8ClampedArray(4)};}
   };
@@ -22,9 +23,9 @@ function capture() {
   globalThis.document={createElement:()=>({getContext:()=>ctx})};
   try {
     const face=makeFace(parts);
-    return pose=>{
+    return (pose,software=false)=>{
       draws.length=0;
-      face.paint({...rest,...pose});
+      face.paint({...rest,...pose},software);
       assert.equal(stack.length,0);
       return draws;
     };
@@ -42,10 +43,23 @@ test('A wink fades the iris continuously and keeps the other eye open',()=>{
     const visible=draws.find(d=>d.name==='irisL')?.alpha??0;
     assert.equal(draws.find(d=>d.name==='irisR').alpha,1);
     assert.ok(visible<=prior && prior-visible<.025);
-    assert.ok(Math.abs(visible+draws.find(d=>d.name==='blink').alpha-1)<1e-10);
+    assert.ok(!draws.some(d=>d.name==='blink'),'The eyelids must use one contour throughout a blink');
     prior=visible;
   }
   assert.equal(prior,0);
+});
+
+test('Laughing hides both irises on hardware and software even while gaze changes',()=>{
+  const paint=capture();
+  for(const software of [true,false]){
+    for(const gazeX of [-1,0,1]){
+      const closed=paint({joy:1,smile:1,closedL:1,closedR:1,jaw:.72,gazeX},software);
+      assert.ok(!closed.some(d=>d.name.startsWith('iris')));
+      assert.ok(closed.some(d=>d.name==='smile'));
+      const open=paint({smile:.72,gazeX},software);
+      assert.equal(open.filter(d=>d.name.startsWith('iris')&&d.alpha===1).length,2);
+    }
+  }
 });
 
 test('Viseme transitions align lip openings without a brightness pulse',()=>{

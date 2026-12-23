@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
+import {Greeting} from '../studio/greeting.js';
 import {Rig,ExpressionMixer,demo,rest,clamp} from '../studio/physics.js';
 
 // Run startup and the animation loop with no capture devices, HTTP or GPU.
@@ -11,7 +12,7 @@ const source=readFileSync(new URL('../studio/app.js',import.meta.url),'utf8')
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const shortcuts=readFileSync(new URL('../studio/shortcuts.js',import.meta.url),'utf8')
   .replace('export function expressionKeys','function expressionKeys');
-async function studio(missing=[]){
+async function studio(missing=[],storage=new Map()){
   const ui={},state={},supports=key=>!missing.includes(key);
   function element(id){
     return {id,children:[],parentElement:{},previousElementSibling:{},dataset:{},
@@ -45,15 +46,15 @@ async function studio(missing=[]){
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
   const events={};
-  const window={addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
+  const window={localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)},addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
     AudioWorkletNode:supports('worklet')?class {}:undefined,
     MediaRecorder:supports('recorder')?class {}:undefined};
   const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
   const nodes={privateCameraData:true};
   const context={
     document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
-    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,ExpressionMixer,demo,rest,clamp,
-    setupVoice(){state.voice=true;return {stop(){},reset(){}};},
+    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
+    setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
     createCamera:(_,update)=>({
@@ -96,13 +97,16 @@ test('Held expressions reach normal avatar output, X restores smile and reset cl
   assert.match(ui.shortcutStatus.textContent,/웃는 중/);
   key('keydown','KeyC');
   frames();
-  assert.equal(ui.shortcuts.dataset.active,'talk');
-  assert.match(ui.shortcutStatus.textContent,/입 모양/);
+  assert.equal(ui.shortcuts.dataset.active,'wave');
+  assert.match(ui.shortcutStatus.textContent,/인사/);
   assert.ok(!state.packet.goal.joy);
-  assert.ok(!JSON.stringify(state.packet).match(/privateCameraData|Key[ZCX]|talk|laugh/));
+  assert.ok(!JSON.stringify(state.packet).match(/privateCameraData|Key[ZCX]|wave|laugh/));
   const jaw=state.packet.goal.jaw;
+  const hand=JSON.stringify(state.packet.hands[1]);
   tick();
-  assert.notEqual(state.packet.goal.jaw,jaw);
+  assert.equal(state.packet.goal.jaw,jaw);
+  assert.ok(state.packet.hands[1]&&!state.packet.hands[0]);
+  assert.notEqual(JSON.stringify(state.packet.hands[1]),hand);
   key('keyup','KeyC');
   frames();
   assert.equal(state.packet.goal.joy,1);
@@ -120,6 +124,39 @@ test('Held expressions reach normal avatar output, X restores smile and reset cl
   frames();
   assert.equal(state.packet.goal.jaw,.19);
   assert.equal(ui.shortcuts.dataset.active,'happy');
+});
+
+test('Saved default survives reload and remains independent of X',async()=>{
+  const storage=new Map([['lunaria.defaultPose','bogus']]);
+  const {ui,key,happy}=await studio([],storage);
+  assert.equal(ui.defaultPose.value,'happy');
+  ui.defaultPose.value='natural';
+  ui.defaultPose.onchange();
+  key('keydown','KeyX');
+  assert.equal(happy['aria-pressed'],true);
+  assert.equal(ui.defaultPose.value,'natural');
+  const again=await studio([],storage);
+  assert.equal(again.natural['aria-pressed'],true);
+});
+
+test('Speech drives the mouth, silence closes it and disconnect restores camera tracking',async()=>{
+  const {state,ui,tick}=await studio();
+  const frames=()=>{for(let i=0;i<18;i++)tick();};
+  state.speech={jaw:.64,round:.33,speaking:true};
+  frames();
+  assert.equal(state.packet.goal.jaw,.64);
+  assert.equal(ui.speechStatus.dataset.active,'true');
+  ui.webcam.onclick();
+  state.live={jaw:.42};
+  state.speech={jaw:0,round:0,speaking:false};
+  frames();
+  assert.equal(ui.speechStatus.dataset.active,'false');
+  assert.equal(state.packet.goal.jaw,0);
+  assert.doesNotMatch(JSON.stringify(state.packet),/speaking|speech|privateCameraData/);
+  state.speech=null;
+  frames();
+  assert.equal(state.packet.goal.jaw,.42);
+  assert.equal(ui.speechStatus.hidden,true);
 });
 
 test('Unsupported APIs hide only their own controls while the attention pose still works',async()=>{

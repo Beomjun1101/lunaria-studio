@@ -1,125 +1,202 @@
-import {clamp, ease, lerp} from './physics.js';
+import {clamp, ease, lerp, eyes} from './physics.js';
 
 // Small lash roots follow the same cubic as the lid at every aperture.
 function cubic(t,a,b,c,d) {
   const u=1-t;
   return a*u*u*u + 3*b*t*u*u + 3*c*t*t*u + d*t*t*t;
 }
-const upperLashes=[[.40,11,8],[.64,10,11],[.78,7,15],[.89,7,17],[.98,8,13]];
-const lowerLashes=[.42,.50,.59,.69];
+// Positions are relative to the iris centre. Both lids share endpoints
+// and approach the same curve on closure, including a laughing crescent.
+function drawEye(ctx, iris, side, pose) {
+  const blink=clamp(side<0?pose.closedL:pose.closedR);
+  const open=(1-blink)*(1+pose.wide*.27-pose.smile*.065);
+  const center=side<0?eyes.left:eyes.right;
+  const brow=side<0?pose.browL:pose.browR;
+  const joy=clamp(pose.joy||0);
+  const crescent=joy*ease((.85-open)/.7);
+  const arc=ease(open);
+  const inner=16-18*open;
+  const outer=10-9*open;
+  const fold=40-67*crescent;
+  const top=fold-87*open;
+  const lower=fold+31*open;
+  const opening=ease(open/.32);
+  const smileLash=ease(joy/.55);
 
-function drawEye(ctx, iris, lash, side, pose) {
-  const blink = clamp(side < 0 ? pose.closedL : pose.closedR);
-  const open = (1 - blink) * (1 + pose.wide * .29 - pose.smile * .11);
-  const center = side < 0 ? 545 : 856;
-  const eyebrow = side < 0 ? pose.browL : pose.browR;
   ctx.save();
-  ctx.translate(center,714);
-  ctx.scale(side,1);
+  ctx.translate(center,eyes.y);
+  ctx.scale(side*1.04,1.06);
   ctx.save();
-  ctx.translate(0, -103 - eyebrow*24 + 6*blink);
-  ctx.rotate(-pose.frown*.2 + eyebrow*.06);
-  ctx.fillStyle='#393455';
+  ctx.translate(0,-78-brow*21+6*blink);
+  ctx.rotate(-pose.frown*.2+brow*.06);
+  ctx.fillStyle='rgba(99,68,87,.62)';
   ctx.beginPath();
-  ctx.moveTo(-94,9);
-  ctx.bezierCurveTo(-61,-21,18,-22,102,0);
-  ctx.bezierCurveTo(12,-9,-36,2,-94,9);
+  ctx.moveTo(-90,9);
+  ctx.bezierCurveTo(-58,-10,-25,-8,22,1);
+  ctx.bezierCurveTo(-25,-2,-45,-6,-90,9);
   ctx.fill();
   ctx.restore();
 
-  const corner = 9 - 16 * open;
-  const inner = 19 - 8 * open;
-  const joy=clamp(pose.joy||0);
-  const crescent=54*joy*ease((.82-open)/.7);
-  const top = 36 - 75 * open - crescent;
-  // The two curves coincide when closed, including their control points.
-  // Fade the entire eye under the closed lash, even for a partial wink.
-  const arc = ease(open);
-  const lowerX1 = lerp(-45,13,arc), lowerX2 = lerp(17,64,arc);
-  const lowerY1 = 36 + 10*open - crescent, lowerY2 = 29 + 10*open + 11*arc - crescent;
-  const opening = ease(open/.32);
-  const lid = () => {
-    ctx.moveTo(-82, inner);
-    ctx.bezierCurveTo(-45,top, 17,top-7, 88,corner);
+  const wash=(x,y,w,h,color)=>{
+    ctx.save();
+    ctx.translate(x,y);
+    ctx.scale(w,h);
+    const tint=ctx.createRadialGradient(0,0,0,0,0,1);
+    tint.addColorStop(0,color);
+    tint.addColorStop(1,'rgba(255,132,164,0)');
+    ctx.fillStyle=tint;
+    ctx.fillRect(-1,-1,2,2);
+    ctx.restore();
   };
+  wash(34,90-10*joy,102,64,'rgba(252,130,151,'+(.18+.09*joy)+')');
+  wash(20,top+5,108,45,'rgba(221,110,144,.24)');
+
+  // Soft, almost level inner corner and a low, rounded outer corner.
+  const lid=()=>{
+    ctx.moveTo(-85,inner);
+    ctx.bezierCurveTo(-57,top-5,37,top-1,84,outer);
+  };
+  const bottomX1=lerp(-57,-78,arc),bottomX2=lerp(37,79,arc);
+  const lowerLid=()=>ctx.bezierCurveTo(bottomX2,lower-1,bottomX1,lower-5,-85,inner);
   ctx.globalAlpha=opening;
-  if (opening > 0) {
+  if(opening>0){
     ctx.save();
     ctx.beginPath();
     lid();
-    ctx.bezierCurveTo(lowerX2,lowerY2,lowerX1,lowerY1,-82,inner);
+    lowerLid();
     ctx.closePath();
     ctx.clip();
-    const white = ctx.createLinearGradient(0,top,0,40);
-    white.addColorStop(0,'#705161');
-    white.addColorStop(.55,'#f7efee');
-    white.addColorStop(1,'#fff9f5');
-    ctx.fillStyle = white;
-    ctx.fillRect(-100,-95,200,160);
-    const eyeX = pose.gazeX * side * 24 - 1;
-    const eyeY = pose.gazeY * 13 - 5;
-    const s = 1 - pose.wide * .12;
-    ctx.translate(eyeX,eyeY);
-    ctx.scale(s*side,s);
-    ctx.drawImage(iris,-65,-62,130,124);
-    ctx.fillStyle = '#15112e';
+    const white=ctx.createLinearGradient(0,top+8,0,40);
+    white.addColorStop(0,'#b9acc5');
+    white.addColorStop(.44,'#eeeaf5');
+    white.addColorStop(1,'#fffafc');
+    ctx.fillStyle=white;
+    ctx.fillRect(-95,-95,190,170);
+    const size=1-.09*pose.wide;
+    ctx.translate(pose.gazeX*side*23-1,pose.gazeY*11);
+    ctx.scale(size*side,size);
     ctx.beginPath();
-    ctx.ellipse(0,0,11,18,0,0,Math.PI*2);
-    ctx.fill();
-    ctx.fillStyle='#fff';
-    for (const [x,y,r] of [[-4,-13,7],[11,-8,2],[-21,11,2.5]]) {
-      ctx.beginPath();
-      ctx.arc(x,y,r,0,Math.PI*2);
-      ctx.fill();
-    }
-    ctx.restore();
-    ctx.strokeStyle='rgba(125,59,52,.75)';
-    ctx.lineWidth=2.3;
+    ctx.ellipse(0,0,53,54,0,0,2*Math.PI);
+    ctx.clip();
+    ctx.drawImage(iris,-55,-56,111,113);
+    const shade=ctx.createLinearGradient(0,-44,0,12);
+    shade.addColorStop(0,'rgba(23,32,72,.5)');
+    shade.addColorStop(.38,'rgba(31,55,100,.21)');
+    shade.addColorStop(.52,'rgba(42,122,184,0)');
+    shade.addColorStop(1,'rgba(174,213,255,.045)');
+    ctx.fillStyle=shade;
+    ctx.fillRect(-54,-54,108,108);
+    const limbal=ctx.createLinearGradient(0,-33,0,37);
+    limbal.addColorStop(0,'rgba(24,26,58,.85)');
+    limbal.addColorStop(.55,'rgba(44,73,119,.48)');
+    limbal.addColorStop(1,'rgba(129,89,123,0)');
+    ctx.strokeStyle=limbal;
+    ctx.lineWidth=5.6;
     ctx.beginPath();
-    ctx.moveTo(-82,inner);
-    ctx.bezierCurveTo(lowerX1,lowerY1,lowerX2,lowerY2,88,corner);
+    ctx.ellipse(0,0,50.4,51.5,0,0,2*Math.PI);
     ctx.stroke();
-    ctx.fillStyle='#673437';
-    for (const t of lowerLashes) {
-      const x = cubic(t,-82,lowerX1,lowerX2,88);
-      const y = cubic(t,inner,lowerY1,lowerY2,corner);
+    ctx.fillStyle='rgba(255,255,255,.95)';
+    ctx.beginPath();
+    ctx.moveTo(-6,-33);
+    ctx.quadraticCurveTo(0,-36,6,-33);
+    ctx.lineTo(0,-26);
+    ctx.fill();
+    ctx.fillStyle='rgba(39,48,71,.8)';
+    ctx.beginPath();
+    ctx.moveTo(-5,1);
+    ctx.quadraticCurveTo(0,3,5,1);
+    ctx.quadraticCurveTo(3,7,0,7);
+    ctx.quadraticCurveTo(-3,7,-5,1);
+    ctx.fill();
+    ctx.restore();
+
+    // Short lower lash roots, fading out before either corner.
+    const lowerInk=ctx.createLinearGradient(-85,0,84,0);
+    for(const [pos,alpha] of [[0,0],[.23,.05],[.41,.42],[.63,.28],[.74,.04],[1,0]]){
+      lowerInk.addColorStop(pos,'rgba(102,59,82,'+alpha+')');
+    }
+    ctx.strokeStyle=lowerInk;
+    ctx.lineWidth=2.5;
+    ctx.beginPath();
+    ctx.moveTo(84,outer);
+    lowerLid();
+    ctx.stroke();
+    for(const t of [.35,.46,.6]){
+      const x=cubic(t,-85,bottomX1,bottomX2,84);
+      const y=cubic(t,inner,lower-5,lower-1,outer);
+      ctx.fillStyle='rgba(101,68,84,.44)';
       ctx.beginPath();
-      ctx.moveTo(x-2,y-2);
-      ctx.quadraticCurveTo(x+2,y+1,x+6,y+6);
-      ctx.lineTo(x+2,y-2);
+      ctx.moveTo(x-4,y-1);
+      ctx.lineTo(x+1,y+4);
+      ctx.lineTo(x+3,y-1);
       ctx.fill();
     }
+    // A small tapered return under the outer edge of the lash.
+    ctx.globalAlpha=opening*ease((open-.28)/.52);
+    const corner=ctx.createLinearGradient(84,outer,66,outer+45);
+    corner.addColorStop(0,'#221c2e');
+    corner.addColorStop(1,'rgba(120,68,90,0)');
+    ctx.fillStyle=corner;
+    ctx.beginPath();
+    ctx.moveTo(80,outer-1);
+    ctx.quadraticCurveTo(91,outer+21*open,62,outer+43*open);
+    ctx.quadraticCurveTo(94,outer+37*open,100,outer-5);
+    ctx.fill();
   }
-  const smileLash=ease(joy/.55);
-  ctx.globalAlpha=opening+(1-opening)*smileLash;
-  const ink = ctx.createLinearGradient(-80,0,100,0);
-  ink.addColorStop(0,'#643030');
-  ink.addColorStop(.52,'#170f1c');
-  ink.addColorStop(1,'#3e2228');
+
+  ctx.globalAlpha=1;
+  const ink=ctx.createLinearGradient(-85,0,101,0);
+  ink.addColorStop(0,'#614359');
+  ink.addColorStop(.45,'#363349');
+  ink.addColorStop(1,'#201929');
+  const thickness=9+7*smileLash+arc*(17-7*smileLash);
   ctx.fillStyle=ink;
   ctx.beginPath();
   lid();
-  ctx.quadraticCurveTo(105,corner-4,118,corner-24);
-  ctx.quadraticCurveTo(101,corner-15,79,corner-23);
-  ctx.bezierCurveTo(14,top-31,-51,top-24,-82,inner);
+  ctx.quadraticCurveTo(94,outer,106,outer-10-3*blink);
+  ctx.lineTo(99-11*blink,outer-15+10*blink);
+  ctx.bezierCurveTo(41,top-thickness,-54,top-thickness-11,-85,inner);
   ctx.fill();
-  for (const [t,inset,l] of upperLashes) {
-    const x = cubic(t,-82,-45,17,88);
-    const y = cubic(t,inner,top,top-7,corner)-inset;
+  ctx.strokeStyle='#241f30';
+  ctx.lineWidth=2.4;
+  ctx.stroke();
+
+  // A single upward flick and the fine blue sheen on the upper lash.
+  const ridge=cubic(.55,inner,top-5,top-1,outer);
+  ctx.fillStyle='#2a2436';
+  ctx.beginPath();
+  ctx.moveTo(-7,ridge-thickness+11);
+  ctx.quadraticCurveTo(12,ridge-thickness+5,20,ridge-thickness-7);
+  ctx.quadraticCurveTo(19,ridge-thickness+7,8,ridge-thickness+11);
+  ctx.fill();
+  const gleam=ctx.createLinearGradient(-65,0,77,0);
+  gleam.addColorStop(0,'rgba(144,168,212,0)');
+  gleam.addColorStop(.48,'rgba(144,168,212,.49)');
+  gleam.addColorStop(1,'rgba(166,138,192,0)');
+  ctx.fillStyle=gleam;
+  ctx.beginPath();
+  ctx.moveTo(-78,inner-6);
+  ctx.bezierCurveTo(-48,top-thickness-9,40,top-thickness+4,97,outer-13);
+  ctx.bezierCurveTo(34,top-7,-48,top-5,-78,inner-6);
+  ctx.fill();
+  // Keep the lower contour continuous as the iris disappears.
+  ctx.globalAlpha=(1-opening)*(1-smileLash);
+  ctx.fillStyle='#312639';
+  for(const t of [.63,.76,.87]){
+    const x=cubic(t,-85,-57,37,84);
+    const y=cubic(t,inner,top-5,top-1,outer);
     ctx.beginPath();
-    ctx.moveTo(x-7,y);
-    ctx.quadraticCurveTo(x+4,y-4,x+11,y-l-4);
-    ctx.quadraticCurveTo(x+8,y-3,x+3,y+3);
+    ctx.moveTo(x-6,y-4);
+    ctx.quadraticCurveTo(x+7,y,x+13,y+6);
+    ctx.lineTo(x+6,y-6);
     ctx.fill();
   }
-  ctx.globalAlpha = (1-opening)*(1-smileLash);
-  ctx.drawImage(lash,-98,-9,222,66);
-  ctx.globalAlpha = 1;
-  ctx.lineWidth=2;
-  ctx.strokeStyle='rgba(158,72,61,.55)';
+  ctx.globalAlpha=arc;
+  ctx.lineWidth=2.2;
+  ctx.strokeStyle='rgba(158,78,92,.33)';
   ctx.beginPath();
-  ctx.moveTo(-64,inner-28);
-  ctx.bezierCurveTo(-28,top-38,25,top-45,68,corner-35);
+  ctx.moveTo(-79,inner-35);
+  ctx.quadraticCurveTo(-55,top-17,-13,ridge-thickness-5);
   ctx.stroke();
   ctx.restore();
 }
@@ -141,10 +218,12 @@ function drawMouth(ctx, parts, pose) {
   const jaw = clamp(pose.jaw);
   const round = clamp(pose.round * 1.5);
   const smile = clamp(pose.smile);
-  const width = lerp(137 + smile * 53,93,round * .91) * (1-pose.frown*.13);
+  // Small resting lip line, with width opening gradually for vowels.
+  const spread=lerp(63+smile*31,135+smile*48,ease(jaw/.63));
+  const width=lerp(spread,84,round*.91)*(1-pose.frown*.13);
   const gap = jaw*(41 + jaw*69 + round*10);
   ctx.save();
-  ctx.translate(703,927 + jaw * 13);
+  ctx.translate(703,941 + jaw * 11);
   ctx.globalCompositeOperation='lighter';
   const next = shapes.findIndex(([value]) => value >= jaw);
   const [a, first] = shapes[Math.max(0,next-1)];
@@ -154,7 +233,7 @@ function drawMouth(ctx, parts, pose) {
     if (alpha <= 0) return;
     ctx.globalAlpha=alpha;
     const [center,aperture,scale]=lips[name];
-    const h = aperture ? gap/aperture : name==='neutral' ? 54 : 35+135*jaw;
+    const h = aperture ? gap/aperture : name==='neutral' ? 33 : 24+112*jaw;
     const w = width*scale;
     ctx.drawImage(parts[name],-w/2,-h*center,w,h);
   };
@@ -189,16 +268,24 @@ export function makeFace(parts) {
     pixels.data[i+3] = 255*clamp((red-blue+15)/34)*clamp((red-145)/45);
   }
   m.putImageData(pixels,0,0);
-  function paint(pose) {
+  m.globalCompositeOperation='source-in';
+  m.drawImage(parts.head,-380,-490);
+  function paint(pose,software=false) {
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.save();
     ctx.translate(-380,-490);
-    drawEye(ctx,parts.irisL,parts.blink,-1,pose);
-    drawEye(ctx,parts.irisR,parts.blink,1,pose);
+    drawEye(ctx,parts.irisL,-1,pose);
+    drawEye(ctx,parts.irisR,1,pose);
     drawMouth(ctx,parts,pose);
     ctx.restore();
     ctx.globalCompositeOperation='destination-in';
     ctx.drawImage(mask,0,0);
+    // Canvas2D patches overlap by a pixel to cover the seams. Composite
+    // the skin first so that blush and eyelids cannot accumulate there.
+    if(software){
+      ctx.globalCompositeOperation='destination-over';
+      ctx.drawImage(mask,0,0);
+    }
     ctx.globalCompositeOperation='source-over';
     return canvas;
   }

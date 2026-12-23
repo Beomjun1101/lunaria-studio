@@ -4,6 +4,8 @@ export const lerp = (from, to, weight) => from + (to - from) * weight;
 export const ease = x => clamp(x) ** 2 * (3 - 2 * clamp(x));
 
 const defaults={turn:70,breath:60,sway:60,front:80,rear:70,elastic:58,hands:true,earrings:75,hairpin:65,dress:70,jewels:70,damping:48};
+// Shared anchors for the iris artwork, face-contact IK and guide overlay.
+export const eyes={left:545,right:856,y:754};
 export const rest = {
   yaw:0, pitch:0, roll:0, x:0, y:0, gazeX:0, gazeY:0, closedL:0, closedR:0,
   jaw:0, smile:0, round:0, browL:0, browR:0, wide:0, frown:0
@@ -17,18 +19,16 @@ export function demo(time, cursor) {
     return phase < width ? Math.sin(Math.PI * phase / width) ** 1.5 : 0;
   };
   const blink = clamp(1.32 * (pulse(3.93, 2.11, .2) + pulse(7.86, 2.45, .16)));
-  const talk = pulse(9.8, 3.4, 3.6);
   const sway = .67*Math.sin(time*.82) + .24*Math.sin(time*1.35);
   return {
     ...rest,
     yaw: .29 * sway + .065 * Math.sin(time * 1.82) + cursor.x * .64,
-    pitch: .12 * Math.sin(time * 1.26) + cursor.y * .42 + talk * .09 * Math.sin(time * 5),
+    pitch: .12 * Math.sin(time * 1.26) + cursor.y * .42,
     roll: .17 * Math.sin(time * .91) - cursor.x * .24,
     x: .15 * sway, y: .06 * Math.cos(time * 1.15),
     gazeX:cursor.x * .82 - sway * .15, gazeY:cursor.y * .7,
     closedL:blink, closedR:blink, smile:.18 + .32 * pulse(6.2, 1.5, 3.1),
-    jaw: talk * (.34 + .27 * Math.sin(time * 14) + .10 * Math.sin(time * 23)),
-    round:talk * pulse(1.1, .4, .68), browL:.17 * sway, browR:.14 * sway
+    browL:.17 * sway, browR:.14 * sway
   };
 }
 
@@ -46,11 +46,64 @@ export function express(pose, style) {
   }
 }
 
+// Each change contributes a smooth, finite step. Overlapping steps keep
+// their previous velocity on rapid reversals. A common curve for all
+// presets keeps the sum of their weights bounded, even mid-transition.
+class Fade {
+  target=0;
+  changes=[];
+  constructor(duration){this.duration=duration;}
+  sample(active,dt){
+    if(!dt)return this.weight??0;
+    const target=active?1:0;
+    if(target!==this.target){
+      const last=this.changes.at(-1);
+      if(last?.age===0)this.changes.pop();
+      else this.changes.push({age:0,delta:target-this.target});
+      this.target=target;
+    }
+    let weight=target;
+    for(const change of this.changes){
+      change.age+=dt;
+      const t=clamp(change.age/this.duration);
+      // 1 - the integral of 12 t (1-t)^2. Starts and ends at zero speed.
+      weight-=change.delta*(1-t)**3*(1+3*t);
+    }
+    while(this.changes[0]?.age>=this.duration)this.changes.shift();
+    this.weight=clamp(weight);
+    return this.weight;
+  }
+}
+
 // Ease only the preset weights. Re-evaluate every preset on the current
 // camera pose so a transition never holds back a blink or syllable.
 export class ExpressionMixer {
-  layers=['happy','surprise','wink'].map(style=>({style,weight:0,velocity:0}));
-  actions=['laugh','talk'].map(style=>({style,weight:0,velocity:0,time:0}));
+  layers=['happy','surprise','wink'].map(style=>({style,fade:new Fade(.46)}));
+  laughEyes=new Fade(.39);
+  laughSmile=new Fade(.54);
+  laughBody=new Fade(.59);
+  laughTime=0;
+  minLaugh=0;
+  pressed=false;
+  mic=new Fade(.19);
+  lastMouth={jaw:0,round:0};
+
+  speak(pose,speech,dt,tracked=false){
+    const weight=this.mic.sample(!!speech,dt);
+    if(!weight)return pose;
+    if(speech){
+      // Sound supplies the rhythm even with no webcam. Visible lips
+      // refine the vowel without introducing an opening during silence.
+      const jaw=clamp(speech.jaw),round=clamp(speech.round);
+      const visual=tracked?ease(jaw/.28):0;
+      this.lastMouth={
+        jaw:lerp(jaw,pose.jaw,.24*visual),
+        round:lerp(round,pose.round,.62*visual)
+      };
+    }
+    return {...pose,jaw:lerp(pose.jaw,this.lastMouth.jaw,weight),
+      round:lerp(pose.round,this.lastMouth.round,weight)};
+  }
 
   joy=0;
   lift=0;
@@ -70,12 +123,14 @@ export class ExpressionMixer {
     this.lift=follow(this.lift,intensity,.145);
     this.settle=follow(this.settle,this.lift,.32);
     this.shoulders=follow(this.shoulders,this.lift,.19);
-    const joy=enabled?this.joy:0;
+    const joy=this.joy;
     if(joy<.001)return input;
     const pose={...input,joy};
     // A real wink or blink still closes completely. A broad laugh lifts
     // the lower lids, while relaxed smiles keep both irises visible.
-    const squeeze=.48*joy+.38*joy*eyes;
+    const wink=ease((Math.abs(input.closedL-input.closedR)-.12)/.25);
+    const laugh=ease((joy-.56)/.22)*(1-wink);
+    const squeeze=lerp(.48*joy+.38*joy*eyes,1,laugh);
     for(const key of ['closedL','closedR'])pose[key]+=squeeze*(1-pose[key]);
     const room=1-.7*ease(Math.max(Math.abs(input.pitch),Math.abs(input.roll)));
     const pulse=(this.lift-this.settle)*room;
@@ -87,66 +142,69 @@ export class ExpressionMixer {
     return pose;
   }
 
-  actionPose(style,t,pose){
-    const cycle=2*Math.PI;
-    if(style==='talk'){
-      // Uneven syllables with a slower change in vowel shape.
-      const phase=cycle*3.35*t+.52*Math.sin(7*t);
-      const open=.5-.5*Math.cos(phase);
-      return {jaw:.026+open*(.54+.13*Math.sin(8*t)+.08*Math.cos(13*t)),
-        round:(.29+.28*Math.sin(9*t))*(.45+.55*open),frown:0};
-    }
-    const phase=cycle*2.8*t+.32*Math.sin(5*t);
-    const pulse=.5+.5*Math.sin(phase);
-    const bounce=.5+.5*Math.sin(phase-.65);
-    return {joy:1,smile:1,round:0,wide:0,frown:0,jaw:.52+.31*pulse,
-      closedL:1,closedR:1,browL:.25,browR:.25,
-      pitch:clamp(pose.pitch-.11+.085*bounce,-1,1),
-      y:clamp(pose.y-.045*bounce,-1,1),
-      shoulderLift:clamp((pose.shoulderLift||0)-.044-.055*bounce,-.4,.4)};
-  }
-
-  sample(pose,selected,dt,action=''){
+  sample(pose,selected,dt,action='',wave=0){
     const seconds=Number.isFinite(dt)?clamp(dt,0,1):0;
-    const rate=26,decay=Math.exp(-rate*seconds);
-    function advance(layer,mode){
-      const target=mode===layer.style?1:0;
-      // Exact critically damped step. Keep both weight and velocity through
-      // interruptions, including a switch back to the live expression.
-      if(seconds){
-        const error=layer.weight-target;
-        const tangent=layer.velocity+rate*error;
-        layer.weight=target+(error+tangent*seconds)*decay;
-        layer.velocity=(layer.velocity-rate*tangent*seconds)*decay;
-        if(Math.abs(layer.weight-target)<.0001 && Math.abs(layer.velocity)<.003){
-          layer.weight=target;
-          layer.velocity=0;
-        }
-      }
-      return layer.weight;
-    }
     const result={...pose};
     for(const layer of this.layers){
-      if(!advance(layer,selected))continue;
+      const weight=layer.fade.sample(selected===layer.style,seconds);
+      if(!weight)continue;
       const styled=express(pose,layer.style);
       for(const key of channels){
         if(styled[key]===pose[key])continue;
-        result[key]=layer.weight===1?styled[key]:result[key]+(styled[key]-pose[key])*layer.weight;
+        result[key]=weight===1?styled[key]:result[key]+(styled[key]-pose[key])*weight;
       }
     }
-    // Keep evaluating the live pose and selected preset under a held key.
-    // Both actions blend from that same base during a direct Z/C switch.
-    let base;
-    for(const layer of this.actions){
-      const weight=advance(layer,action);
-      if(!weight){layer.time=0;continue;}
-      base??={...result};
-      layer.time+=seconds;
-      const target=this.actionPose(layer.style,layer.time,base);
-      for(const [key,value] of Object.entries(target)){
-        result[key]=weight===1?value:(result[key]??0)+(value-(base[key]??0))*weight;
-      }
+
+    // Follow the arm envelope through its return. A greeting leaves
+    // mouth opening, vowel shape, blinks and gaze under live control.
+    if(wave>0){
+      result.smile=lerp(result.smile,1,.54*wave);
+      result.roll=clamp(result.roll+.13*wave,-1,1);
+      result.pitch=clamp(result.pitch+.055*wave,-1,1);
+      result.browR=lerp(result.browR,.27,wave*.6);
     }
+
+    // Give even a tap time to read as a smile. Eyes reopen first, the
+    // cheeks and lip corners relax next, and the shoulders settle last.
+    const pressed=action==='laugh';
+    if(seconds){
+      if(pressed&&!this.pressed)this.minLaugh=.5;
+      if(action&&!pressed)this.minLaugh=0;
+      this.pressed=pressed;
+    }
+    // Split the frame if a short tap ends part-way through it.
+    const held=pressed?seconds:Math.min(seconds,this.minLaugh);
+    this.minLaugh=Math.max(0,this.minLaugh-seconds);
+    const sample=fade=>{
+      if(held===seconds)return fade.sample(pressed||held>0,seconds);
+      if(held)fade.sample(true,held);
+      return fade.sample(false,seconds-held);
+    };
+    const eyes=sample(this.laughEyes);
+    const smile=sample(this.laughSmile);
+    const body=sample(this.laughBody);
+    if(!body&&!eyes&&!smile){this.laughTime=0;return result;}
+    this.laughTime+=seconds;
+    const t=this.laughTime;
+    const phase=2*Math.PI*2.45*t+.34*Math.sin(5*t);
+    const pulse=.5+.5*Math.sin(phase);
+    const bounce=.5+.5*Math.sin(phase-.69);
+    const blend=(key,value,w)=>{result[key]=w===1?value:lerp(result[key]??0,value,w);};
+    blend('joy',1,smile);
+    blend('smile',1,smile);
+    blend('round',0,smile);
+    blend('wide',0,eyes);
+    blend('frown',0,smile);
+    blend('jaw',.52+.28*pulse,smile);
+    for(const side of ['L','R']){
+      blend('closed'+side,1,eyes);
+      blend('brow'+side,.25,smile);
+    }
+    const room=1-.65*ease(Math.abs(result.roll));
+    result.roll=clamp(result.roll-(.18+.035*Math.sin(3.6*t))*body*room,-1,1);
+    result.pitch=clamp(result.pitch+(-.11+.085*bounce)*body,-1,1);
+    result.y=clamp(result.y-.045*bounce*body,-1,1);
+    result.shoulderLift=clamp((result.shoulderLift||0)-(.044+.055*bounce)*body,-.4,.4);
     return result;
   }
 }
@@ -328,7 +386,7 @@ export class Rig {
     // The camera measures from the midpoint of the eyes. For a face
     // touch follow that same projected landmark through head turns. Blend
     // back to the shirt's fit when the wrist moves down or out to the side.
-    const eyeL=this.crown(545,714),eyeR=this.crown(856,714);
+    const eyeL=this.crown(eyes.left,eyes.y),eyeR=this.crown(eyes.right,eyes.y);
     for (let i=0;i<2;i++) {
       const h=hands[i];
       const contact=h?.confidence!=null?ease((1.35-Math.hypot(h.x,h.y))/.55):0;

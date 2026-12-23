@@ -8,9 +8,7 @@ export const paths = {
   head:'sapphire/head-base', torso:'sapphire/torso-base', hairBack:'sapphire/hair-back',
   lockL:'hair/front-lock-left', lockR:'hair/front-lock-right',
   earL:'wardrobe/earring-left', earR:'wardrobe/earring-right',
-  pearlL:'sapphire/pearls-left', pearlR:'sapphire/pearls-right',
-  jewel:'sapphire/brooch', drop:'sapphire/drop', irisL:'eyes/iris-left', irisR:'eyes/iris-right',
-  blink:'eyes/lashes-closed-left'
+  drop:'sapphire/drop', irisL:'eyes/iris-left', irisR:'eyes/iris-right'
 };
 for (const name of handSprites) paths[name] = 'hands/' + name;
 for (const name of ['neutral','barely-open','parted','ah-medium','ah','smile','o-medium','o']) {
@@ -272,22 +270,8 @@ export function projection(w,h,view,settings){
 
 export async function createModel(canvas) {
   const parts = await loadParts();
-  // Keep the shoulder lace on the body. Both arm segments are drawn as
-  // independent meshes, including in the relaxed position.
-  const torso = document.createElement('canvas');
-  torso.width = 1086;
-  torso.height = 1448;
-  const body = torso.getContext('2d');
-  body.drawImage(parts.torso,0,0,1086,1448);
-  for(const sign of [1,-1]){
-    body.save();
-    if(sign<0){body.translate(1099,0);body.scale(-1,1);}
-    const cut = new Path2D('M115 1115 L205 1095 L228 1095 L243 1087 L250 1070 L279 1055 L295 1070 L323 1072 L347 1060 L364 1120 L340 1210 L249 1448 H85 Z');
-    body.globalCompositeOperation='destination-out';
-    body.fill(cut);
-    body.restore();
-  }
-  parts.torso = torso;
+  // The ivory bodice ends at the cap sleeves. The rig supplies both
+  // arm segments, so the silhouette remains clear during a high wave.
   const face = makeFace(parts);
   parts.face = face.canvas;
   const chain = document.createElement('canvas');
@@ -369,9 +353,8 @@ export async function createModel(canvas) {
       try{frame=driver(rig);}catch{fallback();}
     }
     const head=frame?.head??((u,v)=>rig.head(u,v));
-    face.paint(frame?.pose??rig.pose);
+    face.paint(frame?.pose??rig.pose,!!budget);
     const jewelry = rig.settings.jewels/72;
-    const ornaments = jewelry * rig.settings.dress/70;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
       draw(key,1,1,(u,v) => {
@@ -398,19 +381,8 @@ export async function createModel(canvas) {
     draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
     draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
     for (let i=0; i<2; i++) {
-      const pearlSwing = rig.pearls[i].offset(1,ornaments);
-      draw(i?'pearlR':'pearlL',12,12,(u,v)=>{
-        const t = i ? u : 1-u;
-        const p = rig.torso((i?844:102)+160*u,814+161*v);
-        const free = Math.sin(Math.PI*clamp((t-.09)/.83))*ease(v*2);
-        p.x += pearlSwing.x * free * .68;
-        p.y += (pearlSwing.y*.7 + 2*Math.sin(rig.time*2.3+i)*ornaments)*free;
-        return p;
-      });
       draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
     }
-    dangle('jewel',rig.torso(552,927),rig.pendant.angle()*ornaments*.64,124,160,.125);
-    dangle('drop',rig.torso(552,1343),rig.waist.angle()*ornaments,32,45,.04);
     draw('head',44,40,(u,v)=>head(u*1378,v*1142));
     draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
     let previousEnd;

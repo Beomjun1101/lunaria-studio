@@ -1,6 +1,9 @@
 import {FPS, interval} from './clock.js';
 import {rest, clamp, ease, lerp} from './physics.js';
 
+const yawGain=(yaw,profile)=>(yaw<0?profile?.left:profile?.right)??1.95;
+const guidedTurn=.92;
+
 function angles(raw,center,mount){
   let yaw=raw.yaw-center.yaw,roll=raw.roll-center.roll;
   if(mount==='lap'){
@@ -18,7 +21,7 @@ export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
   const blink = key => raw.eyeMeasured ? clamp(raw[key]) : ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
   const {yaw,roll}=angles(raw,center,mount);
-  const gain=profile?(yaw<0?profile.left:profile.right):1.95;
+  const gain=yawGain(yaw,profile);
   // Close cameras see a larger displacement for the same physical lean.
   const scale=mount==='lap'?clamp(.26/(center.faceWidth||.26),.52,1):1;
   return {
@@ -39,6 +42,15 @@ const channels = Object.keys(rest);
 const head = new Set(['x','y','yaw','pitch','roll']);
 const eyelids = new Set(['closedL','closedR']);
 const emptyHands = [null,null];
+
+// Keep the filter in linear camera space so speed, recovery and the two
+// calibration ranges remain comparable. Emphasize comfortable small turns
+// only after prediction. Blend back into the exact guided pose at ±.92.
+export function displayYaw(yaw){
+  const x=Math.abs(yaw);
+  const gain=.47*ease((x-.018)/.09)*(1-ease(x/guidedTurn));
+  return clamp(yaw*(1+gain),-1,1);
+}
 
 // Smooth small tracking errors in detector units, before the calibrated
 // gain can magnify them. A lip closure or a clear syllable passes at once.
@@ -119,7 +131,7 @@ class Guide {
       const shoulders=medians(this.samples.map(s=>s.shoulders),['height','shift','roll']);
       if(Object.keys(shoulders).length===3)this.shoulders=shoulders;
     }else if(turn){
-      this[step]=clamp(.92/Math.abs(sample.yaw),1.15,3.2);
+      this[step]=clamp(guidedTurn/Math.abs(sample.yaw),1.15,3.2);
     }else if(step==='closed'){
       this.closed=sample.jaw+.012;
       this.neutral=sample.smile+.015;
@@ -299,6 +311,9 @@ export class TrackingFilter {
     const recovering=!first && elapsed>135;
     const previous=recovering ? this.read(time) || rest : this.pose;
     const seconds=(first || recovering ? interval : elapsed)/1000;
+    const yawDelta=first||recovering||profile?null:raw.yaw-this.raw.yaw;
+    const turning=this.yawDelta==null||this.yawDelta*yawDelta>0;
+    const gain=yawGain(target.yaw,this.profile);
     for (const key of channels) {
       if (first) {
         this.pose[key]=target[key];
@@ -309,22 +324,34 @@ export class TrackingFilter {
         continue;
       }
       const offset=target[key]-previous[key];
-      const movement=ease(Math.abs(offset)/.16);
+      const yaw=key==='yaw';
+      // Evaluate small yaw residuals in radians so calibrating one side
+      // more strongly cannot amplify the same amount of detector noise.
+      const movement=yaw?ease((Math.abs(offset)/gain-.009)/.039):ease(Math.abs(offset)/.16);
       // Filter small deviations more heavily, but keep blinks fast.
-      const rate=eyelids.has(key) ? lerp(37,130,movement) : lerp(16,84,movement);
-      const speedLimit=head.has(key) ? 8 : (eyelids.has(key) && !recovering ? 60 : 22);
+      const rate=yaw?lerp(turning?18:9,105,movement):
+        eyelids.has(key) ? lerp(37,130,movement) : lerp(16,84,movement);
+      const speedLimit=head.has(key)?(yaw&&!recovering?10:8):(eyelids.has(key)&&!recovering?60:22);
       const limit=speedLimit*seconds;
       // Carry through only a confirmed continuation. Otherwise a variable
       // sample interval also changes the apparent lag of a slow head turn.
       const travel=(!recovering && this.velocity[key]||0)*seconds;
       const carry=travel*offset>0?clamp(travel,-Math.abs(offset),Math.abs(offset)):0;
-      const change=clamp(lerp(carry,offset,1-Math.exp(-rate*seconds)),-limit,limit);
+      let response=1-Math.exp(-rate*seconds);
+      // At a low camera rate a tiny alternating measurement used to be
+      // extrapolated for another entire frame. Require consistent direction
+      // for small turns, and let deliberate motion respond immediately.
+      if(yaw&&!turning)response=Math.min(response,.27+.73*movement);
+      const change=clamp(lerp(carry,offset,response),-limit,limit);
       this.pose[key]=previous[key]+change;
       if (head.has(key)) {
         const speed=clamp(change/seconds,-3.5,3.5);
         this.velocity[key]=recovering ? 0 : lerp(this.velocity[key]||0,speed,1-Math.exp(-seconds*39));
+        // Limit the lead on the first sample after a stop or reversal.
+        if(yaw&&!turning)this.velocity[key]*=Math.min(.4,.011/seconds)*movement;
       }
     }
+    this.yawDelta=yawDelta;
     this.lastFace=time;
     this.faceReceived=this.received;
     this.faceDelay=this.delay;
@@ -371,6 +398,7 @@ export class TrackingFilter {
     this.center=this.raw;
     this.neutralShoulders=time-this.lastShoulders<165?this.shoulders:null;
     this.velocity={};
+    this.yawDelta=0;
     return true;
   }
 }
@@ -547,6 +575,7 @@ export function createCamera(video, update) {
     if (s.ready && (s.local || s.lastVideo==null || time-s.lastVideo>140)) capture(s,time);
     if (s!==current || (!s.ready && s.mode==='starting')) return null;
     const pose=s.filter.read(time);
+    if(pose)pose.yaw=displayYaw(pose.yaw);
     const mode=pose ? (time-s.filter.faceReceived<480?'live':'arms'):'looking';
     if (s.mode!==mode) {
       s.mode=mode;

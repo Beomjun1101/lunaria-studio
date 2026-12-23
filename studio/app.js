@@ -7,10 +7,12 @@ import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
 import {expressionKeys} from './shortcuts.js';
+import {Greeting} from './greeting.js';
 
 const $ = id=>document.getElementById(id);
 const stage = $('stage'), avatar = $('avatar');
 const icons = {
+  solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
   broadcast:'<rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3m-2-13 5 3-5 3Z"/>',
   mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/>',
   hand:'<path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-12 5l-5-7q0-3 3-2l2 2"/>',
@@ -37,6 +39,7 @@ function icon(name) {
 document.querySelectorAll('[data-icon]').forEach(node=>node.outerHTML=icon(node.dataset.icon));
 const rig = new Rig();
 const mixer = new ExpressionMixer();
+const greeting = new Greeting();
 const view = {zoom:1,x:0,y:0};
 const cursor = {x:0,y:0};
 const settings = {};
@@ -199,6 +202,7 @@ $('mode').onclick = ()=>{
 };
 function shutdown() {
   keys.clear();
+  greeting.reset();
   output.stop();
   stopRecording();
   camera.stop();
@@ -238,6 +242,24 @@ function selectPose(name) {
   selected = name;
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
+const defaultPose=$('defaultPose');
+const preference='lunaria.defaultPose';
+function useDefault(name,save=false){
+  const pose=poses.some(b=>b.dataset.pose===name)?name:'happy';
+  defaultPose.value=pose;
+  selectPose(pose);
+  if(save){
+    try{window.localStorage.setItem(preference,pose);}
+    catch{toast('이 탭에만 기본 표정을 적용했어요.');}
+  }
+}
+let savedPose;
+try{savedPose=window.localStorage.getItem(preference);}catch{}
+useDefault(savedPose);
+defaultPose.onchange=()=>{
+  useDefault(defaultPose.value,true);
+  defaultPose.blur?.();
+};
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
 const keys=expressionKeys(()=>selectPose('happy'));
 function showShortcut(action){
@@ -245,7 +267,7 @@ function showShortcut(action){
   if($('shortcuts').dataset.active===active)return;
   $('shortcuts').dataset.active=active;
   $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · Z를 놓으면 돌아와요.':
-    action==='talk'?'말하는 입 모양 · C를 놓으면 돌아와요.':'Z와 C는 누르는 동안만 작동해요.';
+    action==='wave'?'오른손으로 인사하는 중이에요.':'Z와 C를 놓으면 원래 표정과 자세로 돌아와요.';
 }
 function scene(name) {
   stage.dataset.scene = name;
@@ -267,7 +289,7 @@ $('studioCloseup').onchange=fit;
 $('fit').onclick = $('percent').onclick = fit;
 $('plus').onclick = ()=>zoom(view.zoom+.1);
 $('minus').onclick = ()=>zoom(view.zoom-.1);
-avatar.ondblclick = fit;
+avatar.ondblclick = ()=>{if(!document.body.classList.contains('only'))fit();};
 avatar.onpointerdown = e=>{
   avatar.setPointerCapture(e.pointerId);
   drag = {x:e.clientX,y:e.clientY,ox:view.x,oy:view.y};
@@ -293,7 +315,8 @@ avatar.addEventListener('wheel',e=>{
 $('reset').onclick = ()=>{
   keys.clear();
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
-  selectPose('happy');
+  useDefault('happy',true);
+  greeting.reset();
   selectMount('front');
   setAttention(false);
   $('wideArms').checked=false;
@@ -437,26 +460,39 @@ function renderFrame(now) {
   showGuide();
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
-  const pose = camera.active ? {...(live || rest)} : demo(time,cursor);
+  const speech=voice?.speech(dt);
+  const indicator=$('speechStatus');
+  indicator.hidden=!speech;
+  if(speech&&indicator.dataset.active!==String(speech.speaking)){
+    indicator.dataset.active=String(speech.speaking);
+    indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
+  }
+  const base=camera.active?{...(live||rest)}:demo(time,cursor);
+  if(paused)Object.assign(base,rest);
+  const pose=mixer.speak(base,speech,dt,tracking==='live');
   const expression = settings.emotion/80;
   for (const key of ['closedL','closedR','smile','jaw','round','wide','frown']) {
     pose[key] = clamp(pose[key]*expression);
   }
-  if (paused) Object.assign(pose,rest);
-  const hands=settings.hands && live?.hands || [];
-  const status=settings.attention?'양팔을 내렸어요. 차렷을 다시 누르면 해제돼요.':
+  const action=keys.sample();
+  // A deliberate C greeting can temporarily lift the right arm from
+  // attention. The other arm stays lowered and the setting is preserved.
+  const wave=action==='wave';
+  const acting=settings.attention&&(wave||greeting.weight>0)
+    ? {...settings,hands:true,attention:false}:settings;
+  const hands=greeting.sample(settings.hands&&live?.hands||[],wave,dt,acting);
+  const status=greeting.weight>0?'오른손으로 인사하는 중이에요.':settings.attention?'양팔을 내렸어요. 차렷을 다시 누르면 해제돼요.':
     !camera.active?'차렷을 누르면 양팔을 몸 옆으로 내려요.':
     hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
   const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
     (selected==='natural'||selected==='happy');
-  const action=keys.active;
-  showShortcut(action);
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt,action);
+  showShortcut(action||(greeting.weight>0?'wave':''));
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt,action,greeting.weight);
   delete goal.hands;
   delete goal.nodes;
-  rig.step(goal,dt,time,settings,hands);
-  output.send(goal,time,settings,hands,frameClock.stamp);
+  rig.step(goal,dt,time,acting,hands);
+  output.send(goal,time,acting,hands,frameClock.stamp);
   if(!document.hidden || recording){
     if(model.budget){
       model.budget.update(dt);

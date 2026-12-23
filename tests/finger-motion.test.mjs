@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {measureHand,Arm} from '../studio/hands.js';
 import {TrackingFilter} from '../studio/camera.js';
-import {rest,Rig} from '../studio/physics.js';
+import {rest,Rig,eyes} from '../studio/physics.js';
 import {PoseStream,validFrame,interval} from '../studio/clock.js';
 
 const ref={x:.5,y:.3,width:.2};
@@ -100,7 +100,7 @@ test('Hands framing the chin stay anchored to the eye midpoint through head turn
     const rig=new Rig();
     const hands=[-1,1].map(s=>({...measure('together',0,-s),x:s*.18,y:.69,confidence:.96}));
     for(let i=0;i<55;i++)rig.step({...rest,yaw,roll:yaw*.7},interval/1000,i/32,{breath:0},hands);
-    const a=rig.head(545,714),b=rig.head(856,714);
+    const a=rig.head(eyes.left,eyes.y),b=rig.head(eyes.right,eyes.y);
     for(const [i,h] of hands.entries()){
       const w=rig.arms[i].wrist;
       assert.ok(Math.hypot(w.x-(a.x+b.x)/2-h.x*354,w.y-(a.y+b.y)/2-h.y*354)<4);

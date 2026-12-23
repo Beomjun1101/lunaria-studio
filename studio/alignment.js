@@ -1,5 +1,5 @@
 import {projection} from './render.js';
-import {clamp} from './physics.js';
+import {clamp,eyes as anchors} from './physics.js';
 
 const zero={x:0,y:0};
 const mean=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
@@ -18,7 +18,7 @@ export function jointFrame(nodes,rig,width,height){
   const left=(width-w)/2,top=(height-h)/2;
   const mirror=p=>({x:left+(1-p.x)*w,y:top+p.y*h});
   const center=mirror(nodes.reference);
-  const eyes=[rig.head(545,714),rig.head(856,714)];
+  const eyes=[rig.head(anchors.left,anchors.y),rig.head(anchors.right,anchors.y)];
   const pivot=mean(...eyes);
   const a=nodes.arms?.[0]?.shoulder,b=nodes.arms?.[1]?.shoulder;
   const faceScale=nodes.reference.width*w/354;

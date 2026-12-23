@@ -36,26 +36,48 @@ test('Z eases into a laugh with moving jaw, chin and shoulders while following g
   assert.deepEqual(release.at(-1),live);
 });
 
-test('C varies syllables and vowel shape while keeping the preset and live eye movements',()=>{
+test('C adds a smile and head tilt without producing speech or changing blinks',()=>{
   const mixer=new ExpressionMixer();
-  const held=sample(mixer,'talk',80,pose,'happy').slice(18);
-  assert.ok(range(held,'jaw')>.61);
-  assert.ok(range(held,'round')>.39);
   const live={...pose,jaw:.41,closedL:1,gazeX:-.28};
-  const blink=mixer.sample(live,'happy',dt,'talk');
-  assert.equal(blink.closedL,1);
-  assert.equal(blink.closedR,0);
-  assert.equal(blink.gazeX,live.gazeX);
-  assert.equal(blink.smile,.72);
-  assert.equal(blink.shoulderLift,pose.shoulderLift);
+  for(let i=0;i<60;i++){
+    const frame=mixer.sample(live,'happy',dt,'wave',1);
+    assert.equal(frame.closedL,1);
+    assert.equal(frame.closedR,0);
+    assert.equal(frame.gazeX,live.gazeX);
+    assert.equal(frame.jaw,live.jaw);
+    assert.ok(frame.smile>.52);
+    assert.ok(frame.roll>live.roll);
+  }
   assert.deepEqual(sample(mixer,'',20,live,'happy').at(-1),express(live,'happy'));
+});
+
+test('Even a short Z tap reaches full closure, the eyelids return before the cheeks',()=>{
+  const mixer=new ExpressionMixer();
+  const frames=[pose,...sample(mixer,'laugh',1),...sample(mixer,'',38)];
+  assert.ok(frames.some(p=>p.closedL===1&&p.closedR===1));
+  for(const [i,p] of frames.entries()){
+    assert.equal(p.closedR,p.closedL);
+    if(i)assert.ok(Math.abs(p.closedL-frames[i-1].closedL)<.15);
+  }
+  assert.ok(frames.some(p=>p.closedL===0&&p.smile>.01));
+  assert.deepEqual(frames.at(-1),pose);
+});
+
+test('A sustained broad webcam laugh closes both eyes but speech alone leaves them open',()=>{
+  for(const smile of [0,1]){
+    const mixer=new ExpressionMixer();
+    for(let i=0;i<64;i++){
+      const p=mixer.react({...rest,jaw:.8,smile},dt);
+      if(i>20){assert.equal(p.closedL,p.closedR);assert.equal(p.closedL,smile);}
+    }
+  }
 });
 
 test('Switching held actions preserves the current frame and follows elapsed time',()=>{
   const run=fps=>{
     const mixer=new ExpressionMixer();
     let before;
-    for(const action of ['laugh','talk','laugh','','talk']){
+    for(const action of ['laugh','wave','laugh','','wave']){
       if(before)assert.deepEqual(mixer.sample(pose,'wink',0,action),before);
       for(let i=0;i<fps/8;i++){
         before=mixer.sample(pose,'wink',1/fps,action);

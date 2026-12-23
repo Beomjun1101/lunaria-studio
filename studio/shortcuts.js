@@ -1,13 +1,17 @@
-const styles=new Map([['KeyZ','laugh'],['KeyC','talk']]);
+const styles=new Map([['KeyZ','laugh'],['KeyC','wave']]);
 const fields='input,textarea,select,dialog,[role="dialog"],[role="alertdialog"],[role="textbox"],[role="searchbox"],[role="combobox"]';
 function editing(node){
+  // Native sliders and checkboxes don't accept text. Keep the expression
+  // keys usable immediately after the operator adjusts those controls.
+  if(node?.matches?.('input[type="checkbox"],input[type="range"],input[type="radio"]'))return false;
   return node?.isContentEditable || node?.closest?.(fields);
 }
 
 export function expressionKeys(onSmile){
-  let held=[],smileDown=false,composing=false;
+  let held=[],smileDown=false,composing=false,pending='';
   function clear(){
     held=[];
+    pending='';
     smileDown=false;
   }
   function leave(){
@@ -29,9 +33,13 @@ export function expressionKeys(onSmile){
     if(code==='KeyX'){
       if(smileDown)return;
       held=[];
+      pending='';
       smileDown=true;
       onSmile();
-    }else if(!held.includes(code))held.push(code);
+    }else if(!held.includes(code)){
+      held.push(code);
+      pending=styles.get(code);
+    }
   });
   // Release keys even if focus, modifiers or the input language changed.
   window.addEventListener('keyup',e=>{
@@ -44,5 +52,14 @@ export function expressionKeys(onSmile){
   document.addEventListener('visibilitychange',()=>{if(document.hidden)leave();});
   window.addEventListener('blur',leave);
   window.addEventListener('pagehide',leave);
-  return {get active(){return styles.get(held.at(-1))??'';},clear};
+  return {
+    get active(){return styles.get(held.at(-1))??'';},
+    // A quick tap can begin and end between two 32 fps frames.
+    sample(){
+      const action=pending||this.active;
+      pending='';
+      return action;
+    },
+    clear
+  };
 }
