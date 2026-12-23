@@ -30,3 +30,19 @@ test('Maltese hair and ears stay inside Cubism sampling bounds during head turns
     drawMaltese(visit,rig,head,true);
   }
 });
+
+test('Shoulder-length Maltese hair retains a continuous mesh from crown through curled ends',()=>{
+  const rear=(x,y)=>({x,y});
+  drawMaltese((key,w,h,project)=>{
+    assert.equal(key,'long');
+    for(const u of [0,.5,1]){
+      let prev=project(u,0);
+      for(let row=1;row<=h;row++){
+        const point=project(u,row/h);
+        assert.ok(point.y>prev.y);
+        prev=point;
+      }
+      assert.ok(prev.y>860&&prev.y<920);
+    }
+  },{rear},null,false);
+});

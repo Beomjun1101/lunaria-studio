@@ -12,6 +12,30 @@ export const maltesePaths=Object.fromEntries(
 // Coordinates are local to the face. Both eyelid halves follow the
 // same projection as the cheeks, even at maximum yaw.
 export function makeMaltese(parts){
+  // The long-hair sheet has a face cutout for the original head pose.
+  // Carry the shaded inner strands across that opening on the same mesh
+  // so the lining cannot drift away from the hair as the neck turns.
+  const back=document.createElement('canvas');
+  const source=parts.long;
+  back.width=source.width;
+  back.height=source.height;
+  const hair=back.getContext('2d');
+  hair.save();
+  hair.scale(back.width/760,back.height/1004);
+  hair.beginPath();
+  hair.ellipse(380,327,178,192,0,0,2*Math.PI);
+  hair.clip();
+  hair.drawImage(source,310*back.width/760,498*back.height/1004,
+    140*back.width/760,318*back.height/1004,202,135,356,384);
+  const shade=hair.createLinearGradient(0,270,0,494);
+  shade.addColorStop(0,'rgba(77,48,68,.32)');
+  shade.addColorStop(1,'rgba(77,48,68,.12)');
+  hair.fillStyle=shade;
+  hair.fillRect(202,135,356,384);
+  hair.restore();
+  hair.drawImage(source,0,0);
+  parts.long=back;
+
   const face=document.createElement('canvas');
   face.width=500;
   face.height=540;
@@ -69,7 +93,14 @@ export function makeMaltese(parts){
 
 export function drawMaltese(draw,rig,head,front){
   if(!front){
-    draw('long',30,40,(u,v)=>rig.rear(42+1020*u,24+1190*v));
+    // Preserve the crown and the curls. Shorten the straight middle
+    // section gradually, keeping the ends just below the shoulders.
+    draw('long',32,48,(u,v)=>{
+      const ramp=t=>t<=0?0:t<.12?t*t/.24:t-.06;
+      const drop=510*(ramp(v-.19)-ramp(v-.82));
+      const width=1020-207*ease((v-.30)/.46);
+      return rig.rear(552+(u-.5)*width,24+1190*v-drop);
+    });
     return;
   }
   draw('knit',36,56,(u,v)=>rig.torso(167+770*u,535+1330*v));
