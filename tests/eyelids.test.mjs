@@ -109,3 +109,24 @@ test('Missing faces, collapsed corners and thin profiles never teach a new resti
   const recovered=lids.measure(face(.15,.15),aspect,{},time+64);
   assert.ok(recovered.closedL>.5&&recovered.closedR>.5);
 });
+
+test('A short bilateral blink can lead the contour by one inference without false winks',()=>{
+  const lids=new Eyelids();
+  lids.measure(face(),aspect,open,0);
+  const peak=lids.measure(face(.265,.264),aspect,{closedL:.68,closedR:.63},66);
+  assert.ok(peak.closedL>.95&&peak.closedR>.95);
+  assert.deepEqual(lids.measure(face(),aspect,open,120),open);
+  assert.deepEqual(lids.measure(face(),aspect,{closedL:.12,closedR:.16},164),open);
+  const wink=lids.measure(face(.03,.30),aspect,{closedL:.89,closedR:.12},205);
+  assert.equal(wink.closedR,0);
+  assert.equal(wink.closedL,1);
+});
+
+test('A foreshortened eye follows a corroborated blink in profile',()=>{
+  const lids=new Eyelids();
+  lids.measure(face(),aspect,open,0);
+  const points=face(.02,.02,{yaw:.61});
+  points[263]=points[362];
+  assert.deepEqual(lids.measure(points,aspect,{...shut,yaw:.61},60),shut);
+  assert.deepEqual(lids.measure(points,aspect,{closedL:0,closedR:1,yaw:.61},106),{closedL:0,closedR:1});
+});

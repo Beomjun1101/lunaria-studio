@@ -82,9 +82,26 @@ export class Eyelids {
     const dt=Number.isFinite(timeMs)?Math.max(0,Math.min(120,timeMs-this.last)):0;
     if(Number.isFinite(timeMs))this.last=Math.max(timeMs,this.last);
     const l=aperture(points,aspect,left),r=aperture(points,aspect,right);
-    return {
-      closedL:closure(this.left,l,r,scores?.closedL,dt),
-      closedR:closure(this.right,r,l,scores?.closedR,dt)
-    };
+    let closedL=closure(this.left,l,r,scores?.closedL,dt);
+    let closedR=closure(this.right,r,l,scores?.closedR,dt);
+    // A fast blink often reaches only the closing edge between two
+    // captures. Use bilateral muscle evidence even when the landmarks
+    // lag by one sample. Never turn a one-sided wink into a blink.
+    const leftScore=scores?.closedL-(this.left.floor??0);
+    const rightScore=scores?.closedR-(this.right.floor??0);
+    if(l&&r&&Math.min(leftScore,rightScore)>.32&&Math.abs(scores.yaw??0)<.95){
+      const strength=clamp((Math.min(leftScore,rightScore)-.32)/.30);
+      const measured=Math.min(closedL,closedR);
+      const both=strength*clamp((measured+.12)/.32+strength*.62);
+      closedL=Math.max(closedL,both);
+      closedR=Math.max(closedR,both);
+    }
+    // Near profile, the far eye may be edge-on. Keep it paired with
+    // the visible eye only with independent evidence of closure.
+    if(Math.abs(scores?.yaw)>.47&&Math.min(leftScore,rightScore)>.28){
+      if(!l&&r&&closedR>.7)closedL=closedR;
+      if(!r&&l&&closedL>.7)closedR=closedL;
+    }
+    return {closedL,closedR};
   }
 }

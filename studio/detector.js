@@ -142,7 +142,8 @@ export async function prepare({body=true}={}) {
   const {FaceLandmarker,HandLandmarker,files}=await vision();
   const faceModel = await FaceLandmarker.createFromOptions(files,{
     ...options('face'),numFaces:1,outputFaceBlendshapes:true,
-    outputFacialTransformationMatrixes:true,minTrackingConfidence:.5
+    outputFacialTransformationMatrixes:true,minTrackingConfidence:.41,
+    minFaceDetectionConfidence:.43,minFacePresenceConfidence:.4
   });
   let handModel;
   try {
@@ -268,7 +269,19 @@ export class Detector {
     }
   }
   scan(frame,time){
-    return {face:this.faceModel.detectForVideo(frame,time),hands:this.handModel.detectForVideo(frame,time)};
+    // Always run the face task first. When both hands have been outside
+    // the crop, do not spend every camera frame looking for two palms.
+    const face=this.faceModel.detectForVideo(frame,time);
+    const wristVisible=time-this.lastBody<150&&[15,16].some(index=>{
+      const p=this.body?.[index];
+      return confidence(p)>.48&&p.y>=0&&p.y<=1&&p.x>=0&&p.x<=1;
+    });
+    const wait=wristVisible?42:this.loaded?106:74;
+    if(this.emptyHands>=4&&time-this.lastPalm<wait)return {face,hands:null};
+    const hands=this.handModel.detectForVideo(frame,time);
+    this.lastPalm=time;
+    this.emptyHands=hands?.landmarks?.length?0:(this.emptyHands||0)+1;
+    return {face,hands};
   }
   infer(frame,timestamp,scan) {
     const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
@@ -362,11 +375,13 @@ export class Detector {
     });
     const m=result?.facialTransformationMatrixes?.[0]?.data;
     const categories=result?.faceBlendshapes?.[0]?.categories;
-    if(!reference||!m){
+    const points=result?.faceLandmarks?.[0];
+    const rotation=reference&&faceRotation(points,aspect,m,this.rotation,timestamp);
+    if(!rotation){
       return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
     }
-    const pose=measurePose(reference,guided,m,categories??[]);
-    const points=result.faceLandmarks[0];
+    this.rotation={...rotation,time:timestamp};
+    const pose=measurePose(reference,guided,rotation,categories??[]);
     const blink=this.eyelids.measure(points,aspect,pose,timestamp);
     nodes.eyes=[mean(points[362],points[263]),mean(points[33],points[133])];
     // Palm centres may hide a single eye without losing the face.
@@ -399,14 +414,42 @@ export class Detector {
   }
 }
 
-function measurePose(reference,pair,m,categories) {
+// Use the 3D cheek axis when the transform drops out in a turn. Its
+// depth sign is opposite to camera-space Z. Normalize on the unmirrored
+// image and mirror only once. Raw coordinates never leave the detector.
+function faceRotation(points,aspect,m,last,time){
+  const a=points[454],b=points[234];
+  const dx=a.x-b.x,dy=(a.y-b.y)/aspect,dz=a.z-b.z;
+  const span=Math.hypot(dx,dy);
+  const usable=Number.isFinite(dz)&&span>.032&&dx>.012&&Math.hypot(span,dz)>.055;
+  const recent=last&&time-last.time<380;
+  const geo=usable?-Math.atan2(dz,span):0;
+  if(!m||![0,1,8,9,10].every(k=>Number.isFinite(m[k]))||
+      Math.hypot(m[8],m[10])<.45||Math.hypot(m[0],m[1])<.12){
+    if(!usable)return null;
+    return {yaw:geo,pitch:recent?last.pitch:0,roll:-Math.atan2(dy,dx)};
+  }
+  let yaw=-Math.atan2(m[8],m[10]);
+  const pitch=-Math.atan2(m[9],Math.hypot(m[8],m[10]));
+  let roll=Math.atan2(m[1],m[0]);
+  if(usable&&recent&&Math.abs(dz)>.012){
+    // A single bad matrix may flip or reset while the cheeks keep
+    // turning. Only use the second observation when it is consistent.
+    if(Math.abs(yaw-geo)>.27&&Math.abs(geo-last.yaw)<.22&&Math.abs(yaw-last.yaw)>.3)
+      yaw=geo;
+    const line=-Math.atan2(dy,dx);
+    if(Math.abs(roll-line)>.42&&Math.abs(line-last.roll)<.22)roll=line;
+  }
+  return {yaw,pitch,roll};
+}
+
+function measurePose(reference,pair,rotation,categories) {
   const scores=Object.fromEntries(categories.map(item=>[item.categoryName,item.score]));
   const b=new Proxy(scores,{get:(target,key)=>target[key]??0});
   // MediaPipe uses camera coordinates. Mirror horizontally for the performer's view.
   return {
     hands:pair,
-    yaw:-Math.atan2(m[8],m[10]), pitch:-Math.atan2(m[9],Math.hypot(m[8],m[10])),
-    roll:Math.atan2(m[1],m[0]), x:.5-reference.x, y:reference.y-.42,
+    ...rotation,x:.5-reference.x, y:reference.y-.42,
     gazeX:b.eyeLookInLeft + b.eyeLookOutRight - b.eyeLookOutLeft - b.eyeLookInRight,
     gazeY:b.eyeLookDownLeft + b.eyeLookDownRight - b.eyeLookUpLeft - b.eyeLookUpRight,
     closedL:scores.eyeBlinkLeft, closedR:scores.eyeBlinkRight,

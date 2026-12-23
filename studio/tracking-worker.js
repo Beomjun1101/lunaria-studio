@@ -99,7 +99,8 @@ self.onmessage=async ({data})=>{
       return;
     }
     if(type==='body')return detectBody(frame,time);
-    if(ready && pending===null && time-lastBody>=50){
+    detector.loaded=!!data.loaded;
+    if(ready && pending===null && time-lastBody>=(detector.loaded?95:50)){
       // Send immediately resolved copies before starting synchronous WASM.
       // A slow resize is never on the critical path for face or fingers.
       await Promise.race([sendBody(frame,time),turn()]);

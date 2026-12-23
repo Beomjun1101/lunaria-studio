@@ -637,7 +637,7 @@ function renderFrame(now) {
     indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
   }
   const corrected=blinks.sample(live,now,settings.eyeCorrection&&tracking==='live'&&
-    (!camera.guide||camera.guide.step==='done'));
+    camera.guide?.step!=='eyes');
   const stable=camera.active?continuity.sample(corrected,now-camera.lastFace,now):null;
   const base=camera.active?{...(stable||rest)}:demo(time,cursor);
   if(paused)Object.assign(base,rest);
@@ -647,7 +647,8 @@ function renderFrame(now) {
   eyes.hidden=tracking!=='live'||!live;
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
-    const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR);
+    const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR)+
+      (now-camera.lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;
   }
   // Expression intensity must not prevent the eyelids meeting.

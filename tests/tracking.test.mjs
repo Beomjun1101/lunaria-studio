@@ -425,3 +425,57 @@ test('Sustained worker load reduces inference size without reopening the webcam'
   assert.ok(camera.active);
   camera.stop();
 });
+
+test('A yaw sweep survives missing, non-finite and briefly reset transform matrices',()=>{
+  for(const dir of [-1,1]){
+    const d=new Detector();
+    for(let i=0;i<45;i++){
+      const yaw=dir*.67*Math.sin(i*Math.PI/44),c=Math.cos(yaw),s=Math.sin(yaw);
+      const points=Array.from({length:478},()=>({x:.5,y:.43,z:0}));
+      for(const [j,a] of [[234,-.16],[454,.16],[33,-.092],[133,-.046],[362,.046],[263,.092]]){
+        points[j]={x:.5+c*a,y:.42,z:-s*a};
+      }
+      const data=[c,0,s,0,0,1,0,0,-s,0,c,0,0,0,0,1];
+      if(i===16)data[8]=NaN;
+      if(i===20){data[8]=0;data[10]=1;}
+      const face={faceLandmarks:[points],facialTransformationMatrixes:i%4===3?[]:[{data}]};
+      const pose=d.infer({width:960,height:540},i*32,{face,hands:{}});
+      assert.ok(!pose.occluded&&Math.abs(pose.yaw-yaw)<.001);
+      assert.ok(Number.isFinite(pose.pitch+pose.roll));
+    }
+  }
+});
+
+test('Face inference keeps priority when palms are absent, active hands retain cadence',()=>{
+  let faces=0,hands=0,visible=false;
+  const detector=new Detector({detectForVideo(){faces++;}},{detectForVideo(){
+    hands++;return {landmarks:visible?[[]]:[]};
+  }});
+  detector.loaded=true;
+  for(let n=0;n<32;n++)detector.scan({},n*interval);
+  assert.equal(faces,32);
+  assert.ok(hands>=9&&hands<=13);
+  visible=true;
+  for(let n=32;n<36;n++)detector.scan({},n*interval);
+  const before=hands;
+  for(let n=36;n<46;n++)detector.scan({},n*interval);
+  assert.equal(hands-before,10);
+});
+
+test('A missed blink peak is latched for two display ticks, then fully released',()=>{
+  for(const dt of [32,64,125]){
+    const f=new TrackingFilter();
+    const open={...rest,eyeMeasured:true};
+    f.push(open,0);
+    f.push({...open,closedL:.58,closedR:.65},dt);
+    if(dt<64)f.push(open,2*dt);
+    for(const after of [30,62]){
+      const p=f.read(dt+after);
+      assert.equal(p.closedL,1);
+      assert.equal(p.closedR,1);
+    }
+    f.push(open,2*dt);
+    f.push(open,3*dt);
+    assert.ok(f.read(3*dt+80).closedL<.02);
+  }
+});

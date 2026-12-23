@@ -331,15 +331,21 @@ export class TrackingFilter {
     const elapsed=time-this.lastFace;
     // Separate closing and opening thresholds keep a held eye shut through
     // partial landmark noise, while the other eye remains independent.
+    const low=Math.min(target.closedL,target.closedR);
+    const high=Math.max(target.closedL,target.closedR);
+    const snap=raw.eyeMeasured && !raw.eyeCovered && low>.50 && high>.61 &&
+      high-low<.34 && elapsed<170 && low-Math.max(this.pose.closedL,this.pose.closedR)>.28;
     for(const key of eyelids){
       const held=elapsed<360&&this.shut[key];
-      this.shut[key]=!!raw.eyeMeasured&&target[key]>=(held?.57:.81);
+      this.shut[key]=!!raw.eyeMeasured&&(snap||target[key]>=(held?.54:.76));
       // Extend only a confirmed hold. An isolated blink followed by
       // tracking loss must still relax at the regular blink speed.
       this.sustained[key]=held&&this.shut[key];
       if(this.shut[key]){
         target[key]=1;
-        this.blinkUntil[key]=this.received+44;
+        // One fast closure should survive two 32 Hz paints even when
+        // inference returns twice before the next animation callback.
+        this.blinkUntil[key]=Math.max(this.blinkUntil[key],this.received+(held?35:72));
       }
     }
     if(this.shut.closedL&&this.shut.closedR){
@@ -440,7 +446,7 @@ export class TrackingFilter {
     for (const key of channels) {
       const fade=key==='jaw' ? ease((age-this.jawHold)/70) :
         eyelids.has(key) ? ease((age-(this.sustained[key]?this.eyeHold:90))/155) : ease((age-140)/340);
-      const speed=head.has(key)?(this.velocity[key]||0)/1000:0;
+      const speed=head.has(key)&&this.received===this.faceReceived?(this.velocity[key]||0)/1000:0;
       const prediction=speed?speed*leadMs(faceAge,this.facePeriod,Math.abs(speed)):0;
       result[key]=time<this.blinkUntil[key]?1:lerp(clamp(this.pose[key]+prediction,-1,1),rest[key],fade);
     }
@@ -545,7 +551,7 @@ export function createCamera(video, update) {
     if(!session.pressure)session.reduce=false;
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,...measurement}=pose??{};
-    if(time>(session.ignoreBefore??-Infinity)){
+    if(time>(session.ignoreBefore??-Infinity)&&arrival-time<520){
       session.nodes=nodes;
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
       session.filter.push(pose?measurement:null,time,arrival);
@@ -646,7 +652,7 @@ export function createCamera(video, update) {
       bitmap.then(frame=>{
         if(!frame)return;
         if (current!==s || !s.worker) return frame.close();
-        try { s.worker.postMessage({frame,time},[frame]); }
+        try { s.worker.postMessage({frame,time,loaded:!!s.reduce},[frame]); }
         catch { frame.close();fallback(s); }
       }).catch(()=>fallback(s));
     } else if (s.detector) {
