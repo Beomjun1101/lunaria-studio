@@ -41,7 +41,11 @@ function validProfile(p){
     Object.entries(p.motion).every(([key,value])=>validMotion(key,value));
 }
 function validVoice(v){
-  return exact(v,'mode','pitch','robot')&&['local','vcclient','virtual'].includes(v.mode)&&
+  // Earlier v1 files omit noiseReduction. Leave it absent so the voice
+  // engine can apply its default without overriding an explicit false.
+  const validFields=exact(v,'mode','pitch','robot')||
+    (exact(v,'mode','pitch','robot','noiseReduction')&&typeof v.noiseReduction==='boolean');
+  return validFields&&['local','vcclient','virtual'].includes(v.mode)&&
     typeof v.robot==='boolean'&&Number.isInteger(v.pitch)&&within(v.pitch,-12,12);
 }
 function validate(p){

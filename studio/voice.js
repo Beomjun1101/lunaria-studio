@@ -12,6 +12,7 @@ const release=stream=>stream?.getTracks().forEach(track=>track.stop());
 export function setupVoice($,toast,canRecord=true){
   const audio=new Audio();
   const pitch=$('pitch'),monitor=$('monitor'),sink=$('sink'),meter=$('level');
+  const noise=$('noiseReduction'),noiseHint=$('noiseHint');
   const mode=$('voiceMode'),device=$('micDevice'),find=$('findMics'),check=$('vcCheck');
   let current=null,robot=false,checking=null,listing=false;
   function lock(){
@@ -97,20 +98,68 @@ export function setupVoice($,toast,canRecord=true){
     current.node.parameters.get('pitch').value=value;
     current.node.parameters.get('robot').value=Number(robot);
   }
+  function syncNoise(){
+    const failed=!!current?.filterFailed;
+    noise.disabled=failed;
+    if(current?.filter)current.filter.parameters.get('enabled').value=Number(noise.checked);
+    noiseHint.textContent=failed?'필터를 불러오지 못해 소음 감소를 껐어요. 마이크를 다시 연결하면 재시도해요.':
+      noise.checked?'팬 소리처럼 계속 들리는 소음을 줄여요. 작은 목소리와 말끝을 살리기 위해 일부 소음은 남겨요.':
+      '소음 감소를 껐어요. 마이크 연결 중에도 켜고 끌 수 있어요.';
+    noiseHint.classList.toggle('error',failed);
+  }
+  noise.onchange=syncNoise;
+
+  async function filterInput(session,input,destination){
+    const {context}=session;
+    function bypass(){
+      if(current!==session||session.filterFailed)return;
+      if(session.filter){
+        session.filter.onprocessorerror=null;
+        input.disconnect();
+        session.filter.disconnect();
+        session.filter=null;
+      }
+      // Always stay upstream of the chosen effect, especially the VC socket.
+      input.connect(destination);
+      session.filterFailed=true;
+      session.retryNoise=noise.checked;
+      noise.checked=false;
+      syncNoise();
+      toast('입력 소음 감소를 사용할 수 없어요. 음성 연결은 유지했어요.');
+    }
+    try{
+      await context.audioWorklet.addModule(new URL('./noise-worklet.js',import.meta.url));
+      if(current!==session)return;
+      const filter=session.filter=new AudioWorkletNode(context,'lunaria-noise',{
+        channelCount:1,channelCountMode:'explicit',outputChannelCount:[1],
+        parameterData:{enabled:Number(noise.checked)}
+      });
+      filter.onprocessorerror=bypass;
+      input.connect(filter).connect(destination);
+      syncNoise();
+    }catch{bypass();}
+  }
   function reset(){
     current?.mouth?.reset();
+    if(current?.filterFailed)current.retryNoise=true;
+    else noise.checked=true;
+    syncNoise();
     robot=false;
     pitch.value='0';
     apply();
     monitor.checked=false;
     audio.pause();
   }
-  function getSettings(){return {mode:mode.value,pitch:Number(pitch.value),robot};}
+  function getSettings(){
+    return {mode:mode.value,pitch:Number(pitch.value),robot,noiseReduction:current?.retryNoise??noise.checked};
+  }
   function applySettings(config){
     if(current||listing)return false;
     // A file never grants a permission, chooses hardware or arms a paired start.
     $('paired').checked=false;
     showMode(config.mode);
+    noise.checked=config.noiseReduction!==false;
+    syncNoise();
     robot=config.robot;
     pitch.value=String(config.pitch);
     apply();
@@ -146,6 +195,9 @@ export function setupVoice($,toast,canRecord=true){
     meter.value=0;
     if(s){
       s.controller.abort();
+      if(s.filter)s.filter.onprocessorerror=null;
+      if(s.filterFailed)noise.checked=s.retryNoise;
+      syncNoise();
       if(s.frame)cancelAnimationFrame(s.frame);
       release(s.stream);
       release(s.output?.stream);
@@ -177,7 +229,8 @@ export function setupVoice($,toast,canRecord=true){
         update('VCClient 준비 완료 · 마이크를 허용해 주세요.');
       }
       const stream=await navigator.mediaDevices.getUserMedia({video:false,audio:{
-        echoCancellation:local,noiseSuppression:local,autoGainControl:false,channelCount:1,
+        // Avoid a second, opaque suppression pass that can gate quiet speech.
+        echoCancellation:local,noiseSuppression:false,autoGainControl:false,channelCount:1,
         ...(specific(id)?{deviceId:{exact:id}}:{})
       }});
       if(session!==current)return release(stream);
@@ -197,8 +250,9 @@ export function setupVoice($,toast,canRecord=true){
       analyser.fftSize=1024;
       const output=session.output=context.createMediaStreamDestination();
       // AI lip sync follows returned samples. No direct mic-to-output edge.
-      if(direct)input.connect(session.node).connect(speechInput);
-      else input.connect(speechInput);
+      await filterInput(session,input,direct?session.node:speechInput);
+      if(session!==current)return;
+      if(direct)session.node.connect(speechInput);
       if(local)speechInput.connect(session.node).connect(compressor);
       else speechInput.connect(compressor);
       compressor.connect(analyser).connect(output);

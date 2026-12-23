@@ -10,10 +10,10 @@ function memory(entries=[]){
     removeItem:key=>data.delete(key)
   };
 }
-function sample(storage=memory()){
+function sample(storage=memory(),voice={mode:'vcclient',pitch:3,robot:false}){
   return capturePreset('말티즈 방송', {
     avatar:'maltese',pose:'tongue',mount:'lap',scene:'alpha',attention:true,closeup:false,
-    voice:{mode:'vcclient',pitch:3,robot:false},deviceId:'never-copy',nodes:{x:123},
+    voice,deviceId:'never-copy',nodes:{x:123},
     profile:{
       defaultPose:'happy',layout:{placeX:.911,placeY:.98,placeSize:1.25},
       motion:{emotion:86,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
@@ -56,6 +56,18 @@ test('Portable snapshot transfers both avatars, manual joints, expressions, keym
   assert.deepEqual(sample(target),preset);
 });
 
+test('v1 voice settings preserve both noise reduction choices and accept older files without a flag',async()=>{
+  for(const mode of ['local','vcclient','virtual']){
+    for(const option of [{},{noiseReduction:true},{noiseReduction:false}]){
+      const voice={mode,pitch:3,robot:false,...option};
+      const p=decodePreset(JSON.stringify(sample(memory(),voice)));
+      assert.equal(p.version,1);
+      assert.deepEqual(p.voice,voice);
+      assert.deepEqual(await restorePreset(memory(),p,data=>data.voice),voice);
+    }
+  }
+});
+
 test('Default portable motion controls match the actual studio range and toggle defaults',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const motion=sample().profiles.lunaria.motion;
@@ -75,6 +87,9 @@ test('Unknown versions, oversized data, unsupported controls and unsafe payloads
     p=>p.format='other',p=>p.version=2,p=>p.name=' ',p=>p.name='a'.repeat(41),
     p=>p.avatar='../outside',p=>p.mount='webcam',p=>p.scene='url',p=>p.pose='laugh',
     p=>p.voice.mode='remote',p=>p.voice.url='https://untrusted',p=>p.voice.monitor=true,
+    p=>p.voice.noiseReduction=0,p=>p.voice.noiseReduction='false',p=>p.voice.noiseReduction=null,
+    p=>p.voice.noiseReduction={},p=>Object.assign(p.voice,{noiseReduction:true,deviceId:'private'}),
+    p=>{delete p.voice.robot;p.voice.noiseReduction=false;},
     p=>p.voice.robot=1,p=>p.voice.pitch=13,p=>p.unknown='x',
     p=>p.profiles.lunaria.url='//',p=>p.profiles.maltese.joints['0wrist']={x:0,y:0},
     p=>p.profiles.maltese.joints['1elbow'].x=-201,

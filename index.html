@@ -285,6 +285,8 @@
             <select id="micDevice" aria-label="입력 장치"><option value="">기본 마이크</option></select>
             <button id="findMics" class="sub" title="입력 장치 목록을 위해 마이크 권한을 요청할 수 있어요.">장치 찾기</button>
           </div>
+          <label class="option"><input id="noiseReduction" type="checkbox" aria-describedby="noiseHint" checked>입력 소음 감소</label>
+          <p class="hint" id="noiseHint" role="status"></p>
           <div class="slider"><label for="lipDelay">입 모양 지연</label><output for="lipDelay"></output>
             <input type="range" id="lipDelay" value="0" min="0" max="240" step="10"></div>
           <button class="sub" id="micToggle">마이크 연결</button>

@@ -9,6 +9,7 @@ const bright=[[180,-43],[360,-40],[900,-33],[1800,-35]];
 const closed={jaw:0,round:0,speaking:false};
 class Node {
   connect(next){this.next=next;return next;}
+  disconnect(){this.next=null;}
 }
 class Spectrum extends Node {
   tones=[];
@@ -78,18 +79,21 @@ test('Muted, invalid or reset input cannot leave a stale shape on the next frame
 });
 
 test('Voice tracks local speech, protects active routes and fails closed on disconnected or mismatched inputs',async t=>{
-  const tracks=[],analysers=[],requests=[],warnings=[];
+  const tracks=[],analysers=[],requests=[],warnings=[],sources=[],filters=[];
+  let failModule=false;
   const stream=()=>{
     const track={enabled:true,muted:false,stop(){this.ended=true;}};
     tracks.push(track);
     return {getTracks:()=>[track],getAudioTracks:()=>[track]};
   };
   class AudioContext {
-    audioWorklet={addModule:async()=>{}};
+    audioWorklet={addModule:async url=>{
+      if(failModule&&url.pathname.endsWith('/noise-worklet.js'))throw Error('offline');
+    }};
     sampleRate=48000;
     async resume(){this.state='running';}
     async close(){this.state='closed';}
-    createMediaStreamSource(){return new Node();}
+    createMediaStreamSource(){const source=new Node();sources.push(source);return source;}
     createMediaStreamDestination(){return {stream:stream()};}
     createDynamicsCompressor(){return Object.assign(new Node(),{threshold:{},ratio:{}});}
     createAnalyser(){
@@ -100,7 +104,13 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
     }
   }
   class AudioWorkletNode extends Node {
-    parameters=new Map([['pitch',{}],['robot',{}]]);
+    constructor(context,name,options){
+      super();
+      if(name==='lunaria-noise'){
+        this.parameters=new Map([['enabled',{value:options.parameterData.enabled}]]);
+        filters.push(this);
+      }else this.parameters=new Map([['pitch',{}],['robot',{}]]);
+    }
   }
   const globals={Audio:class {pause(){}},AudioContext,AudioWorkletNode,
     location:{origin:'https://studio.example'},
@@ -122,7 +132,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   const $=k=>ui[k]??={children:[],style:{setProperty(){}},classList:{toggle(){}},
     previousElementSibling:{},setAttribute(){}};
   const voice=setupVoice($,message=>warnings.push(message));
-  const local={mode:'local',pitch:0,robot:false};
+  const local={mode:'local',pitch:0,robot:false,noiseReduction:true};
   assert.deepEqual(voice.getSettings(),local);
   assert.equal(voice.speech(dt),null);
   const loading=voice.start();
@@ -130,6 +140,20 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   await loading;
   assert.equal(ui.monitor.checked,false);
   assert.equal(voice.track(),tracks[1]);
+  assert.equal(requests[0].noiseSuppression,false);
+  assert.equal(sources[0].next,filters[0]);
+  assert.equal(filters[0].next,analysers[0]);
+  const flag=filters[0].parameters.get('enabled');
+  assert.equal(flag.value,1);
+  ui.noiseReduction.checked=false;
+  ui.noiseReduction.onchange();
+  assert.equal(flag.value,0);
+  assert.equal(voice.getSettings().noiseReduction,false);
+  assert.equal(voice.track(),tracks[1]);
+  ui.noiseReduction.checked=true;
+  ui.noiseReduction.onchange();
+  assert.equal(flag.value,1);
+  assert.equal(requests.length,1);
   assert.equal(voice.applySettings({mode:'vcclient',pitch:2,robot:false}),false);
   assert.deepEqual(voice.getSettings(),local);
   assert.ok(analysers[0].next instanceof AudioWorkletNode);
@@ -153,13 +177,13 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.equal(voice.applySettings(ai),true);
   assert.equal($('paired').checked,false);
   assert.equal(requests.length,2);
-  assert.deepEqual(voice.getSettings(),ai);
+  assert.deepEqual(voice.getSettings(),{...ai,noiseReduction:true});
   await voice.start();
   assert.match(warnings.pop(),/VCClient/);
   assert.equal(requests.length,2);
   assert.equal(voice.track(),undefined);
 
-  const virtual={...ai,mode:'virtual'};
+  const virtual={...ai,mode:'virtual',noiseReduction:false};
   assert.equal(voice.applySettings(virtual),true);
   for(const id of ['','default','communications']){
     ui.micDevice.value=id;
@@ -179,7 +203,30 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.equal(voice.track(),tracks.at(-1));
   assert.equal(ui.monitor.checked,false);
   assert.deepEqual(voice.getSettings(),virtual);
+  const last=filters.at(-1);
+  assert.equal(last.parameters.get('enabled').value,0);
+  assert.equal(sources.at(-1).next,last);
+  assert.equal(last.next,analysers.at(-2));
   assert.deepEqual(warnings,[]);
+  voice.stop();
+
+  // A failed filter must not silence the microphone or bypass the pitch effect.
+  voice.applySettings(local);
+  await voice.start();
+  const output=voice.track();
+  filters.at(-1).onprocessorerror();
+  assert.equal(voice.track(),output);
+  assert.equal(sources.at(-1).next,analysers.at(-2));
+  assert.ok(analysers.at(-2).next.parameters.has('pitch'));
+  assert.equal(ui.noiseReduction.disabled,true);
+  assert.match(warnings.pop(),/소음 감소/);
+  voice.stop();
+  assert.equal(ui.noiseReduction.checked,true);
+  failModule=true;
+  await voice.start();
+  assert.ok(voice.track());
+  assert.equal(sources.at(-1).next,analysers.at(-2));
+  assert.match(warnings.pop(),/소음 감소/);
   voice.stop();
   assert.ok(tracks.every(t=>t.ended));
 });
