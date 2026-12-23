@@ -1,6 +1,10 @@
 import {clamp,ease,express,rest} from './physics.js';
 import {drawMouth} from './face.js';
 
+// Horizontal distance from the face centre to the inner ear edge.
+const earInset=150,earWidth=208;
+const earX=side=>side?earInset:-earInset-earWidth;
+
 export const maltesePaths=Object.fromEntries(
   'long lip knit lace pad cuff skin eyes fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
 );
@@ -57,8 +61,8 @@ export function makeMaltese(parts){
     c.drawImage(parts.long,-510,-96,1020,1190);
     c.drawImage(face,-250,0);
     c.drawImage(parts.fringe,-280,-79,560,598);
-    c.drawImage(parts.left,-388,-33,208,295);
-    c.drawImage(parts.right,180,-33,208,295);
+    c.drawImage(parts.left,earX(0),-33,earWidth,295);
+    c.drawImage(parts.right,earX(1),-33,earWidth,295);
   }
   return {face,paint,thumbnail};
 }
@@ -87,7 +91,7 @@ export function drawMaltese(draw,rig,head,front){
   for(const [i,key] of ['left','right'].entries()){
     const swing=rig.pin[i].angle()*rig.settings.earrings/75;
     draw(key,10,16,(u,v)=>{
-      const x=(i?180:-388)+208*u;
+      const x=earX(i)+earWidth*u;
       const pt=project(clamp(x,-340,340),295*v-33);
       const extra=x-clamp(x,-340,340);
       return {x:pt.x+extra*rig.cos+Math.sin(swing)*50*v*v,
