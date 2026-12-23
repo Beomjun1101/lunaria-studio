@@ -129,9 +129,10 @@ test('Changing avatar shortcuts clears held keys and rejects duplicate, malforme
   const k=keyboard(t);
   k.down('KeyZ');
   assert.equal(k.keys.active,'laugh');
+  assert.equal(k.down('KeyV'),false);
   assert.ok(k.keys.bind(['KeyG','KeyC','KeyX']));
   assert.equal(k.keys.sample(),'');
-  for(const bad of [null,[],['KeyZ','KeyZ','KeyC'],['Digit0','KeyX','KeyC'],['KeyZZ','KeyX','KeyC']]){
+  for(const bad of [null,[],['KeyZ','KeyX','KeyC','KeyV'],['KeyZ','KeyZ','KeyC'],['Digit0','KeyX','KeyC'],['KeyZZ','KeyX','KeyC']]){
     assert.equal(k.keys.bind(bad),false);
   }
   assert.equal(k.down('KeyZ'),false);

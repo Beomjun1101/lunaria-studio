@@ -151,8 +151,8 @@ test('Tongue fades from live speech, allows blinking, yields to laughter and ret
   for(const avatar of [0,1]){
     const r=new Rig(),m=new ExpressionMixer();let previous=0;
     for(let i=0;i<112;i++){
-      const action=i<24||i>=53&&i<77?'tongue':i<53?'laugh':'';
-      const goal=m.sample({...eyes(i>=12&&i<16?1:0),jaw:.80},'happy',1/32,action);
+      const action=i>=24&&i<53?'laugh':'';
+      const goal=m.sample({...eyes(i>=12&&i<16?1:0),jaw:.80},i<77?'tongue':'happy',1/32,action);
       r.step(goal,1/32,i/32,{avatar});
       const p=r.pose;
       assert.ok(Math.abs(p.tongue-previous)<.21);

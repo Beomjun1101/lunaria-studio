@@ -319,33 +319,44 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   assert.equal(again.state.packet.settings.avatar,1);
 });
 
-test('V is momentary, a menu selection is persistent, and X returns to a smile',async()=>{
+test('V is unbound, the tongue is a selectable pose, and X returns to a smile',async()=>{
   const {ui,tick,state,key}=await studio();
   const advance=()=>{for(let i=0;i<24;i++)tick();};
+  assert.ok(!ui.tongueKey&&!ui.tongueCap);
+  assert.doesNotMatch(html,/data-pose="tongue"[^>]*aria-keyshortcuts/);
   key('keydown','KeyV');
   advance();
-  assert.equal(ui.shortcuts.dataset.active,'tongue');
-  assert.equal(state.packet.goal.tongue,1);
-  key('keyup','KeyV');
-  advance();
   assert.ok(!state.packet.goal.tongue);
+  key('keyup','KeyV');
   ui.extraPoses.querySelectorAll()[0].onclick();
   advance();
   assert.equal(state.packet.goal.tongue,1);
+  assert.equal(ui.defaultPose.value,'happy');
   key('keydown','KeyX');key('keyup','KeyX');
   advance();
   assert.ok(!state.packet.goal.tongue);
   assert.equal(ui.shortcuts.dataset.active,'happy');
 });
 
-test('Legacy V binding keeps its action and a different letter is assigned to the tongue',async()=>{
-  const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])]]);
+test('Both avatars keep their first three bindings and can save the tongue as their default',async()=>{
+  const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])],
+    ['lunaria.keys.maltese',JSON.stringify(['KeyG','KeyH','KeyJ','KeyB'])]]);
   const {ui}=await studio([],store);
   assert.equal(ui.laughKey.value,'KeyV');
-  assert.equal(ui.tongueKey.value,'KeyB');
-  ui.tongueKey.value='KeyC';ui.tongueKey.onchange();
-  assert.equal(ui.waveKey.value,'KeyB');
+  ui.avatarPicker.value='maltese';
+  await ui.avatarPicker.onchange();
+  assert.deepEqual(JSON.parse(store.get('lunaria.keys.maltese')),['KeyG','KeyH','KeyJ']);
+  assert.deepEqual(JSON.parse(store.get('lunaria.keys')),['KeyV','KeyX','KeyC']);
+  ui.defaultPose.value='tongue';ui.defaultPose.onchange();
   const again=await studio([],store);
-  assert.equal(again.ui.tongueKey.value,'KeyC');
+  for(let i=0;i<24;i++)again.tick();
+  assert.equal(again.ui.defaultPose.value,'tongue');
+  assert.equal(again.state.packet.goal.tongue,1);
+  assert.equal(again.ui.laughKey.value,'KeyG');
+  assert.equal(again.ui.smileKey.value,'KeyH');
+  assert.equal(again.ui.waveKey.value,'KeyJ');
+  again.ui.avatarPicker.value='lunaria';
+  await again.ui.avatarPicker.onchange();
+  assert.equal(again.ui.defaultPose.value,'happy');
   assert.equal(again.ui.laughKey.value,'KeyV');
 });

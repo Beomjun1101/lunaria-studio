@@ -116,7 +116,7 @@
         </div>
         <details id="extra"><summary>표정 더 보기</summary>
           <div id="extraPoses" class="choices">
-            <button data-pose="tongue" aria-pressed="false" aria-keyshortcuts="V"><canvas></canvas>메롱</button>
+            <button data-pose="tongue" aria-pressed="false"><canvas></canvas>메롱</button>
             <button data-pose="shy" aria-pressed="false"><canvas></canvas>부끄러움</button>
             <button data-pose="sleepy" aria-pressed="false"><canvas></canvas>졸림</button>
             <button data-pose="pout" aria-pressed="false"><canvas></canvas>삐짐</button>
@@ -129,16 +129,14 @@
           <span><kbd id="laughCap">Z</kbd>웃기</span>
           <span><kbd id="smileCap">X</kbd>미소</span>
           <span><kbd id="waveCap">C</kbd>인사</span>
-          <span><kbd id="tongueCap">V</kbd>메롱</span>
         </div>
-        <p class="hint" id="shortcutStatus" role="status">Z, C, V는 키를 놓으면 원래대로 돌아와요.</p>
+        <p class="hint" id="shortcutStatus" role="status">Z와 C 키를 놓으면 원래대로 돌아와요.</p>
         <details>
           <summary>단축키 변경</summary>
           <div class="key-grid">
             <label>웃기<select id="laughKey"></select></label>
             <label>미소<select id="smileKey"></select></label>
             <label>인사<select id="waveKey"></select></label>
-            <label>메롱<select id="tongueKey"></select></label>
           </div>
           <p class="hint">영문 키 위치를 사용해요. 같은 키를 고르면 두 동작의 키가 서로 바뀝니다.</p>
         </details>

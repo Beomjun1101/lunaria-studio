@@ -9,13 +9,12 @@ function editing(node){
 
 export function expressionKeys(onSmile){
   let held=[],smileDown=false,composing=false,pending='';
-  let styles=new Map([['KeyZ','laugh'],['KeyC','wave'],['KeyV','tongue']]),smile='KeyX';
+  let styles=new Map([['KeyZ','laugh'],['KeyC','wave']]),smile='KeyX';
   function bind(list){
-    if(!Array.isArray(list)||![3,4].includes(list.length)||new Set(list).size!==list.length||
+    if(!Array.isArray(list)||list.length!==3||new Set(list).size!==list.length||
        !list.every(code=>typeof code==='string'&&/^Key[A-Z]$/.test(code)))return false;
     clear();
     styles=new Map([[list[0],'laugh'],[list[2],'wave']]);
-    if(list[3])styles.set(list[3],'tongue');
     smile=list[1];
     return true;
   }

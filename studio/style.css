@@ -93,7 +93,7 @@ h2 svg{color:#b7abf4}
 #shortcuts{display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px;margin-top:17px;color:var(--secondary);font-size:12px}
 #shortcuts span{display:inline-flex;align-items:center;gap:6px}
 #shortcuts kbd{display:grid;place-items:center;width:22px;height:22px;font:600 12px monospace;border-radius:6px;border:1px solid #ffffff26;background:#ffffff0a}
-#shortcuts[data-active=laugh] span:first-child kbd,#shortcuts[data-active=happy] span:nth-child(2) kbd,#shortcuts[data-active=wave] span:nth-child(3) kbd,#shortcuts[data-active=tongue] span:nth-child(4) kbd{background:#c7b3ff;color:#211934}
+#shortcuts[data-active=laugh] span:first-child kbd,#shortcuts[data-active=happy] span:nth-child(2) kbd,#shortcuts[data-active=wave] span:nth-child(3) kbd{background:#c7b3ff;color:#211934}
 #shortcutStatus{text-align:center;margin:7px 0 0}
 .slider{display:grid;grid-template-columns:1fr auto;align-items:center;font-size:14px;color:#dbdbea}
 .slider+.slider{margin-top:clamp(13px,2.2vh,24px)}
@@ -306,7 +306,7 @@ body.only #stage{height:100dvh}
 #resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
 
 #extraPoses{row-gap:16px}
-.key-grid,.look-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.key-grid,.look-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .look-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
 .key-grid label,.look-grid label{font-size:12px;color:#cec7f4}
 .key-grid select,.look-grid select{margin-top:6px;padding:4px 8px;min-height:35px}

@@ -130,7 +130,6 @@ class Fade {
 export class ExpressionMixer {
   layers=['happy','surprise','wink','shy','sleepy','pout','curious','flustered','sad'].map(style=>({style,fade:new Fade(.46)}));
   tongueFade=new Fade(.30);
-  tongueTime=0;
   laughEyes=new Fade(.39);
   laughSmile=new Fade(.54);
   laughBody=new Fade(.59);
@@ -223,12 +222,7 @@ export class ExpressionMixer {
 
     // Part the lips first and keep the tongue attached to the top lip.
     // Fade the entire mouth as a unit so live vowels never show through.
-    if(action==='tongue'&&!this.tongueHeld)this.tongueTime=.32;
-    this.tongueHeld=action==='tongue';
-    if(action&&action!=='tongue')this.tongueTime=0;
-    const showTongue=this.tongueHeld||this.tongueTime>0||selected==='tongue';
-    this.tongueTime=Math.max(0,this.tongueTime-seconds);
-    const tongue=this.tongueFade.sample(showTongue,seconds);
+    const tongue=this.tongueFade.sample(selected==='tongue',seconds);
     if(tongue){
       const styled=express(result,'tongue');
       for(const key of channels)if(styled[key]!==result[key]){

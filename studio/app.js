@@ -302,13 +302,15 @@ defaultPose.onchange=()=>{
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
 const keys=expressionKeys(()=>selectPose('happy'));
-const keyIds=['laugh','smile','wave','tongue'];
-const originalKeys=['KeyZ','KeyX','KeyC','KeyV'];
+const keyIds=['laugh','smile','wave'];
+const originalKeys=['KeyZ','KeyX','KeyC'];
 let shortcuts=originalKeys;
 function bindKeys(values,save=false){
-  // Add a fourth binding without taking over an existing custom V.
-  if(Array.isArray(values)&&values.length===3){
-    values=[...values,['KeyV','KeyB','KeyN','KeyM'].find(k=>!values.includes(k))];
+  // The old fourth slot belonged to the tongue pose. Keep the user's
+  // three other bindings, including a custom V for a different action.
+  if(Array.isArray(values)&&values.length===4){
+    values=values.slice(0,3);
+    save=true;
   }
   if(!keys.bind(values)){keys.bind(originalKeys);values=originalKeys;}
   shortcuts=[...values];
@@ -317,7 +319,6 @@ function bindKeys(values,save=false){
     $(id+'Cap').textContent=values[i].slice(3);
   }
   poses.find(b=>b.dataset.pose==='happy')?.setAttribute('aria-keyshortcuts',values[1].slice(3));
-  poses.find(b=>b.dataset.pose==='tongue')?.setAttribute('aria-keyshortcuts',values[3].slice(3));
   if(save)writeSetting('lunaria.keys',JSON.stringify(shortcuts));
   $('shortcuts').dataset.active='change';
   showShortcut('');
@@ -341,9 +342,8 @@ function showShortcut(action){
   $('shortcuts').dataset.active=active;
   $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · '+shortcuts[0].slice(3)+' 키를 놓으면 돌아와요.':
     action==='wave'?'오른손으로 인사하는 중이에요.':
-    action==='tongue'?'메롱 · '+shortcuts[3].slice(3)+' 키를 놓으면 돌아와요.':
     selected==='tongue'?'메롱을 선택했어요. '+shortcuts[1].slice(3)+' 키로 미소를 지을 수 있어요.':
-    [0,2,3].map(i=>shortcuts[i].slice(3)).join(', ')+'는 키를 놓으면 원래대로 돌아와요.';
+    shortcuts[0].slice(3)+'와 '+shortcuts[2].slice(3)+' 키를 놓으면 원래대로 돌아와요.';
 }
 function scene(name) {
   stage.dataset.scene = name;
