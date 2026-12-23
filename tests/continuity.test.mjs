@@ -173,7 +173,7 @@ test('32 Hz and two 64 Hz substeps agree through abrupt motion and hand changes'
   for(const rig of [a,b])rig.step(rest,1/32,0,{});
   for(let i=1;i<=240;i++){
     const time=i/32;
-    const goal=demo(time,{x:i%32<16?1:-1,y:Math.sin(time*8)});
+    const goal={...demo(time),yaw:i%32<16 ? .85 : -.85,pitch:.5*Math.sin(time*8)};
     const hands=gestureDemo(i%64<32?'pat':'cross',time);
     a.step(goal,1/32,time,{},hands);
     b.step(goal,1/64,time-1/64,{},hands);

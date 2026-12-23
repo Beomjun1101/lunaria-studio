@@ -56,7 +56,8 @@ test('A running rig drives finite bounded hair, body, breath and wrist parameter
   const rig=new Rig(),ranges=model.parameters.ids.map(()=>[Infinity,-Infinity]);
   for(let i=0;i<180;i++){
     const t=i/32;
-    rig.step(demo(t,{x:Math.sin(t*5),y:Math.cos(t*4)}),1/32,t,{},gestureDemo('both',t));
+    const goal={...demo(t),yaw:.74*Math.sin(t*5),pitch:.5*Math.cos(t*4)};
+    rig.step(goal,1/32,t,{},gestureDemo('both',t));
     driveParameters(model,rig);
     const {values,minimumValues,maximumValues}=model.parameters;
     values.forEach((value,i)=>{

@@ -1,5 +1,11 @@
+import {avatars} from './avatars.js';
 import {cheek,cubic,drawTongue} from './face.js';
 import {clamp,ease,lerp} from './physics.js';
+
+// Convert the tracking landmarks to the same local space as the 500 × 540 skin.
+const {eyes}=avatars.maltese;
+export const socketX=(eyes.right-eyes.left)*.526/2;
+export const socketY=427+(eyes.y-925)*.526;
 
 const oval=(c,x,y,w,h,color)=>{
   c.beginPath();
@@ -9,7 +15,7 @@ const oval=(c,x,y,w,h,color)=>{
 };
 
 // Root positions are fractions of the painted lid, starting at the temple.
-const fan=[[.018,20,8,6],[.107,17,12,4.8],[.19,14,13,4],[.264,10,11,3.1]];
+const fan=[[.018,14,8,5.4],[.107,14,12,4.6],[.19,12,13,4],[.264,9,11,3.1]];
 function lash(c,x,y,reach,rise,width){
   c.beginPath();
   c.moveTo(x-width*.5,y);
@@ -32,7 +38,7 @@ export function puppyEye(c,parts,p,i,only=''){
   const laugh=ease(joy)*ease(shut);
   const accent=clamp(laugh+.16*smile*shut);
   c.save();
-  c.translate(250-92*sign,296);
+  c.translate(250-socketX*sign,socketY);
   c.scale(sign,1);
   if(wants('brow')){
     c.save();
@@ -69,14 +75,25 @@ export function puppyEye(c,parts,p,i,only=''){
   function lower(){
     c.bezierCurveTo(31,bottom-6,-39,bottom,-55,outer);
   }
+  if(wants('upper')){
+    // Warm occlusion follows the eyelid on its way down, including winks.
+    c.save();
+    c.translate(0,-4);
+    c.lineCap='round';
+    c.beginPath();upper();
+    c.strokeStyle='rgba(160,66,81,.045)';c.lineWidth=22;c.stroke();
+    c.strokeStyle='rgba(139,58,68,.09)';c.lineWidth=15;c.stroke();
+    c.restore();
+  }
   if(open>.006){
     c.save();
     c.beginPath();upper();lower();c.closePath();c.clip();
     if(wants('white')){
-      const white=c.createLinearGradient(0,top*.7,0,bottom);
-      white.addColorStop(0,'#bda1a8');
-      white.addColorStop(.55,'#fff9fa');
-      white.addColorStop(1,'#fff');
+      // A curved sclera catches more light in the middle than at the corners.
+      const white=c.createRadialGradient(-5,fold+2,9,-5,fold,57);
+      white.addColorStop(0,'#fffefd');
+      white.addColorStop(.64,'#fff5f3');
+      white.addColorStop(1,'#d5acb0');
       c.fillStyle=white;
       c.fillRect(-60,-80,120,150);
     }
@@ -104,6 +121,14 @@ export function puppyEye(c,parts,p,i,only=''){
       oval(c,x-sign*2,y+23,15,6,'rgba(255,214,178,.23)');
       c.restore();
     }
+    if(!only){
+      // The lid shades both the white and the iris. Keep the moving
+      // reflection above it and within the original aperture clip.
+      c.beginPath();upper();
+      c.strokeStyle='rgba(68,32,57,.065)';c.lineWidth=30;c.stroke();
+      c.strokeStyle='rgba(66,31,52,.095)';c.lineWidth=19;c.stroke();
+      c.strokeStyle='rgba(65,29,46,.15)';c.lineWidth=10;c.stroke();
+    }
     if(wants('gleam')){
       const light=x*.72-sign*(12+1.7*p.yaw);
       c.save();
@@ -119,6 +144,12 @@ export function puppyEye(c,parts,p,i,only=''){
     }
     c.restore();
     if(wants('lower')){
+      c.save();
+      c.translate(0,1.4);
+      c.beginPath();c.moveTo(43,inner);lower();
+      c.strokeStyle='rgba(192,91,88,'+(.19*ease(open/.55))+')';
+      c.lineWidth=4.5;c.stroke();
+      c.restore();
       c.beginPath();c.moveTo(43,inner);lower();
       c.strokeStyle='rgba(126,70,65,'+(.48*clamp(open*2))+')';
       c.lineWidth=1.45;
@@ -136,8 +167,8 @@ export function puppyEye(c,parts,p,i,only=''){
     const a=top-17+2*shut-3.1*accent,b=top-13-1.7*accent;
     c.beginPath();upper();
     c.bezierCurveTo(32,b,-33,a,-57,edge);
-    c.quadraticCurveTo(-68,outer-2-3*accent,-78-3*accent,outer-6-5*accent);
-    c.quadraticCurveTo(-67,outer+2,-55,outer+4);
+    c.quadraticCurveTo(-65,outer-2-3*accent,-70-2*accent,outer-6-5*accent);
+    c.quadraticCurveTo(-63,outer+2,-55,outer+4);
     c.closePath();c.fill();
     // Match the reverse cubic of the upper lash band through every blink.
     for(const [t,reach,rise,width] of fan){

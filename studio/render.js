@@ -82,6 +82,10 @@ function renderer(canvas, parts) {
   gl.vertexAttribPointer(attributes,4,gl.FLOAT,false,0,0);
   const viewport = gl.getUniformLocation(program,'viewport');
   const opacityLocation=gl.getUniformLocation(program,'opacity');
+  // A turned face is compressed more horizontally than vertically.
+  // Sample along that axis rather than blurring fine lashes in both.
+  const filter=modern&&gl.getExtension('EXT_texture_filter_anisotropic');
+  const samples=filter&&Math.min(4,gl.getParameter(filter.MAX_TEXTURE_MAX_ANISOTROPY_EXT));
   const textures = {};
   const meshes = new Map();
 
@@ -105,6 +109,9 @@ function renderer(canvas, parts) {
     if (modern) {
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+      if(samples&&(key==='dogFace'||key==='fringe')){
+        gl.texParameterf(gl.TEXTURE_2D,filter.TEXTURE_MAX_ANISOTROPY_EXT,samples);
+      }
     }
   }
 
@@ -211,13 +218,20 @@ function canvasRenderer(canvas,parts) {
       layer.clearRect(0,0,canvas.width,canvas.height);
     }
     if(key==='shadow'||key==='sleeve'&&cols===3)cols=rows=1;
+    // The nose bulges symmetrically across the centre of the face. A
+    // four-corner curvature test can miss it on one side of a shared edge,
+    // leaving a crack where its neighbour subdivides. Use matching, even
+    // rows and columns here so both patches always agree on the endpoints.
+    // Approximation error falls quadratically with cell size. Grow the
+    // grid with the square root of zoom, within 6×6 to 20×20 patches.
+    const faceGrid=key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
     // A full-width strip cannot follow two shoulders that move differently.
     // Fit small affine patches to all four corners instead. Sample past each
     // edge so even a diagonal wrist has no uncovered anti-aliased pixels.
     function patch(u,v,du,dv,a,b,c,d) {
       const w=du*width,h=dv*height;
       const error=Math.hypot(a.x+d.x-b.x-c.x,a.y+d.y-b.y-c.y)*.25;
-      if(error*scale>.72 && (du*cols>1 || dv*rows>1)){
+      if(!faceGrid && error*scale>.72 && (du*cols>1 || dv*rows>1)){
         if(du*cols>1 && (du*cols>=dv*rows||dv*rows<=1)){
           const l=project(u+du/2,v),r=project(u+du/2,v+dv);
           patch(u,v,du/2,dv,a,l,c,r);
@@ -242,7 +256,7 @@ function canvasRenderer(canvas,parts) {
     }
     // Keep subdivision budgets low on software-only renderers. Gentle
     // slopes need only a few samples, curved seams refine recursively.
-    const nx=Math.ceil(cols/8),ny=Math.ceil(rows/5);
+    const nx=faceGrid||Math.ceil(cols/8),ny=faceGrid||Math.ceil(rows/5);
     let prev=Array.from({length:nx+1},(_,i)=>project(i/nx,0));
     for(let j=0;j<ny;j++){
       const next=Array.from({length:nx+1},(_,i)=>project(i/nx,(j+1)/ny));
@@ -499,7 +513,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     rig.trackedHead=(u,v)=>head(u,v,false);
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
-    if(active)dog.paint(pose);
+    if(active)dog.paint(pose,rig);
     else face.paint(pose,!!budget&&!budget.gpu);
     // Both windows share a single face paint and Cubism update. The
     // secondary renderer receives only the avatar layers.

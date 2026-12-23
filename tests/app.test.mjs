@@ -306,6 +306,38 @@ test('Broadcast layout persists through reload, close-up and reset',async()=>{
   assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.922,1,1]);
 });
 
+test('Hover leaves the face alone while dragging pans the preview and camera gaze remains live',async()=>{
+  const {ui,state,tick}=await studio(),control=await studio();
+  const {avatar}=ui;
+  avatar.getBoundingClientRect=()=>({left:0,top:0,width:800,height:600});
+  avatar.setPointerCapture=()=>{};
+  const at=(clientX,clientY)=>({clientX,clientY,pointerId:1});
+  for(const closeup of [false,true]){
+    ui.studioCloseup.checked=closeup;
+    ui.studioCloseup.onchange();
+    for(let i=0;i<24;i++){
+      avatar.onpointermove(at(i%2?800:0,i%3?600:0));
+      tick();control.tick();
+      for(const k of ['yaw','pitch','roll','gazeX','gazeY']){
+        assert.equal(state.packet.goal[k],control.state.packet.goal[k],k);
+      }
+    }
+  }
+  avatar.onpointerdown(at(400,300));
+  avatar.onpointermove(at(480,180));
+  avatar.onlostpointercapture();
+  avatar.onpointermove(at(0,0));
+  tick();
+  assert.deepEqual([state.view.x,state.view.y],[.1,-.2]);
+  ui.webcam.onclick();
+  state.live={gazeX:.54,gazeY:-.27};
+  for(let i=0;i<24;i++){
+    avatar.onpointermove(at(0,600));
+    tick();
+  }
+  assert.deepEqual([state.packet.goal.gazeX,state.packet.goal.gazeY],[.54,-.27]);
+});
+
 test('Avatar switching and reload keep outfit, shortcut, expression and position preferences isolated',async()=>{
   const store=new Map();
   const {ui,tick,state}=await studio([],store);

@@ -14,7 +14,7 @@ export const rest = {
 
 const channels=Object.keys(rest);
 const bodyChannels=new Set(['x','y','pitch','roll','yaw']);
-export function demo(time, cursor) {
+export function demo(time) {
   const pulse = (period, origin, width) => {
     const phase = (time + period - origin) % period;
     return phase < width ? Math.sin(Math.PI * phase / width) ** 1.5 : 0;
@@ -23,11 +23,11 @@ export function demo(time, cursor) {
   const sway = .67*Math.sin(time*.82) + .24*Math.sin(time*1.35);
   return {
     ...rest,
-    yaw: .29 * sway + .065 * Math.sin(time * 1.82) + cursor.x * .64,
-    pitch: .12 * Math.sin(time * 1.26) + cursor.y * .42,
-    roll: .17 * Math.sin(time * .91) - cursor.x * .24,
+    yaw: .29 * sway + .065 * Math.sin(time * 1.82),
+    pitch: .12 * Math.sin(time * 1.26),
+    roll: .17 * Math.sin(time * .91),
     x: .15 * sway, y: .06 * Math.cos(time * 1.15),
-    gazeX:cursor.x * .82 - sway * .15, gazeY:cursor.y * .7,
+    gazeX:-sway * .15,
     closedL:blink, closedR:blink, smile:.18 + .32 * pulse(6.2, 1.5, 3.1),
     browL:.17 * sway, browR:.14 * sway
   };
@@ -744,6 +744,20 @@ export class Rig {
     this.waist.solve(this.torso(...this.profile.waist), dt, damping, 0, 0);
   }
 
+  // The Maltese Head keyforms leave the chin close to the neck's axis
+  // during a turn. Let the jaw turn with the lips and the tip of the nose
+  // lead them both. Fade to zero before the ears and the orbital centres.
+  // Cubism and the fallback use this same offset for tracking landmarks.
+  malteseTurn(u,v){
+    const x=(u-702)*.526,y=(v-925)*.526;
+    const mid=Math.max(0,1-(x/215)**2)**2;
+    if(!mid)return 0;
+    const chin=23*ease((y+94)/184);
+    const tip=6*Math.exp(-(x*x+(y+52)**2)/1950);
+    const crown=12*ease((-y-170)/210);
+    return this.yaw*mid*(chin+tip+crown);
+  }
+
   // Project the convex face using a separate depth for the nose and cheeks.
   crown(u, v) {
     const x = (u - 702) * .526, y = (v - 925) * .526;
@@ -751,7 +765,8 @@ export class Rig {
     const depth = Math.max(0, 1 - (x/(dog?233:238))**2 - ((y + (dog?137:123))/255)**2);
     const nose = Math.exp(-((x*x + (y+49)**2)/2700));
     const cheek=dog?Math.exp(-(((Math.abs(x)-103)**2+(y+78)**2)/4700)):0;
-    const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9);
+    const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9)
+      +(dog?this.malteseTurn(u,v):0);
     const jaw = 10 * this.pose.jaw * ease((v - 874)/195);
     const dy = y + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
     const cos = this.cos, sin = this.sin;

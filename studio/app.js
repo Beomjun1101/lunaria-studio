@@ -52,7 +52,6 @@ let rig = new Rig();
 let mixer = new ExpressionMixer();
 const greeting = new Greeting();
 const view = {zoom:1,x:0,y:0};
-const cursor = {x:0,y:0};
 const settings = {};
 let current='lunaria';
 const slot=key=>current==='lunaria'?key:key+'.'+current;
@@ -377,25 +376,20 @@ function bindControls(avatar){
     drag={x:e.clientX,y:e.clientY,ox,oy,live};
   };
   avatar.onpointermove=e=>{
+    if(!drag)return;
     const rect=avatar.getBoundingClientRect();
-    if(drag){
-      const x=drag.ox+(e.clientX-drag.x)/rect.width;
-      const y=drag.oy+(e.clientY-drag.y)/rect.height;
-      if(drag.live)layout({placeX:x,placeY:y},false);
-      else{
-        view.x=clamp(x,-.42,.42);
-        view.y=clamp(y,-.4,.43);
-      }
-    }else{
-      cursor.x=clamp((e.clientX-rect.left)/rect.width*2-1,-1,1);
-      cursor.y=clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
+    const x=drag.ox+(e.clientX-drag.x)/rect.width;
+    const y=drag.oy+(e.clientY-drag.y)/rect.height;
+    if(drag.live)layout({placeX:x,placeY:y},false);
+    else{
+      view.x=clamp(x,-.42,.42);
+      view.y=clamp(y,-.4,.43);
     }
   };
   avatar.onlostpointercapture=()=>{
     if(drag?.live)layout({});
     drag=null;
   };
-  avatar.onpointerleave=()=>{cursor.x=cursor.y=0;};
   avatar.addEventListener('wheel',e=>{
     if(innerWidth<=760&&!e.ctrlKey)return;
     e.preventDefault();
@@ -672,7 +666,7 @@ function renderFrame(now) {
     camera.guide?.step!=='eyes');
   showTracking(corrected,now);
   const stable=camera.active?continuity.sample(corrected,now-camera.lastFace,now):null;
-  const base=camera.active?{...(stable||rest)}:demo(time,cursor);
+  const base=camera.active?{...(stable||rest)}:demo(time);
   if(paused)Object.assign(base,rest);
   const pose=mixer.speak(base,speech,dt,tracking==='live');
   const expression = settings.emotion/80;
