@@ -249,3 +249,46 @@ test('Missing video and mid-draw disconnects cannot repaint old pixels via the o
   $('alignOpacity').emit('input');
   assert.ok(cleared());
 });
+
+test('Switching avatars keeps only that rig’s applied offsets, never camera nodes',t=>{
+  const prior=globalThis.window,db=new Map();
+  globalThis.window={localStorage:{getItem:k=>db.get(k),setItem:(k,v)=>db.set(k,v)}};
+  t.after(()=>{if(prior)globalThis.window=prior;else delete globalThis.window;});
+  const {draw,$,live,align,drag}=setup(t);
+  function adjust(x){
+    $('alignOpen').emit('click');draw();
+    drag('source',x,0);
+    $('alignApply').emit('click');
+  }
+  align.setProfile('lunaria');
+  adjust(16);
+  const a=align.correct(live).x;
+  assert.ok(a>0);
+  align.setProfile('maltese');
+  near(align.correct(live).x,live.x);
+  adjust(-23);
+  const b=align.correct(live).x;
+  assert.ok(b<0);
+  align.setProfile('lunaria');
+  near(align.correct(live).x,a);
+  align.setProfile('maltese');
+  near(align.correct(live).x,b);
+  assert.equal(db.size,2);
+  for(const val of db.values())assert.deepEqual(Object.keys(JSON.parse(val)),['0eye']);
+});
+
+test('The same performer maps to separate face, shoulder and hand anchors',()=>{
+  const {nodes,hands}=sample();
+  nodes.features={nose:{x:.5,y:.4},chin:{x:.5,y:.5},mouth:{x:.5,y:.44},browL:{x:.6,y:.25},browR:{x:.4,y:.25}};
+  const a=[0,1].map(avatar=>{
+    const r=new Rig();
+    for(let k=0;k<60;k++)r.step(rest,1/32,k/32,{avatar},hands);
+    const f=jointFrame(nodes,r,960,680);
+    assert.equal(Object.keys(f.source).length,53);
+    return f;
+  });
+  for(const key of Object.keys(a[0].source)){
+    assert.deepEqual(a[0].source[key],a[1].source[key]);
+    assert.notDeepEqual(a[0].target[key],a[1].target[key]);
+  }
+});

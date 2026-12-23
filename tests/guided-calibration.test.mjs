@@ -153,3 +153,52 @@ test('Connecting and changing mount start a fresh guide, stop discards it withou
   camera.beginGuide();
   assert.equal(camera.guide,null);
 });
+
+test('Measured lids use individual endpoints and stay shut through 8 Hz gaps without sticking open or closed',()=>{
+  for(const hz of [8,15,32]){
+    const {filter,hold,push}=fixture('front',hz);
+    const front={...rest,eyeMeasured:true,closedL:.04,closedR:.12};
+    hold(front);
+    hold({...front,yaw:-.38});
+    hold({...front,yaw:.39});
+    assert.equal(filter.guide.step,'eyes');
+    hold({...front,closedL:.6});
+    assert.equal(filter.guide.step,'eyes');
+    const shut={...front,closedL:.61,closedR:.73};
+    hold(shut);
+    hold(front);
+    hold({...front,jaw:.55});
+    hold({...front,smile:.76});
+    assert.equal(filter.guide.step,'done');
+    hold(shut);
+    for(let i=0;i<hz*5;i++){
+      const frame=push(i%3?shut:{...shut,closedL:.405,closedR:.51});
+      assert.equal(frame.closedL,1);
+      assert.equal(frame.closedR,1);
+      const delayed=filter.read(filter.lastFace+1880/hz);
+      assert.ok(delayed.closedL>.995 && delayed.closedR>.995);
+    }
+    const wink=hold({...front,closedL:.55});
+    assert.equal(wink.closedL,1);
+    assert.ok(wink.closedR<.02);
+    const open=hold(front);
+    assert.ok(open.closedL<.02&&open.closedR<.02);
+  }
+});
+
+test('Eye calibration can be skipped independently and never learns a palm covering an eye',()=>{
+  const {filter,hold}=fixture('front',32);
+  const front={...rest,eyeMeasured:true};
+  hold(front);hold({...front,yaw:-.4});hold({...front,yaw:.4});
+  assert.equal(filter.guide.step,'eyes');
+  hold({...front,eyeCovered:true,closedL:1,closedR:1});
+  assert.equal(filter.guide.step,'eyes');
+  assert.ok(filter.skipEyes());
+  assert.equal(filter.guide.step,'closed');
+  assert.equal(filter.skipEyes(),false);
+  hold(front);hold({...front,jaw:.62});hold({...front,smile:.75});
+  assert.equal(filter.guide.step,'done');
+  const wink=hold({...front,closedR:.95});
+  assert.equal(wink.closedR,1);
+  assert.ok(wink.closedL<.02);
+});

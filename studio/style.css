@@ -84,12 +84,12 @@ h2 svg{color:#b7abf4}
 #defaultPose{min-height:30px;width:auto;max-width:42%;border-radius:8px;padding:3px 6px;font-size:12px}
 #defaultPose:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
-#expressions button{font-size:12px;gap:9px;flex-direction:column;color:var(--secondary)}
-#expressions canvas,#scenes button{display:block;width:100%;aspect-ratio:1;border-radius:13px;box-shadow:0 0 0 1px #ffffff19;transition:box-shadow .16s}
-#expressions canvas{background:linear-gradient(150deg,#494d70,#282a46)}
-#expressions button[aria-pressed=true]{color:#cfbfff;font-weight:600}
-#expressions button[aria-pressed=true] canvas,#scenes button[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent)}
-#expressions button[aria-pressed=true] canvas{background:linear-gradient(160deg,#baa4f4,#746acd)}
+:is(#expressions,#extraPoses) button{font-size:12px;gap:9px;flex-direction:column;color:var(--secondary)}
+:is(#expressions,#extraPoses) canvas,#scenes button{display:block;width:100%;aspect-ratio:1;border-radius:13px;box-shadow:0 0 0 1px #ffffff19;transition:box-shadow .16s}
+:is(#expressions,#extraPoses) canvas{background:linear-gradient(150deg,#494d70,#282a46)}
+:is(#expressions,#extraPoses) button[aria-pressed=true]{color:#cfbfff;font-weight:600}
+:is(#expressions,#extraPoses) button[aria-pressed=true] canvas,#scenes button[aria-pressed=true]{box-shadow:0 0 0 2px var(--surface),0 0 0 4px var(--accent)}
+:is(#expressions,#extraPoses) button[aria-pressed=true] canvas{background:linear-gradient(160deg,#baa4f4,#746acd)}
 #shortcuts{display:flex;justify-content:space-around;flex-wrap:wrap;gap:6px;margin-top:17px;color:var(--secondary);font-size:12px}
 #shortcuts span{display:inline-flex;align-items:center;gap:6px}
 #shortcuts kbd{display:grid;place-items:center;width:22px;height:22px;font:600 12px monospace;border-radius:6px;border:1px solid #ffffff26;background:#ffffff0a}
@@ -149,7 +149,7 @@ body.clean aside{display:none}
   .primary{min-height:44px}
   .controls{padding-bottom:env(safe-area-inset-bottom)}
   #stage[data-scene=sky]{background-size:cover;background-position:25%}
-  #expressions canvas,#scenes button{max-width:90px}
+  :is(#expressions,#extraPoses) canvas,#scenes button{max-width:90px}
   #status{margin-top:6px}
 }
 @media(max-width:350px){
@@ -275,3 +275,12 @@ body.only #stage{height:100dvh}
 #character section.expression-title{justify-content:space-between;margin-bottom:0}
 #avatarPicker{min-height:34px;width:52%;padding:4px 10px;border-radius:9px}
 #resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
+
+#extraPoses{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:16px}
+.key-grid,.look-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.look-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.key-grid label,.look-grid label{font-size:12px;color:#cec7f4}
+.key-grid select,.look-grid select{margin-top:6px;padding:4px 8px;min-height:35px}
+#profileNote,#jointProfile{margin:10px 0 0}
+#eyeStatus{color:#84e7d2;margin:5px auto;text-align:center}
+#voice .slider{margin-bottom:16px}

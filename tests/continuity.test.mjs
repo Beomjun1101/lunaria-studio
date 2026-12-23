@@ -244,3 +244,19 @@ test('Fast reversals with missed frames do not invert either front lock',()=>{
     for(const side of [0,1])checkMesh('front hair',7,36,(u,v)=>rig.lock(side,u,v));
   }
 });
+
+test('Broadcast interpolates ten joint bends and rejects invalid depth or finger data',()=>{
+  const a=frame(0,0),b=frame(100,1);
+  for(const [f,u] of [[a,0],[b,1]]){
+    Object.assign(f.hands[0],{curl:Array(10).fill(u),behind:u});
+    assert.ok(validFrame(f));
+  }
+  const stream=new PoseStream();
+  stream.push(a,0);stream.push(b,100);
+  const hand=stream.sample(interval+56).hands[0];
+  assert.deepEqual(hand.curl,Array(10).fill(.5));
+  near(hand.behind,.5);
+  for(const bad of [{curl:[0]},{curl:Array(10).fill(NaN)},{curl:Array(10).fill(-1)},{behind:1.1}]){
+    assert.equal(validFrame({...b,hands:[{...b.hands[0],...bad}]}),false);
+  }
+});

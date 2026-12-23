@@ -36,7 +36,7 @@ function bodyNodes(points,age){
   function node(i,threshold=.45){
     const p=points?.[i],score=confidence(p)*weight;
     if(!(score>=threshold)||p.x<-.05||p.x>1.05||p.y<-.05||p.y>1.05)return null;
-    return {x:p.x,y:p.y,confidence:score};
+    return {x:p.x,y:p.y,confidence:score,...(Number.isFinite(p.z)?{z:p.z}:{})};
   }
   return [0,1].map(i=>{
     const shoulder=node(11+i),elbow=node(13+i),wrist=node(15+i,.38);
@@ -76,7 +76,9 @@ function withElbow(hand,arm,reference,aspect){
     weight*=clamp01((1.18-Math.hypot(hand.x-p.x,hand.y-p.y))/.72);
   }
   if(weight<.4)return hand;
-  return {...hand,shoulderX:shoulder.x,shoulderY:shoulder.y,
+  const dz=arm.wrist?.z-arm.shoulder.z;
+  const depth=Number.isFinite(dz)&&weight>.55?{behind:clamp01((dz/reference.width-.22)/.48)}:{};
+  return {...hand,...depth,shoulderX:shoulder.x,shoulderY:shoulder.y,
     elbowX:elbow.x,elbowY:elbow.y,elbowConfidence:weight};
 }
 
@@ -367,7 +369,26 @@ export class Detector {
     const points=result.faceLandmarks[0];
     const blink=this.eyelids.measure(points,aspect,pose,timestamp);
     nodes.eyes=[mean(points[362],points[263]),mean(points[33],points[133])];
+    // Palm centres may hide a single eye without losing the face.
+    // Do not teach a false wink or a turn from those landmarks.
+    const masks=nodes.hands.filter(Boolean).map(h=>{
+      const centre=mean(h[0],h[9]);
+      return {centre,radius:Math.min(.32*ref.width, .52*distance(h[0],h[9],aspect))};
+    });
+    const covered=nodes.eyes.map(eye=>masks.some(m=>distance(eye,m.centre,aspect)<m.radius));
+    for(const [i,key] of ['closedL','closedR'].entries()){
+      if(!covered[i])this[key]={value:blink[key],time:timestamp};
+      else blink[key]=timestamp-this[key]?.time<280?this[key].value:0;
+    }
+    nodes.features={};
+    for(const [id,j] of Object.entries({nose:1,chin:152,browL:334,browR:105})){
+      if(validXY(points[j]))nodes.features[id]={x:points[j].x,y:points[j].y};
+    }
+    if(validXY(points[13])&&validXY(points[14]))nodes.features.mouth=mean(points[13],points[14]);
     nodes.blink=blink;
+    if(covered.every(Boolean))
+      return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
+    if(covered.some(Boolean))pose.eyeCovered=true;
     return {...pose,...blink,eyeMeasured:true,nodes,shoulders};
   }
 

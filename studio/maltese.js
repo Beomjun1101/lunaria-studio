@@ -1,5 +1,5 @@
 import {clamp,ease,express,rest} from './physics.js';
-import {drawMouth} from './face.js';
+import {puppyEye,puppyMouth} from './puppy-face.js';
 
 // Horizontal distance from the face centre to the inner ear edge.
 const earInset=150,earWidth=208;
@@ -36,45 +36,39 @@ export function makeMaltese(parts){
   hair.drawImage(source,0,0);
   parts.long=back;
 
+  // The lace, bow and bell share an image. Anchor the ribbon at its
+  // knot, keeping the rigid metal on its own pendulum.
+  const lace=parts.lace;
+  for(const [key,region] of [['collar',[0,0,320,97]],['bow',[114,71,92,75]],['bell',[139,97,42,50]]]){
+    const [x,y,w,h]=region;
+    const part=document.createElement('canvas');
+    part.width=w;part.height=h;
+    const c=part.getContext('2d');
+    c.translate(-x,-y);
+    if(key==='bell'){
+      c.beginPath();c.ellipse(160,131,18.8,18.6,0,0,2*Math.PI);
+      c.rect(152,98,16,22);c.clip();
+    }
+    c.drawImage(lace,0,0);
+    if(key==='bow'){
+      c.clearRect(0,0,320,96);
+      c.globalCompositeOperation='destination-out';
+      c.beginPath();c.ellipse(160,131,18.6,18.6,0,0,2*Math.PI);
+      c.rect(152,98,16,22);c.fill();
+    }
+    parts[key]=part;
+  }
+
   const face=document.createElement('canvas');
   face.width=500;
   face.height=540;
   const ctx=face.getContext('2d');
-  const lips=document.createElement('canvas');
-  lips.width=240;
-  lips.height=220;
-  const layer=lips.getContext('2d');
-  layer.translate(120-703,110-941);
-  const mouths={...parts,neutral:parts.lip};
   function paint(p){
     ctx.clearRect(0,0,500,540);
     ctx.drawImage(parts.skin,35,20,430,505);
-    for(const [i,side] of ['L','R'].entries()){
-      const shut=clamp(p['closed'+side]),mix=ease((shut-.59)/.36);
-      const x=250+(i?1:-1)*88;
-      const y=294+7*shut;
-      const height=(94+12*p.wide-6*p.smile)*(1-.79*shut);
-      const half=(img,alpha,h,offset)=>{
-        ctx.globalAlpha=alpha;
-        ctx.drawImage(img,i*img.width/2,0,img.width/2,img.height,
-          x-88+offset,y-h/2,176,h);
-      };
-      ctx.save();
-      ctx.strokeStyle='#997369';
-      ctx.lineWidth=2.7;
-      ctx.lineCap='round';
-      const brow=232-p['brow'+side]*18;
-      ctx.beginPath();
-      ctx.moveTo(x-38,brow+(i?0:7));
-      ctx.quadraticCurveTo(x,brow-13,x+38,brow+(i?7:0));
-      ctx.stroke();
-      half(parts.eyes,1-mix,height,p.gazeX*3);
-      half(parts.blink,mix,46,0);
-      ctx.restore();
-    }
-    layer.clearRect(583,831,240,220);
-    drawMouth(layer,mouths,p);
-    ctx.drawImage(lips,164,354,172,154);
+    puppyEye(ctx,parts,p,0);
+    puppyEye(ctx,parts,p,1);
+    puppyMouth(ctx,parts,p);
   }
   function thumbnail(target,style){
     target.width=target.height=200;
@@ -91,42 +85,58 @@ export function makeMaltese(parts){
   return {face,paint,thumbnail};
 }
 
-export function drawMaltese(draw,rig,head,front){
+export function drawMaltese(draw,rig,head,front,garment){
   if(!front){
-    // Preserve the crown and the curls. Shorten the straight middle
-    // section gradually, keeping the ends just below the shoulders.
-    draw('long',32,48,(u,v)=>{
-      const ramp=t=>t<=0?0:t<.12?t*t/.24:t-.06;
-      const drop=510*(ramp(v-.19)-ramp(v-.82));
-      const width=1020-207*ease((v-.30)/.46);
-      return rig.rear(552+(u-.5)*width,24+1190*v-drop);
-    });
+    draw('long',32,48,(u,v)=>rig.shortHair(u,v));
     return;
   }
-  draw('knit',36,56,(u,v)=>rig.torso(167+770*u,535+1330*v));
-  draw('lace',12,8,(u,v)=>{
-    const swing=rig.pin[0].angle()*rig.settings.jewels/72;
-    return rig.frame(444+216*u+Math.sin(swing)*22*v*v,615+88*v);
+  // Preserve the fitted collar at the shoulder roots. Ease the heavier
+  // cable knit outwards underneath the fold, away from the waist.
+  draw('knit',36,56,(u,v)=>{
+    const width=770+24*ease((v-.13)/.07)-52*ease((v-.265)/.14);
+    const rib=ease((v-.205)/.14)*ease((.57-v)/.21);
+    return rig.torso(552+(u-.5)*width,535+1330*v+22*rib);
   });
+  garment?.(rig);
+  if(rig.settings.accessory!==0){
+    const swing=rig.pendant.angle()*rig.settings.jewels/72;
+    draw('collar',12,6,(u,v)=>rig.frame(444+216*u,615+58*v));
+    draw('bow',8,8,(u,v)=>rig.frame(521+62*u+Math.sin(swing)*5*v*v,657.5+45*v));
+    if(rig.settings.accessory!==2){
+      const root=rig.frame(...rig.profile.pendant);
+      const a=clamp(swing*1.6,-.52,.52)*rig.settings.hairpin/65;
+      draw('bell',2,3,(u,v)=>({
+        x:root.x+(u-.5)*28*Math.cos(a)+30*v*Math.sin(a),
+        y:root.y+30*v*Math.cos(a)-(u-.5)*28*Math.sin(a)
+      }));
+    }
+  }
   const project=(x,y)=>{
     const v=925+(y-427)/.526;
     const pt=head(702+x/.526,Math.max(0,v));
     const dy=Math.min(0,v)*.526;
     return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
   };
-  draw('dogFace',28,32,(u,v)=>project(500*u-250,540*v));
+  draw('dogFace',28,32,(u,v)=>{
+    const x=500*u-250,y=540*v;
+    const cheek=ease((y-291)/68)*ease((465-y)/54)*ease(Math.abs(x)/124);
+    const smile=rig.pose.smile+rig.pose.joy*.45;
+    return project(x+cheek*smile*x*.018,y-cheek*smile*6);
+  });
   draw('fringe',28,32,(u,v)=>{
     const x=560*u-280,y=598*v-79;
     return rig.fringePoint(x,y,project(x,y));
   });
   for(const [i,key] of ['left','right'].entries()){
-    const swing=rig.pin[i].angle()*rig.settings.earrings/75;
+    const side=i?1:-1;
+    const ear=rig.ears[i]*rig.settings.earrings/75;
+    const swing=rig.pin[i].angle()*rig.settings.earrings/75+ear*side;
     draw(key,10,16,(u,v)=>{
       const x=earX(i)+earWidth*u;
       const pt=project(clamp(x,-340,340),295*v-33);
       const extra=x-clamp(x,-340,340);
-      return {x:pt.x+extra*rig.cos+Math.sin(swing)*50*v*v,
-        y:pt.y+extra*rig.sin-15*(1-Math.cos(swing))*v};
+      return {x:pt.x+extra*rig.cos+Math.sin(swing)*68*v*v+side*ear*v*12,
+        y:pt.y+extra*rig.sin-15*(1-Math.cos(swing))*v-ear*108*v*v};
     });
   }
 }

@@ -1,4 +1,4 @@
-const styles=new Map([['KeyZ','laugh'],['KeyC','wave']]);
+
 const fields='input,textarea,select,dialog,[role="dialog"],[role="alertdialog"],[role="textbox"],[role="searchbox"],[role="combobox"]';
 function editing(node){
   // Native sliders and checkboxes don't accept text. Keep the expression
@@ -9,6 +9,15 @@ function editing(node){
 
 export function expressionKeys(onSmile){
   let held=[],smileDown=false,composing=false,pending='';
+  let styles=new Map([['KeyZ','laugh'],['KeyC','wave']]),smile='KeyX';
+  function bind(list){
+    if(!Array.isArray(list)||list.length!==3||new Set(list).size!==3||
+       !list.every(code=>typeof code==='string'&&/^Key[A-Z]$/.test(code)))return false;
+    clear();
+    styles=new Map([[list[0],'laugh'],[list[2],'wave']]);
+    smile=list[1];
+    return true;
+  }
   function clear(){
     held=[];
     pending='';
@@ -25,12 +34,12 @@ export function expressionKeys(onSmile){
   window.addEventListener('keydown',e=>{
     // Physical codes stay the same when the keyboard switches to Hangul.
     const {code}=e;
-    if(code!=='KeyX'&&!styles.has(code))return;
+    if(code!==smile&&!styles.has(code))return;
     if(e.defaultPrevented||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
        e.getModifierState?.('AltGraph')||composing||e.isComposing||e.keyCode===229||
        e.key==='Dead'||blocked(e))return;
     e.preventDefault();
-    if(code==='KeyX'){
+    if(code===smile){
       if(smileDown)return;
       held=[];
       pending='';
@@ -43,7 +52,7 @@ export function expressionKeys(onSmile){
   });
   // Release keys even if focus, modifiers or the input language changed.
   window.addEventListener('keyup',e=>{
-    if(e.code==='KeyX')smileDown=false;
+    if(e.code===smile)smileDown=false;
     else if(styles.has(e.code))held=held.filter(code=>code!==e.code);
   },true);
   document.addEventListener('compositionstart',()=>{composing=true;clear();});
@@ -53,6 +62,7 @@ export function expressionKeys(onSmile){
   window.addEventListener('blur',leave);
   window.addEventListener('pagehide',leave);
   return {
+    bind,
     get active(){return styles.get(held.at(-1))??'';},
     // A quick tap can begin and end between two 32 fps frames.
     sample(){

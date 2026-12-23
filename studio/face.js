@@ -1,5 +1,22 @@
 import {clamp, ease, lerp, eyes} from './physics.js';
 
+// Skin tint follows the cheekbone. The broad peach wash has no hard
+// boundary and fades before the rim of the face. Its centre is warmer.
+export function cheek(ctx,x,y,w,h,angle,strength){
+  ctx.save();
+  ctx.translate(x,y);
+  ctx.rotate(angle);
+  ctx.scale(w,h);
+  const tint=ctx.createRadialGradient(0,0,0,0,0,1);
+  tint.addColorStop(0,'rgba(245,108,108,'+strength+')');
+  tint.addColorStop(.32,'rgba(249,126,123,'+strength*.84+')');
+  tint.addColorStop(.68,'rgba(255,156,132,'+strength*.34+')');
+  tint.addColorStop(1,'rgba(255,167,145,0)');
+  ctx.fillStyle=tint;
+  ctx.fillRect(-1,-1,2,2);
+  ctx.restore();
+}
+
 // Small lash roots follow the same cubic as the lid at every aperture.
 function cubic(t,a,b,c,d) {
   const u=1-t;
@@ -28,7 +45,7 @@ function drawEye(ctx, iris, side, pose) {
   ctx.scale(side*1.04,1.06);
   ctx.save();
   ctx.translate(0,-78-brow*21+6*blink);
-  ctx.rotate(-pose.frown*.2+brow*.06);
+  ctx.rotate((brow>0?.22:-.2)*pose.frown+brow*.06);
   ctx.fillStyle='rgba(99,68,87,.62)';
   ctx.beginPath();
   ctx.moveTo(-90,9);
@@ -48,7 +65,8 @@ function drawEye(ctx, iris, side, pose) {
     ctx.fillRect(-1,-1,2,2);
     ctx.restore();
   };
-  wash(34,90-10*joy,102,64,'rgba(252,130,151,'+(.18+.09*joy)+')');
+  const warmth=clamp(pose.blush||0);
+  cheek(ctx,31,87-7*joy-3*pose.smile,120+8*warmth,58+7*warmth,-.12,.096+.178*warmth);
   wash(20,top+5,108,45,'rgba(221,110,144,.24)');
 
   // Soft, almost level inner corner and a low, rounded outer corner.
@@ -97,6 +115,7 @@ function drawEye(ctx, iris, side, pose) {
     ctx.stroke();
     ctx.fillStyle='rgba(255,255,255,.95)';
     ctx.beginPath();
+    ctx.translate((pose.yaw*.9+pose.gazeX)*-3,pose.pitch*2);
     ctx.moveTo(-6,-33);
     ctx.quadraticCurveTo(0,-36,6,-33);
     ctx.lineTo(0,-26);
@@ -224,6 +243,19 @@ export function drawMouth(ctx, parts, pose) {
   const gap = jaw*(41 + jaw*69 + round*10);
   ctx.save();
   ctx.translate(703,941 + jaw * 11);
+  // Blend a continuous lower lip curve instead of inverting the texture
+  // through zero height when a smile changes to a pout.
+  const down=ease((pose.frown-.26)/.55)*ease((.21-jaw)/.16);
+  if(down>0){
+    ctx.globalAlpha=down;
+    ctx.beginPath();
+    ctx.moveTo(-width*.42,4*down);
+    ctx.quadraticCurveTo(0,-10*down,width*.42,4*down);
+    ctx.lineCap='round';
+    ctx.lineWidth=3.2;
+    ctx.strokeStyle='#995c70';
+    ctx.stroke();
+  }
   ctx.globalCompositeOperation='lighter';
   const next = shapes.findIndex(([value]) => value >= jaw);
   const [a, first] = shapes[Math.max(0,next-1)];
@@ -231,7 +263,7 @@ export function drawMouth(ctx, parts, pose) {
   const t = b > a ? ease((jaw-a)/(b-a)) : 0;
   const paint = (name, alpha) => {
     if (alpha <= 0) return;
-    ctx.globalAlpha=alpha;
+    ctx.globalAlpha=alpha*(1-down);
     const [center,aperture,scale]=lips[name];
     const h = aperture ? gap/aperture : name==='neutral' ? 33 : 24+112*jaw;
     const w = width*scale;

@@ -1,3 +1,4 @@
+import {avatarFor} from './avatars.js';
 import {connectOutput} from './output-control.js';
 import {FPS,FrameClock} from './clock.js';
 import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
@@ -37,12 +38,24 @@ function icon(name) {
   return '<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>';
 }
 document.querySelectorAll('[data-icon]').forEach(node=>node.outerHTML=icon(node.dataset.icon));
-const rig = new Rig();
-const mixer = new ExpressionMixer();
+let rig = new Rig();
+let mixer = new ExpressionMixer();
 const greeting = new Greeting();
 const view = {zoom:1,x:0,y:0};
 const cursor = {x:0,y:0};
 const settings = {};
+let current='lunaria';
+const slot=key=>current==='lunaria'?key:key+'.'+current;
+function readSetting(key){
+  try{return window.localStorage.getItem(slot(key));}catch{}
+}
+function readJSON(key){
+  try{return JSON.parse(readSetting(key));}catch{}
+}
+function writeSetting(key,value){
+  try{window.localStorage.setItem(slot(key),value);}
+  catch{toast('저장 공간에 접근할 수 없어 이 탭에서만 적용해요.');}
+}
 let time = 0, paused = false, selected = 'happy';
 let tracking = 'off', toastTimer, drag, uiTimer;
 let model;
@@ -71,7 +84,7 @@ $('alignOpen').hidden=!canCamera || typeof $('alignDialog').showModal!=='functio
 if(!canRecord)$('voice').querySelector('.hint').textContent='울림을 막으려면 이어폰을 착용하세요.';
 const voice=canVoice?setupVoice($,toast):null;
 const output=connectOutput($,toast,syncClock);
-$('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;};
+$('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
   for(const tab of $('tabs').children) {
@@ -141,10 +154,11 @@ const prompts={
   front:['정면을 바라봐 주세요','눈을 편하게 뜨고 입을 가볍게 다물어 주세요.'],
   left:['← 왼쪽을 봐 주세요','고개를 왼쪽으로 20~35° 돌려 주세요.'],
   right:['오른쪽을 봐 주세요 →','고개를 오른쪽으로 20~35° 돌려 주세요.'],
+  eyes:['두 눈을 감아 주세요','정면에서 양쪽 눈을 0.5초 감았다가 떠 주세요.'],
   closed:['정면에서 입을 다물어 주세요','입술에 힘을 빼고 편하게 다물어 주세요.'],
   open:['입을 크게 벌려 주세요','정면을 보며 “아” 하듯 입을 열어 주세요.'],
   smile:['활짝 웃어 주세요','카메라를 보며 입꼬리를 올려 주세요.'],
-  done:['표정 보정 완료','고개 회전, 입 벌림, 웃는 정도를 맞췄어요.']
+  done:['표정 보정 완료','고개를 돌리고 눈을 감아 보세요. 왼눈과 오른눈 상태를 따로 확인할 수 있어요.']
 };
 const guideSteps=Object.keys(prompts);
 function showGuide(){
@@ -160,13 +174,14 @@ function showGuide(){
   const [title,help]=prompts[step];
   const done=step==='done';
   const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
-  set('guideCount',done?'6 / 6':(guideSteps.indexOf(step)+1)+' / 6 · 0.5초 유지');
-  set('skipGuide',done?'확인':'건너뛰기');
+  const count=guideSteps.length-1;
+  set('guideCount',done?count+' / '+count:(guideSteps.indexOf(step)+1)+' / '+count+' · 0.5초 유지');
+  set('skipGuide',done?'확인':step==='eyes'?'눈 보정만 건너뛰기':'건너뛰기');
   set('guideTitle',title);
   set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 화면 각도를 맞춰 주세요.':hint||help);
   if($('guideProgress').value!==progress)$('guideProgress').value=progress;
 }
-$('skipGuide').onclick=()=>{camera.cancelGuide();showGuide();};
+$('skipGuide').onclick=()=>{if(!camera.skipEyes?.())camera.cancelGuide();showGuide();};
 $('restartGuide').onclick=()=>{camera.beginGuide();showGuide();};
 
 let mount='front';
@@ -229,17 +244,19 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden) verifySes
 const inputs = [...document.querySelectorAll('input[type=range]:not([data-layout]):not(#pitch):not(#alignOpacity)')];
 function sync(input) {
   input.style.setProperty('--progress',((input.value-input.min)/(input.max-input.min)*100)+'%');
-  input.previousElementSibling.value = input.value+'%';
-  settings[input.id] = Number(input.value);
+  const delay=input.id==='lipDelay';
+  input.previousElementSibling.value=input.value+(delay?' ms':'%');
+  settings[input.id]=Number(input.value)/(delay?1000:1);
 }
 for (const input of inputs) {
   sync(input);
-  input.oninput = ()=>sync(input);
+  input.oninput=()=>{sync(input);saveMotion();};
 }
 
-const poses = [...$('expressions').querySelectorAll('button')];
+const poses=[...$('expressions').querySelectorAll('button'),...$('extraPoses').querySelectorAll('button')];
 function selectPose(name) {
-  selected = name;
+  selected=name;
+  if(poses.slice(4).some(b=>b.dataset.pose===name))$('extra').open=true;
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
 const defaultPose=$('defaultPose');
@@ -249,25 +266,50 @@ function useDefault(name,save=false){
   defaultPose.value=pose;
   selectPose(pose);
   if(save){
-    try{window.localStorage.setItem(preference,pose);}
-    catch{toast('이 탭에만 기본 표정을 적용했어요.');}
+    writeSetting(preference,pose);
   }
 }
-let savedPose;
-try{savedPose=window.localStorage.getItem(preference);}catch{}
-useDefault(savedPose);
+useDefault(readSetting(preference));
 defaultPose.onchange=()=>{
   useDefault(defaultPose.value,true);
   defaultPose.blur?.();
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
 const keys=expressionKeys(()=>selectPose('happy'));
+const keyIds=['laugh','smile','wave'];
+const originalKeys=['KeyZ','KeyX','KeyC'];
+let shortcuts=originalKeys;
+function bindKeys(values,save=false){
+  if(!keys.bind(values)){keys.bind(originalKeys);values=originalKeys;}
+  shortcuts=[...values];
+  for(const [i,id] of keyIds.entries()){
+    $(id+'Key').value=values[i];
+    $(id+'Cap').textContent=values[i].slice(3);
+  }
+  poses.find(b=>b.dataset.pose==='happy')?.setAttribute('aria-keyshortcuts',values[1].slice(3));
+  if(save)writeSetting('lunaria.keys',JSON.stringify(shortcuts));
+  $('shortcuts').dataset.active='change';
+  showShortcut('');
+}
+for(const [i,id] of keyIds.entries()){
+  const control=$(id+'Key');
+  control.innerHTML=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ',c=>'<option value="Key'+c+'">'+c+'</option>').join('');
+  control.onchange=()=>{
+    const next=[...shortcuts];
+    const duplicate=next.indexOf(control.value);
+    if(duplicate>=0)next[duplicate]=next[i];
+    next[i]=control.value;
+    bindKeys(next,true);
+    control.blur?.();
+  };
+}
+bindKeys(readJSON('lunaria.keys'));
 function showShortcut(action){
   const active=action||(selected==='happy'?'happy':'');
   if($('shortcuts').dataset.active===active)return;
   $('shortcuts').dataset.active=active;
-  $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · Z를 놓으면 돌아와요.':
-    action==='wave'?'오른손으로 인사하는 중이에요.':'Z와 C를 놓으면 원래 표정과 자세로 돌아와요.';
+  $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · '+shortcuts[0].slice(3)+' 키를 놓으면 돌아와요.':
+    action==='wave'?'오른손으로 인사하는 중이에요.':shortcuts[0].slice(3)+'와 '+shortcuts[2].slice(3)+'를 놓으면 원래 표정과 자세로 돌아와요.';
 }
 function scene(name) {
   stage.dataset.scene = name;
@@ -294,13 +336,9 @@ function layout(values,save=true){
     settings[key]=Number(input.value)/100;
   }
   showZoom();
-  if(save)try{
-    window.localStorage.setItem(layoutKey,JSON.stringify(settings,Object.keys(placement)));
-  }catch{}
+  if(save)writeSetting(layoutKey,JSON.stringify(settings,Object.keys(placement)));
 }
-let restored;
-try{restored=JSON.parse(window.localStorage.getItem(layoutKey));}catch{}
-layout(restored||placement,false);
+layout(readJSON(layoutKey)||placement,false);
 for(const key of Object.keys(placement)){
   $(key).oninput=()=>{
     $('studioCloseup').checked=false;
@@ -370,10 +408,52 @@ avatar.addEventListener('wheel',e=>{
   zoom(Math.exp(-e.deltaY*.0015));
 },{passive:false});
 
+function saveMotion(){
+  if(!settings.placeSize)return;
+  const data=Object.fromEntries(inputs.map(el=>[el.id,Number(el.value)]));
+  for(const k of ['wardrobe','accessory','eco','wideArms'])data[k]=settings[k];
+  writeSetting('lunaria.motion',JSON.stringify(data));
+}
+function looks(){
+  settings.wardrobe=Number($('wardrobe').value)||0;
+  settings.accessory=Number($('accessory').value??1);
+  settings.eco=$('eco').checked?1:0;
+}
+for(const key of ['wardrobe','accessory','eco'])$(key).onchange=()=>{
+  looks();saveMotion();resize();$(key).blur?.();
+};
+function restoreProfile(id){
+  const profile=avatarFor(id);
+  const dog=profile.id==='maltese';
+  current=profile.id;
+  settings.avatar=profile.index;
+  alignment.setProfile?.(current);
+  const data=readJSON('lunaria.motion')||{};
+  for(const input of inputs){
+    input.value=Number.isFinite(data[input.id])?data[input.id]:input.defaultValue??input.value;
+    sync(input);
+  }
+  $('wideArms').checked=settings.wideArms=data.wideArms===true;
+  $('eco').checked=data.eco===1;
+  $('accessory').value=String([0,1,2].includes(data.accessory)?data.accessory:1);
+  $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
+  looks();
+  $('simpleLook').textContent=dog?'리본만':'귀걸이만';
+  $('earName').textContent=dog?'강아지 귀':'귀걸이';
+  $('jewelName').textContent=dog?'목걸이 방울':'머리핀 보석';
+  $('profileNote').textContent=profile.name+'의 배치, 기본 표정, 동작을 따로 저장해요.';
+  $('jointProfile').textContent=profile.name+' 전용 관절 · 얼굴과 양팔, 손가락 최대 53점';
+  layout({...placement,...readJSON(layoutKey)},false);
+  useDefault(readSetting(preference));
+  bindKeys(readJSON('lunaria.keys'));
+  resize();
+}
 $('reset').onclick = ()=>{
   keys.clear();
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
   useDefault('happy',true);
+  $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
+  looks();bindKeys(originalKeys,true);resize();
   greeting.reset();
   selectMount('front');
   setAttention(false);
@@ -408,8 +488,8 @@ $('expand').onclick = async ()=>{
 };
 
 function resize(full=false) {
-  const scale=full===true?1:model?.budget?.scale??1;
-  const ratio=scale*Math.min(2,devicePixelRatio,2140/Math.max(stage.clientWidth,stage.clientHeight));
+  const scale=full===true?1:Math.min(settings.eco?.67:1,model?.budget?.scale??1);
+  const ratio=scale*Math.min(settings.eco?1:2,devicePixelRatio,2140/Math.max(stage.clientWidth,stage.clientHeight));
   const w=Math.max(1,Math.round(stage.clientWidth*ratio)),h=Math.max(1,Math.round(stage.clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
@@ -505,6 +585,14 @@ $('record').onclick=()=>{
 };
 
 const frameClock=new FrameClock();
+const syllables=[];
+function speechAt(now,sample){
+  const delay=(settings.lipDelay||0)*1000;
+  if(!sample||!delay){syllables.length=0;return sample;}
+  syllables.push({at:now,sample});
+  while(syllables.length>1&&(syllables[1].at<=now-delay||syllables.length>14))syllables.shift();
+  return syllables[0].at<=now-delay?syllables[0].sample:{jaw:0,round:0,speaking:false};
+}
 function animate(now) {
   requestAnimationFrame(animate);
   renderFrame(now);
@@ -518,7 +606,7 @@ function renderFrame(now) {
   showGuide();
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
-  const speech=voice?.speech(dt);
+  const speech=speechAt(now,voice?.speech(dt));
   const indicator=$('speechStatus');
   indicator.hidden=!speech;
   if(speech&&indicator.dataset.active!==String(speech.speaking)){
@@ -529,7 +617,15 @@ function renderFrame(now) {
   if(paused)Object.assign(base,rest);
   const pose=mixer.speak(base,speech,dt,tracking==='live');
   const expression = settings.emotion/80;
-  for (const key of ['closedL','closedR','smile','jaw','round','wide','frown']) {
+  const eyes=$('eyeStatus');
+  eyes.hidden=tracking!=='live'||!live;
+  if(!eyes.hidden){
+    const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
+    const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR);
+    if(eyes.textContent!==label)eyes.textContent=label;
+  }
+  // Expression intensity must not prevent the eyelids meeting.
+  for (const key of ['smile','jaw','round','wide','frown']) {
     pose[key] = clamp(pose[key]*expression);
   }
   const action=keys.sample();
@@ -587,20 +683,33 @@ window.addEventListener('pagehide',()=>{backgroundClock?.terminate();backgroundC
 
 try {
   resize();
-  model = await createModel(avatar);
+  let saved;
+  try{saved=window.localStorage.getItem('lunaria.avatar');}catch{}
+  model = await createModel(avatar,avatarFor(saved).id);
   const picker=$('avatarPicker');
-  let current='lunaria';
-  async function choose(id){
+  async function choose(id,initial=false){
     picker.disabled=true;
     $('onair').disabled=true;
     try{
       await model.select(id);
-      current=id;
+      if(id!==current){
+        rig=new Rig();
+        mixer=new ExpressionMixer();
+        greeting.reset();
+        keys.clear();
+      }
+      syllables.length=0;
+      restoreProfile(id);
       avatar.setAttribute('aria-label',id==='maltese'?'말티즈 실시간 상반신 모델':'루나리아 실시간 상반신 모델');
-      try{localStorage.setItem('lunaria.avatar',id);}catch{}
+      try{window.localStorage.setItem('lunaria.avatar',id);}catch{}
     }catch(error){
       console.error(error);
-      toast('아바타를 불러오지 못해 현재 모델을 유지해요.');
+      if(initial){
+        if(id==='lunaria')throw error;
+        await model.select('lunaria');
+        restoreProfile('lunaria');
+        toast('말티즈를 불러오지 못해 루나리아로 시작해요.');
+      }else toast('아바타를 불러오지 못해 현재 모델을 유지해요.');
     }finally{
       picker.value=current;
       picker.disabled=false;
@@ -608,17 +717,14 @@ try {
     }
     for(const button of poses)model.thumbnail(button.firstElementChild,button.dataset.pose);
   }
-  let saved;
-  try{saved=localStorage.getItem('lunaria.avatar');}catch{}
-  await choose(saved==='maltese'?'maltese':'lunaria');
+  await choose(avatarFor(saved).id,true);
   picker.onchange=()=>{
     if(output.active||recording){
       picker.value=current;
       toast('방송 출력이나 녹화를 종료한 뒤 아바타를 바꿔 주세요.');
       return;
     }
-    choose(picker.value);
-    picker.blur();
+    return choose(picker.value).finally(()=>picker.blur?.());
   };
   $('loading').hidden = true;
   modeButton();

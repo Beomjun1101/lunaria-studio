@@ -3,14 +3,17 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {accessSync,constants,statSync} from 'node:fs';
 import {readFile} from 'node:fs/promises';
-import {paths} from './studio/render.js';
+import {pathsFor} from './studio/render.js';
+import {avatars} from './studio/avatars.js';
 import {validFrame} from './studio/clock.js';
-import {mocPath,validMoc} from './auth.mjs';
+import {mocPaths,validMoc} from './auth.mjs';
 
 const files=new Set(['overlay.html','studio/overlay.js','studio/overlay.css','studio/clock.js',
   'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js','studio/maltese.js',
-  'studio/cubism-params.js','studio/lunaria.js',mocPath.slice(1),
-  ...Object.values(paths).map(s=>'parts/'+s+'.png')]);
+  'studio/cubism-params.js','studio/lunaria.js','studio/avatars.js','studio/puppy-face.js','studio/wardrobe.js']);
+const allowed=new Map(Object.values(avatars).map(({id,moc})=>[id,new Set([
+  moc,...Object.values(pathsFor(id)).map(key=>'parts/'+key+'.png')
+])]));
 const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png',moc3:'application/octet-stream'};
 
 export function desktopCommand(platform) {
@@ -112,10 +115,10 @@ export function outputService(origin){
       res.on('close',()=>live?.clients.delete(res));
       return;
     }
-    if(!files.has(path))return res.writeHead(404,headers).end();
+    if(!files.has(path)&&!allowed.get(live.avatar)?.has(path))return res.writeHead(404,headers).end();
     const channel=live;
     const data=path.startsWith('parts/')?await channel.model?.('/'+path):await readFile(new URL('./'+path,import.meta.url));
-    if(!data || channel!==live || ('/'+path===mocPath&&!validMoc(data)))return res.writeHead(404,headers).end();
+    if(!data || channel!==live || (mocPaths.includes('/'+path)&&!validMoc(data)))return res.writeHead(404,headers).end();
     const result=path==='overlay.html'&&channel.avatar==='maltese'
       ?Buffer.from(data).toString('utf8').replace('<canvas ','<canvas data-avatar="maltese" ')
       :data;

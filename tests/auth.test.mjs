@@ -65,8 +65,8 @@ test('Cache only authorized PNGs within one session and revoke output access imm
   assert.equal(requests.at(-1),studio+'/logout');
 });
 
-test('Only a complete authorized Lunaria MOC3 response is cached and sent',async()=>{
-  const path='/parts/lunaria.moc3',type='application/octet-stream';
+for(const id of ['lunaria','maltese'])test(id+' caches only an authorized model response',async()=>{
+  const path='/parts/'+id+'.moc3',type='application/octet-stream';
   const oversized=Buffer.alloc(8*1024*1024+1);
   oversized.write('MOC3');
   const replies=[[Buffer.from('MOC3'),'image/png'],[png,type],[oversized,type],[Buffer.from('MOC3'),type]];

@@ -15,7 +15,7 @@ test('Maltese assets are unique and in the authenticated model registry',()=>{
 test('Maltese hair and ears stay inside Cubism sampling bounds during head turns',()=>{
   const rig=new Rig();
   for(let i=0;i<60;i++){
-    rig.step({...rest,yaw:Math.sin(i/10),roll:Math.cos(i/9)},1/32,i/32,{},[]);
+    rig.step({...rest,yaw:Math.sin(i/10),roll:Math.cos(i/9)},1/32,i/32,{avatar:1},[]);
     const head=(x,y)=>{
       assert.ok(x>=0&&x<=1378&&y>=0&&y<=1142);
       return rig.head(x,y);
@@ -32,7 +32,7 @@ test('Maltese hair and ears stay inside Cubism sampling bounds during head turns
 });
 
 test('Shoulder-length Maltese hair retains a continuous mesh from crown through curled ends',()=>{
-  const rear=(x,y)=>({x,y});
+  const rig=new Rig();rig.rear=(x,y)=>({x,y});
   drawMaltese((key,w,h,project)=>{
     assert.equal(key,'long');
     for(const u of [0,.5,1]){
@@ -44,5 +44,43 @@ test('Shoulder-length Maltese hair retains a continuous mesh from crown through 
       }
       assert.ok(prev.y>860&&prev.y<920);
     }
-  },{rear},null,false);
+  },rig,null,false);
+});
+
+test('Blush eases in and fades independently of speech for both avatars',()=>{
+  for(const avatar of [0,1]){
+    const r=new Rig();
+    const advance=(i,blush=0,jaw=0)=>r.step({...rest,blush,jaw},1/32,i/32,{avatar});
+    advance(0);
+    assert.equal(r.pose.blush,0);
+    advance(1,1);
+    assert.ok(r.pose.blush>0&&r.pose.blush<.17);
+    for(let i=2;i<=32;i++)advance(i,1,i%2);
+    assert.ok(r.pose.blush>.97);
+    advance(33);
+    assert.ok(r.pose.blush>.90);
+    for(let i=34;i<=128;i++)advance(i,0,i%2);
+    assert.ok(r.pose.blush<.01);
+  }
+});
+
+test('With identical head turns the two sets of attachments and hair physics remain distinct',()=>{
+  const rigs=[0,1].map(avatar=>{
+    const rig=new Rig();
+    for(let i=0;i<64;i++)rig.step({...rest,wide:.85,smile:.84,yaw:Math.sin(i*.1)},1/32,i/32,{avatar});
+    return rig;
+  });
+  const [l,m]=rigs;
+  assert.notDeepEqual(l.profile.grid,m.profile.grid);
+  assert.notDeepEqual(l.profile.roots,m.profile.roots);
+  assert.notDeepEqual(l.profile.bodice,m.profile.bodice);
+  assert.notDeepEqual(l.profile.pendant,m.profile.pendant);
+  for(const i of [0,1]){
+    assert.notDeepEqual(l.pins[i],m.pins[i]);
+    assert.notDeepEqual(l.arms[i].wrist,m.arms[i].wrist);
+    assert.equal(l.ears[i],0);
+    assert.ok(m.ears[i]>.2);
+  }
+  assert.ok(m.pins[0].x<m.origin.x&&m.pins[1].x>m.origin.x);
+  assert.ok(Object.isFrozen(m.profile.arms.left));
 });

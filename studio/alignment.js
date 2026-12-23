@@ -1,3 +1,4 @@
+import {avatarFor} from './avatars.js';
 import {projection} from './render.js';
 import {clamp,eyes as anchors} from './physics.js';
 
@@ -18,11 +19,13 @@ export function jointFrame(nodes,rig,width,height){
   const left=(width-w)/2,top=(height-h)/2;
   const mirror=p=>({x:left+(1-p.x)*w,y:top+p.y*h});
   const center=mirror(nodes.reference);
-  const eyes=[rig.head(anchors.left,anchors.y),rig.head(anchors.right,anchors.y)];
+  const eyeMap=rig.profile?.eyes??anchors;
+  const head=rig.trackedHead??((x,y)=>rig.head(x,y));
+  const eyes=[head(eyeMap.left,eyeMap.y),head(eyeMap.right,eyeMap.y)];
   const pivot=mean(...eyes);
   const a=nodes.arms?.[0]?.shoulder,b=nodes.arms?.[1]?.shoulder;
-  const faceScale=nodes.reference.width*w/354;
-  const bodyScale=Number.isFinite(a?.x)&&Number.isFinite(b?.x)?(a.x-b.x)*w/613:faceScale;
+  const faceScale=nodes.reference.width*w/(rig.profile?.handUnit??354);
+  const bodyScale=Number.isFinite(a?.x)&&Number.isFinite(b?.x)?(a.x-b.x)*w/(2*(rig.profile?.shoulder??306.5)):faceScale;
   // After a cut or an occlusion the old face reference can describe a
   // different distance from the lens. Pin the overlay to the observed
   // shoulders until eyes are available again.
@@ -52,12 +55,18 @@ export function jointFrame(nodes,rig,width,height){
       for(let k=1;k<=20;k++)mark(String(k),hand[k],positions?.[k]);
     }
   }
+  for(const [id,anchor] of Object.entries(rig.profile?.face??{})){
+    const point=nodes.features?.[id];
+    if(!Number.isFinite(point?.x)||!Number.isFinite(point.y))continue;
+    source[id]=mirror(point);
+    target[id]=project(head(...anchor));
+  }
   return {source,target,scale,x,y,left,top,w,h};
 }
 
 // Both calibration layers are limited to eyes, shoulders and elbows.
 // Wrist position, palm rotation and fingers always follow the detector.
-export function correctMotion(live,offsets,reach=70){
+export function correctMotion(live,offsets,reach=70,profile=avatarFor("lunaria")){
   if(!live||!offsets||!Object.keys(offsets).some(key=>editable.has(key)))return live;
   const result={...live};
   const a=offsets['0eye']??zero,b=offsets['1eye']??zero;
@@ -68,7 +77,7 @@ export function correctMotion(live,offsets,reach=70){
   result.shoulderTilt=clamp((live.shoulderTilt||0)+(right.y-left.y)/330,-.38,.38);
   result.shoulderShift=clamp((live.shoulderShift||0)+(right.x+left.x)/190,-.55,.55);
   result.shoulderLift=clamp((live.shoulderLift||0)+(right.y+left.y)/180,-.4,.4);
-  const unit=354*reach/70;
+  const unit=profile.handUnit*reach/70;
   result.hands=live.hands?.map((hand,i)=>{
     if(!hand)return null;
     const adjusted={...hand};
@@ -102,6 +111,9 @@ function drawSkeleton(ctx,frame,source,offsets,selected){
   };
   link('0shoulder','1shoulder');
   link('0eye','1eye');
+  link('browL','0eye');link('browR','1eye');
+  link('0eye','nose');link('1eye','nose');
+  link('nose','mouth');link('mouth','chin');
   for(const side of ['0','1']){
     link(side+'shoulder',side+'elbow');
     link(side+'elbow',side+'wrist');
@@ -128,6 +140,26 @@ export function createAlignment($,onOpen){
   const base=document.createElement('canvas'),model=document.createElement('canvas');
   for(const layer of [base,model]){layer.width=map.width;layer.height=map.height;}
   let frame,handles,drag,frozen=false,source=true,applied={},draft=[{},{}];
+  let profile=avatarFor('lunaria');
+  const storageKey=()=> 'lunaria.joints.'+profile.id;
+  const persist=()=>{
+    try{window.localStorage.setItem(storageKey(),JSON.stringify(applied));}catch{}
+  };
+  function setProfile(id){
+    if(profile.id!==id)close();
+    profile=avatarFor(id);
+    applied={};
+    try{
+      // Only hand-edited offsets are persisted. Camera nodes stay local
+      // to the frame, including when an alignment draft is cancelled.
+      const record=JSON.parse(window.localStorage.getItem(storageKey()));
+      for(const key of editable){
+        const p=record?.[key];
+        if(Number.isFinite(p?.x)&&Number.isFinite(p.y))
+          applied[key]={x:clamp(p.x,-200,200),y:clamp(p.y,-200,200)};
+      }
+    }catch{}
+  }
   const status=text=>{if($('alignStatus').textContent!==text)$('alignStatus').textContent=text;};
   function freeze(value){
     frozen=value;
@@ -193,7 +225,7 @@ export function createAlignment($,onOpen){
     if(frozen)status('눈·어깨·팔꿈치의 색이 채워진 점을 끌어 보세요.');
   };
   $('alignReset').onclick=()=>{
-    draft=[{},{}];applied={};freeze(false);
+    draft=[{},{}];applied={};persist();freeze(false);
     status('관절 보정을 초기화했어요.');
   };
   $('alignApply').onclick=()=>{
@@ -202,6 +234,7 @@ export function createAlignment($,onOpen){
       const p=plus(applied[key]??zero,d);
       applied[key]={x:clamp(p.x,-200,200),y:clamp(p.y,-200,200)};
     }
+    persist();
     dialog.close();
   };
   const point=e=>{
@@ -244,7 +277,7 @@ export function createAlignment($,onOpen){
   };
   map.onlostpointercapture=e=>{if(e?.pointerId===undefined||e.pointerId===drag?.pointerId)drag=null;};
   for(const id of ['only','logout','panel','onair'])$(id).addEventListener('click',close);
-  $('reset').addEventListener('click',()=>{close();applied={};});
+  $('reset').addEventListener('click',()=>{close();applied={};persist();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   document.addEventListener('fullscreenchange',close);
   video.addEventListener('emptied',close);
@@ -294,6 +327,6 @@ export function createAlignment($,onOpen){
       preview.hidden=false;
     }
   }
-  return {draw,close,correct:(live,reach)=>correctMotion(live,applied,reach),
+  return {draw,close,setProfile,correct:(live,reach)=>correctMotion(live,applied,reach,profile),
     get active(){return dialog.open||toggle.checked;}};
 }

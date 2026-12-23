@@ -66,3 +66,15 @@ test('A running rig drives finite bounded hair, body, breath and wrist parameter
   }
   ranges.forEach(([lo,hi],i)=>assert.ok(hi-lo>.005,model.parameters.ids[i]));
 });
+
+test('Maltese cuff parameters use the measured eye origin, with independent ear and bell channels',()=>{
+  const model=fixture({ParamArmRA:axis,ParamArmRB:unit,ParamEarL:axis,ParamEarR:axis,ParamBell:axis});
+  const origin={x:583,y:470};
+  const wrist={x:origin.x+368*1.295,y:origin.y-119+368*(3.05-2.48*.75)};
+  const rig={origin,profile:{id:'maltese',handUnit:368,wristOrigin:119},arms:[null,{wrist,raise:1}],
+    ears:[.24,-.16],pendant:{angle:()=>.1}};
+  driveParameters(model,rig,true);
+  for(const [key,expected] of Object.entries({ParamArmRA:.5,ParamArmRB:.75,ParamEarL:.6,ParamEarR:-.4,ParamBell:.3})){
+    close(model.read(key),expected);
+  }
+});

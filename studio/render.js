@@ -1,3 +1,4 @@
+import {cape} from './wardrobe.js';
 import {maltesePaths,makeMaltese,drawMaltese} from './maltese.js';
 import {clamp, ease, express, rest} from './physics.js';
 import {loadLunaria,bindLunaria} from './lunaria.js';
@@ -16,6 +17,11 @@ for (const name of ['neutral','barely-open','parted','ah-medium','ah','smile','o
   paths[name] = 'mouth/' + name;
 }
 const initialPaths={...paths};
+const commonHands=Object.fromEntries(handSprites.map(key=>[key,paths[key]]));
+const portrait=Object.fromEntries(Object.entries(paths).filter(([key])=>!(key in commonHands)));
+export function pathsFor(id){
+  return id==='maltese'?{...commonHands,...maltesePaths}:initialPaths;
+}
 Object.assign(paths,maltesePaths);
 async function loadParts(source=initialPaths) {
   const images = {};
@@ -294,12 +300,29 @@ export function projection(w,h,view,settings){
   return constrain(x,y,scale);
 }
 
-export async function createModel(canvas) {
-  const parts = await loadParts();
+export async function createModel(canvas,preferred='lunaria') {
+  // Opening a Maltese broadcast must not fetch Lunaria's portrait.
+  const parts = await loadParts(preferred==='maltese'?commonHands:initialPaths);
+  function garment(rig){
+    const mode=rig.settings.wardrobe;
+    if(mode!==1&&mode!==2)return;
+    const key=mode===1?'midnight':'rose';
+    parts[key]??=cape(mode===2);
+    const top=rig.settings.avatar===1?677:639;
+    draw(key,32,20,(u,v)=>{
+      const pt=rig.torso(143+818*u,top+394*v);
+      const sway=rig.waist.angle()*rig.settings.dress/70;
+      return {x:pt.x+Math.sin(sway)*48*v*v,y:pt.y+rig.breath*1.3*v*v};
+    });
+  }
   // The ivory bodice ends at the cap sleeves. The rig supplies both
   // arm segments, so the silhouette remains clear during a high wave.
-  const face = makeFace(parts);
-  parts.face = face.canvas;
+  let face;
+  function prepareFace(){
+    face=makeFace(parts);
+    parts.face=face.canvas;
+  }
+  if(parts.head)prepareFace();
   const chain = document.createElement('canvas');
   chain.width = 24;
   chain.height = 192;
@@ -342,13 +365,25 @@ export async function createModel(canvas) {
     live=null;
     status('Live2D 연결 실패 · 기본 모션 사용 중');
   }
-  if(typeof window!=='undefined'){
-    loadLunaria().then(core=>{
+  let generation=0,requested='';
+  function connect(id){
+    if(typeof window==='undefined'||id===requested)return;
+    requested=id;
+    const ticket=++generation;
+    live?.dispose();
+    live=driver=null;
+    status('Live2D 연결 중…');
+    loadLunaria(id).then(core=>{
+      if(ticket!==generation)return core.dispose();
       live=core;
       driver=bindLunaria(core);
       status('Live2D 연결됨');
-    }).catch(fallback);
-    window.addEventListener('pagehide',e=>{if(!e.persisted)live?.dispose();},{once:true});
+    }).catch(()=>{if(ticket===generation)fallback();});
+  }
+  if(typeof window!=='undefined'){
+    window.addEventListener('pagehide',e=>{
+      if(!e.persisted){generation++;live?.dispose();live=driver=null;}
+    });
   }
   canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
   canvas.addEventListener('webglcontextrestored',()=>{
@@ -358,6 +393,10 @@ export async function createModel(canvas) {
 
   let dog,active=false;
   async function select(id){
+    if(id!=='maltese'&&!face){
+      Object.assign(parts,await loadParts(portrait));
+      prepareFace();
+    }
     if(id==='maltese'&&!dog){
       Object.assign(parts,await loadParts(maltesePaths));
       // Split the knit at the elbow with a shared overlap for bends.
@@ -369,13 +408,22 @@ export async function createModel(canvas) {
         const w=crop.width,h=crop.height;
         // Keep a rounded cap on each side of the flexing elbow.
         layer.beginPath();
+        // Round the whole seam, tangent to the sides of the puffy
+        // sleeve. A clipped rectangle left two square tabs at the elbow.
         if(key==='lower'){
-          layer.rect(0,.23*h,w,h);
-          layer.ellipse(.53*w,.235*h,.39*w,.234*h,0,0,2*Math.PI);
+          layer.moveTo(0,h);
+          layer.lineTo(0,.32*h);
+          layer.bezierCurveTo(0,.11*h,.21*w,0,.53*w,0);
+          layer.bezierCurveTo(.83*w,0,w,.12*h,w,.32*h);
+          layer.lineTo(w,h);
         }else{
-          layer.rect(0,0,w,.76*h);
-          layer.ellipse(.49*w,.755*h,.39*w,.244*h,0,0,2*Math.PI);
+          layer.moveTo(0,0);
+          layer.lineTo(0,.68*h);
+          layer.bezierCurveTo(0,.89*h,.2*w,h,.49*w,h);
+          layer.bezierCurveTo(.8*w,h,w,.89*h,w,.68*h);
+          layer.lineTo(w,0);
         }
+        layer.closePath();
         layer.clip();
         layer.drawImage(img,0,-Math.round(start*img.height));
         parts[key]=crop;
@@ -384,6 +432,7 @@ export async function createModel(canvas) {
       parts.dogFace=dog.face;
     }
     active=id==='maltese';
+    connect(active?'maltese':'lunaria');
   }
   function thumbnail(target,style) {
     if(active)return dog.thumbnail(target,style);
@@ -401,6 +450,7 @@ export async function createModel(canvas) {
 
   function render(rig,view) {
     if(lost)return;
+    if(!requested)connect(active?'maltese':'lunaria');
     const w = canvas.width, h = canvas.height;
     const {x,y,scale}=projection(w,h,view,rig.settings);
     const crop=view.broadcast&&!view.desktop&&Number.isFinite(rig.settings.placeSize);
@@ -410,8 +460,11 @@ export async function createModel(canvas) {
       try{frame=driver(rig);}catch{fallback();}
     }
     const head=frame?.head??((u,v)=>rig.head(u,v));
-    if(active)dog.paint(frame?.pose??rig.pose);
-    else face.paint(frame?.pose??rig.pose,!!budget);
+    rig.trackedHead=frame?.head;
+    const pose={...(frame?.pose??rig.pose)};
+    pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
+    if(active)dog.paint(pose);
+    else face.paint(pose,!!budget);
     const jewelry = rig.settings.jewels/72;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
@@ -425,16 +478,23 @@ export async function createModel(canvas) {
     else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
-    const under=arm=>ease((arm.wrist.y-arm.shoulder.y-470)/155)*
-      ease(((arm.wrist.x-arm.shoulder.x)*arm.side+180)/150);
+    const under=arm=>Math.max(ease((arm.behind-.27)/.58),
+      ease((arm.wrist.y-arm.shoulder.y-470)/155)*
+      ease(((arm.wrist.x-arm.shoulder.x)*arm.side+180)/150));
     function costume(key,cols,rows,project,alpha){
       if(!active)return draw(key,cols,rows,project,alpha);
-      if(key==='palm')return draw('pad',cols,rows,(u,v)=>project(.09+.82*u,.065+.91*v),alpha);
+      if(key==='palm')return draw('pad',cols,rows,project,alpha);
       if(key!=='sleeve')return draw(key,cols,rows,project,alpha);
       const upper=rows===10;
       draw(upper?'upper':'lower',8,20,(u,v)=>{
         const t=upper?.16+.47*v:.50+.50*v;
-        return project(.5+(u-(.82-.56*t))*1.58,upper?v:1-v);
+        // Follow the knitted centreline including the bend near the
+        // elbow. A straight line between the two ends offsets the seam.
+        // The wide cable follows a shallow arc. Most of the taper is
+        // in the last ten percent, just above the ribbon on the wrist.
+        const centre=.682-.213*ease((t-.20)/.46)-.202*ease((t-.765)/.12);
+        const puff=1.23+.43*(1-ease((t-.18)/.32))+.11*ease((t-.74)/.14);
+        return project(.5+(u-centre)*puff,upper?v:1-v);
       },alpha);
     }
     function drawArm(arm,back){
@@ -447,9 +507,10 @@ export async function createModel(canvas) {
       arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    if(active)drawMaltese(draw,rig,head,true);
+    if(active)drawMaltese(draw,rig,head,true,garment);
     else {
       draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
+      garment(rig);
       draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
       for (let i=0; i<2; i++) {
         draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
@@ -457,7 +518,7 @@ export async function createModel(canvas) {
       draw('head',44,40,(u,v)=>head(u*1378,v*1142));
       draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
       let previousEnd;
-      for (let i=0;i<2;i++) {
+      for (let i=0;i<2&&rig.settings.accessory!==0;i++) {
         const point = rig.pins[i];
         const length = i ? 31 : 47;
         const swing = rig.pin[i].angle() * jewelry * rig.settings.hairpin / 78;
@@ -467,8 +528,10 @@ export async function createModel(canvas) {
         const angle = clamp(swing,min,.68);
         const end = {x:point.x+Math.sin(angle)*length,y:point.y+Math.cos(angle)*length};
         previousEnd = end;
-        dangle('chain',point,angle,5,length-5,0);
-        dangle('drop',end,angle,24,31,.52);
+        if(rig.settings.accessory!==2){
+          dangle('chain',point,angle,5,length-5,0);
+          dangle('drop',end,angle,24,31,.52);
+        }
         draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
       }
     }

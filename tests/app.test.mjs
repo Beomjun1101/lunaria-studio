@@ -1,3 +1,4 @@
+import {avatarFor} from '../studio/avatars.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -52,7 +53,7 @@ async function studio(missing=[],storage=new Map()){
   const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
   const nodes={privateCameraData:true};
   const context={
-    document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
@@ -71,7 +72,7 @@ async function studio(missing=[],storage=new Map()){
         correct:(live,reach)=>({...live,x:reach/100}),
         draw(data){assert.equal(data,nodes);state.preview=true;}};
     },
-    createModel:async()=>({thumbnail(){},render(_,view){state.view={...view};}})
+    createModel:async()=>({async select(id){state.avatar=id;},thumbnail(){},render(_,view){state.view={...view};}})
   };
   context.expressionKeys=runInNewContext('(()=>{'+shortcuts+';return expressionKeys;})()',context);
   await runInNewContext('(async()=>{'+source+'})()',context);
@@ -221,11 +222,11 @@ test('Front and smile start selected, guided setup can be skipped or restarted a
   assert.equal(state.mount,'lap');
   ui.webcam.onclick();
   ui.restartGuide.onclick();
-  for(const [i,step] of ['front','left','right','closed','open','smile','done'].entries()){
+  for(const [i,step] of ['front','left','right','eyes','closed','open','smile','done'].entries()){
     state.guide={step,progress:.7,hint:'테스트'};
     tick();
     assert.equal(ui.faceGuide.hidden,false);
-    assert.match(ui.guideCount.textContent,new RegExp('^'+Math.min(6,i+1)+' / 6'));
+    assert.match(ui.guideCount.textContent,new RegExp('^'+Math.min(7,i+1)+' / 7'));
     assert.equal(ui.guideProgress.value,.7);
     assert.ok(!('guide' in state.packet.goal));
   }
@@ -261,4 +262,30 @@ test('Broadcast layout persists through reload, close-up and reset',async()=>{
   ui.resetLayout.onclick();
   tick();
   assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.922,1,1]);
+});
+
+test('Avatar switching and reload keep outfit, shortcut, expression and position preferences isolated',async()=>{
+  const store=new Map();
+  const {ui,tick,state}=await studio([],store);
+  const choose=async id=>{ui.avatarPicker.value=id;await ui.avatarPicker.onchange();tick();};
+  await choose('maltese');
+  ui.wardrobe.value='1';ui.wardrobe.onchange();
+  ui.placeX.value='44';ui.placeX.oninput();
+  ui.defaultPose.value='natural';ui.defaultPose.onchange();
+  ui.laughKey.value='KeyC';ui.laughKey.onchange();
+  assert.equal(ui.waveKey.value,'KeyZ');
+  assert.equal(state.packet.settings.avatar,1);
+  await choose('lunaria');
+  assert.equal(ui.wardrobe.value,'0');
+  assert.equal(ui.waveKey.value,'KeyC');
+  assert.equal(ui.defaultPose.value,'happy');
+  assert.equal(state.packet.settings.avatar,0);
+  await choose('maltese');
+  const again=await studio([],store);
+  again.tick();
+  assert.equal(again.ui.wardrobe.value,'1');
+  assert.equal(again.ui.defaultPose.value,'natural');
+  assert.equal(again.ui.laughKey.value,'KeyC');
+  assert.equal(again.state.packet.settings.placeX,.44);
+  assert.equal(again.state.packet.settings.avatar,1);
 });

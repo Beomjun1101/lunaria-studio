@@ -53,6 +53,7 @@
         <label class="option"><input type="checkbox" id="studioCloseup">크게 보며 조정하기</label>
         <span id="speechStatus" hidden></span>
         <p id="rigStatus" class="hint" role="status">Live2D 연결 중…</p>
+        <p class="hint" id="eyeStatus" hidden></p>
         <p id="status" role="status">카메라 영상은 이 기기에서만 처리돼요.</p>
         <div id="faceGuide" hidden>
           <div class="row"><span id="guideCount"></span><button id="skipGuide">건너뛰기</button></div>
@@ -87,6 +88,12 @@
             <option value="happy" selected>미소</option>
             <option value="wink">윙크</option>
             <option value="surprise">놀람</option>
+            <option value="shy">부끄러움</option>
+            <option value="sleepy">졸림</option>
+            <option value="pout">삐짐</option>
+            <option value="curious">궁금함</option>
+            <option value="flustered">당황</option>
+            <option value="sad">슬픔</option>
           </select>
         </div>
         <div class="choices" id="expressions">
@@ -95,12 +102,31 @@
           <button data-pose="wink" aria-pressed="false"><canvas></canvas>윙크</button>
           <button data-pose="surprise" aria-pressed="false"><canvas></canvas>놀람</button>
         </div>
+        <details id="extra"><summary>표정 더 보기</summary>
+          <div id="extraPoses" class="choices">
+            <button data-pose="shy" aria-pressed="false"><canvas></canvas>부끄러움</button>
+            <button data-pose="sleepy" aria-pressed="false"><canvas></canvas>졸림</button>
+            <button data-pose="pout" aria-pressed="false"><canvas></canvas>삐짐</button>
+            <button data-pose="curious" aria-pressed="false"><canvas></canvas>궁금함</button>
+            <button data-pose="flustered" aria-pressed="false"><canvas></canvas>당황</button>
+            <button data-pose="sad" aria-pressed="false"><canvas></canvas>슬픔</button>
+          </div>
+        </details>
         <div id="shortcuts">
-          <span><kbd>Z</kbd>웃기</span>
-          <span><kbd>X</kbd>미소</span>
-          <span><kbd>C</kbd>오른손 인사</span>
+          <span><kbd id="laughCap">Z</kbd>웃기</span>
+          <span><kbd id="smileCap">X</kbd>미소</span>
+          <span><kbd id="waveCap">C</kbd>오른손 인사</span>
         </div>
         <p class="hint" id="shortcutStatus" role="status">Z와 C를 놓으면 원래 표정과 자세로 돌아와요.</p>
+        <details>
+          <summary>단축키 변경</summary>
+          <div class="key-grid">
+            <label>웃기<select id="laughKey"></select></label>
+            <label>미소<select id="smileKey"></select></label>
+            <label>인사<select id="waveKey"></select></label>
+          </div>
+          <p class="hint">영문 키 위치를 사용해요. 같은 키를 고르면 두 동작의 키가 서로 바뀝니다.</p>
+        </details>
       </section>
       <section>
         <div class="expression-title">
@@ -113,7 +139,24 @@
           <input data-layout type="range" id="placeX" value="92.2" min="0" max="100" step="0.1"></div>
         <div class="slider"><label for="placeY">세로 위치 · 하단 기준</label><output for="placeY"></output>
           <input data-layout type="range" id="placeY" value="100" min="0" max="120" step="0.1"></div>
+        <label class="option"><input id="eco" type="checkbox">저사양 모드 · 화면 해상도 낮추기</label>
         <p class="hint">화면에서 드래그로 이동하고 휠로 크기를 조절하세요. 방송 배치는 자동 저장돼요.</p>
+      </section>
+      <section id="looks">
+        <h2>의상과 장신구</h2>
+        <div class="look-grid">
+          <label>의상<select id="wardrobe">
+            <option value="0">기본 의상</option>
+            <option value="1">별밤 케이프</option>
+            <option value="2">로즈 케이프</option>
+          </select></label>
+          <label>장신구<select id="accessory">
+            <option value="1">전체</option>
+            <option value="2" id="simpleLook">귀걸이만</option>
+            <option value="0">벗기</option>
+          </select></label>
+        </div>
+        <p class="hint" id="profileNote"></p>
       </section>
       <section>
         <h2><i data-icon="motion"></i>움직임</h2>
@@ -127,15 +170,17 @@
           <input type="range" id="jewels" value="70" min="0" max="100"></div>
         <details>
           <summary>세부 조정</summary>
+          <div class="slider"><label for="dress">옷 주름 움직임</label><output for="dress"></output>
+            <input type="range" id="dress" value="70" min="0" max="100"></div>
           <div class="slider"><label for="elastic">가슴·의상 탄성</label><output for="elastic"></output>
             <input type="range" id="elastic" value="58" min="0" max="100"></div>
           <div class="slider"><label for="front">옆머리</label><output for="front"></output>
             <input type="range" id="front" value="80" min="0" max="100"></div>
           <div class="slider"><label for="rear">뒷머리</label><output for="rear"></output>
             <input type="range" id="rear" value="70" min="0" max="100"></div>
-          <div class="slider"><label for="earrings">귀걸이</label><output for="earrings"></output>
+          <div class="slider"><label id="earName" for="earrings">귀걸이</label><output for="earrings"></output>
             <input type="range" id="earrings" value="75" min="0" max="100"></div>
-          <div class="slider"><label for="hairpin">머리핀 보석</label><output for="hairpin"></output>
+          <div class="slider"><label id="jewelName" for="hairpin">머리핀 보석</label><output for="hairpin"></output>
             <input type="range" id="hairpin" value="65" min="0" max="100"></div>
           <div class="slider"><label for="damping">흔들림 감쇠</label><output for="damping"></output>
             <input type="range" id="damping" value="48" min="0" max="100"></div>
@@ -171,6 +216,7 @@
             </div>
             <p class="hint" id="jointHint"></p>
             <button id="alignOpen" aria-haspopup="dialog" aria-controls="alignDialog" aria-describedby="alignPrivacy"><i data-icon="focus"></i>관절 맞추기</button>
+            <p class="hint" id="jointProfile"></p>
             <label class="option"><input type="checkbox" id="overlayCamera" autocomplete="off" aria-describedby="alignPrivacy">미리보기에서 내 영상 겹쳐 보기</label>
             <p class="hint" id="alignPrivacy">웹캠 영상은 설정과 미리보기에만 표시돼요. 앱의 사진·녹화·OBS 아바타 출력에는 들어가지 않아요.</p>
           </div>
@@ -182,6 +228,8 @@
       <div id="voice" hidden>
         <section>
           <h2><i data-icon="mic"></i>마이크와 입 모양</h2>
+          <div class="slider"><label for="lipDelay">입 모양 지연</label><output for="lipDelay"></output>
+            <input type="range" id="lipDelay" value="0" min="0" max="240" step="10"></div>
           <button class="sub" id="micToggle">마이크 연결</button>
           <meter min="0" max="1" value="0" id="level" aria-label="음량"></meter>
           <p class="hint" id="audioStatus" role="status">마이크를 연결하면 말소리에 맞춰 입이 움직여요. 음성은 이 기기에서 처리돼요.</p>

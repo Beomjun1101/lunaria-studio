@@ -20,6 +20,7 @@ async function readPart(response,isMoc) {
   return data;
 }
 export const mocPath='/parts/lunaria.moc3';
+export const mocPaths=[mocPath,'/parts/maltese.moc3'];
 const maxPart=8*1024*1024;
 export function validMoc(data){
   return data instanceof Uint8Array && data.byteLength>=4 && data.byteLength<=maxPart &&
@@ -106,7 +107,7 @@ export function createGate(origin,transport=fetch) {
     const session={upstream:secret,expires:Date.now()+ttl*1000,buffers,
       timer:setTimeout(()=>revoke(id),ttl*1000).unref()};
     session.model=async path=>{
-      const isMoc=path===mocPath;
+      const isMoc=mocPaths.includes(path);
       if((!isMoc&&!modelFiles.has(path))||!sessions.has(id)||session.expires<=Date.now())return null;
       if(!buffers.has(path)){
         const promise=remote(path,'GET',null,secret).then(async r=>{
@@ -158,7 +159,7 @@ export function createGate(origin,transport=fetch) {
       if(!session&&!publicFile)return path==='/'?respond(200,page(''),types.html):respond(401);
       if(path==='/session')return respond(204);
       const asset=path==='/'?'/index.html':path;
-      if(asset.endsWith('.moc3')&&asset!==mocPath)return respond(404);
+      if(asset.endsWith('.moc3')&&!mocPaths.includes(asset))return respond(404);
       const data=asset.startsWith('/parts/')?await session.model(asset):await load(asset);
       return data==null?respond(404):respond(200,data,types[asset.split('.').pop()]);
     }catch{

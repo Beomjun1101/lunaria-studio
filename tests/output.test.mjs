@@ -82,6 +82,8 @@ test('Compiled model output is scoped to the live route and blocked after stop',
   assert.equal(result.headers['Content-Type'],'application/octet-stream');
   assert.ok(result.headers['Content-Security-Policy'].includes("'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'"));
   assert.equal((await get('other.moc3')).status,404);
+  assert.equal((await get('maltese.moc3')).status,404);
+  assert.equal((await get('maltese/skin.png')).status,404);
   data=Buffer.from('text');
   assert.equal((await get('lunaria.moc3')).status,404);
   data=Buffer.from('MOC3');

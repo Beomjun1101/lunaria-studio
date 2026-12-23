@@ -78,6 +78,7 @@ export class Greeting {
       style:w<.42?source.style:'palm',
       facing:mix(source.facing,.74),size:mix(source.size??.47,.43),
       spread:mix(source.spread,.73+.045*turn),
+      ...(source.curl?{curl:source.curl.map(v=>mix(v,0))}:{}),
       extended:[.83,.96,.99,.96,.91].map((n,i)=>mix(source.extended[i],n)),
       splay:[-.08,-.07,0,.08,.14].map((n,i)=>mix(source.splay?.[i]??0,n*turn))
     };

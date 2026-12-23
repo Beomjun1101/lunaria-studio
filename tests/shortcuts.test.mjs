@@ -124,3 +124,19 @@ test('Blur, composition, editor focus, tab hiding and explicit clear release hel
     assert.equal(keys.active,'');
   }
 });
+
+test('Changing avatar shortcuts clears held keys and rejects duplicate, malformed and non-letter bindings',t=>{
+  const k=keyboard(t);
+  k.down('KeyZ');
+  assert.equal(k.keys.active,'laugh');
+  assert.ok(k.keys.bind(['KeyG','KeyC','KeyX']));
+  assert.equal(k.keys.sample(),'');
+  for(const bad of [null,[],['KeyZ','KeyZ','KeyC'],['Digit0','KeyX','KeyC'],['KeyZZ','KeyX','KeyC']]){
+    assert.equal(k.keys.bind(bad),false);
+  }
+  assert.equal(k.down('KeyZ'),false);
+  k.down('KeyG');assert.equal(k.keys.sample(),'laugh');
+  k.up('KeyG');k.down('KeyX');assert.equal(k.keys.sample(),'wave');
+  k.down('KeyC');assert.equal(k.smiles,1);
+  assert.equal(k.keys.sample(),'');
+});

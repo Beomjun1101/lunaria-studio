@@ -57,6 +57,7 @@ export function driveParameters(model,rig,lunaria=false){
   put('ParamMouthRound',round,'unit');
   put('ParamBreath',.5+finite(rig.breath)/14.6,'unit',clamp((rig.settings?.breath??60)/60,0,1));
   const sway=(rig.settings?.sway??60)/60;
+  put('ParamBell',angleOf(rig.pendant)*(rig.settings?.jewels??72)/24);
   put('ParamHairFront',finite(rig.fringeMove)/26);
   put('ParamHairSide',(angleOf(rig.hair?.[0])+angleOf(rig.hair?.[1]))*sway*(rig.settings?.front??80)/80);
   put('ParamHairBack',(angleOf(rig.back?.[0])+angleOf(rig.back?.[1]))*sway*(rig.settings?.rear??70)/70);
@@ -66,6 +67,7 @@ export function driveParameters(model,rig,lunaria=false){
 
   for(let i=0;i<2;i++){
     const side=i?'R':'L';
+    put('ParamEar'+side,finite(rig.ears?.[i])*(rig.settings?.earrings??75)/30);
     const brow=finite(p['brow'+side]);
     // Normal eye aperture remains 1 even if a model supports extra-wide eyes.
     const open=1-clamp(finite(p['closed'+side]),0,1);
@@ -81,6 +83,16 @@ export function driveParameters(model,rig,lunaria=false){
     const weight=clamp(finite(arm.raise,1),0,1);
     const upper=finite(arm.upperAngle),bend=finite(arm.bend);
     const sign=i?1:-1;
+    if(lunaria && rig.profile?.id==='maltese' && rig.origin && arm.wrist){
+      // Maltese keyforms were posed in face-width units relative to the
+      // eyes. The dress rig below uses a shoulder-space authoring grid.
+      const {handUnit,wristOrigin}=rig.profile;
+      const x=sign*(arm.wrist.x-rig.origin.x)/handUnit;
+      const y=(arm.wrist.y-rig.origin.y+wristOrigin)/handUnit;
+      put('ParamArm'+side+'A',(x-1.02)/.55,'raw',weight);
+      put('ParamArm'+side+'B',(3.05-y)/2.48,'raw',weight);
+      continue;
+    }
     if(lunaria && arm.wrist && arm.shoulder){
       // This rig's two arm axes are shoulder-relative reach and height.
       // Invert the authoring coordinates, including the resting elbow.

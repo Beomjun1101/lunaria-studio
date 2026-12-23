@@ -19,7 +19,12 @@ function angles(raw,center,mount){
 
 export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
-  const blink = key => raw.eyeMeasured ? clamp(raw[key]) : ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
+  const blink=key=>{
+    if(!raw.eyeMeasured)return ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
+    const range=profile?.lids?.[key];
+    if(!range)return clamp(raw[key]);
+    return clamp((raw[key]-range.open)/(range.shut-range.open));
+  };
   const {yaw,roll}=angles(raw,center,mount);
   const gain=yawGain(yaw,profile);
   // Close cameras see a larger displacement for the same physical lean.
@@ -73,7 +78,7 @@ function medians(samples,keys){
 
 // Collect consecutive camera observations, never predicted display frames.
 // The current calibration stays live until every step has a stable median.
-const steps=['front','left','right','closed','open','smile','done'];
+const steps=['front','left','right','eyes','closed','open','smile','done'];
 class Guide {
   state={step:'front',progress:0};
   samples=[];
@@ -81,9 +86,16 @@ class Guide {
     this.samples=[];
     this.state={step:this.state.step,progress:0,hint};
   }
+  skipEyes(){
+    if(this.state.step!=='eyes')return false;
+    this.samples=[];
+    this.state={step:'closed',progress:0};
+    return true;
+  }
   collect(raw,time,mount){
     const {step}=this.state;
     if(step==='done')return;
+    if(raw?.eyeCovered)return this.reset('보정하는 동안 손을 눈에서 내려 주세요.');
     if(!raw || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
        raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
       return this.reset('얼굴 전체가 카메라에 보이게 해 주세요.');
@@ -103,6 +115,8 @@ class Guide {
       return this.reset('얼굴을 다시 정면으로 돌려 주세요.');
     }
     if(front && Math.max(raw.closedL,raw.closedR)>.52)return this.reset('눈을 편하게 떠 주세요.');
+    if(step==='eyes'&&(!raw.eyeMeasured||[...eyelids].some(k=>raw[k]-this.center[k]<.38)))
+      return this.reset('정면에서 두 눈을 편하게 감아 주세요.');
     if((front||step==='closed') && (raw.jaw>(front ? .20 : .14)||raw.smile>.40)){
       return this.reset('입을 가볍게 다물고 편한 표정을 지어 주세요.');
     }
@@ -132,6 +146,9 @@ class Guide {
       if(Object.keys(shoulders).length===3)this.shoulders=shoulders;
     }else if(turn){
       this[step]=clamp(guidedTurn/Math.abs(sample.yaw),1.15,3.2);
+    }else if(step==='eyes'){
+      this.lids={};
+      for(const key of eyelids)this.lids[key]={open:this.center[key],shut:sample[key]};
     }else if(step==='closed'){
       this.closed=sample.jaw+.012;
       this.neutral=sample.smile+.015;
@@ -141,7 +158,9 @@ class Guide {
     this.samples=[];
     const done=step==='smile';
     this.state={step:steps[steps.indexOf(step)+1],progress:done?1:0};
+    if(step==='right'&&!raw.eyeMeasured)this.skipEyes();
     if(done)return {
+      lids:this.lids,
       left:this.left,right:this.right,closed:this.closed,jawGain:this.jawGain,
       neutral:this.neutral,smileGain:clamp(.95/(sample.smile-this.neutral),.9,4.4)
     };
@@ -170,7 +189,7 @@ class HandSamples {
     if(hand.poseOnly){
       if(!prior||dt>=300)return hand;
       const out={...hand};
-      for(const k of ['style','facing','spread','extended','splay'])out[k]=prior[k];
+      for(const k of ['style','facing','spread','extended','splay','curl'])out[k]=prior[k];
       const blend=ease((dt-60)/210);
       const turn=Math.atan2(Math.sin(hand.angle-prior.angle),Math.cos(hand.angle-prior.angle));
       out.angle=prior.angle+turn*blend;
@@ -187,12 +206,16 @@ class HandSamples {
       out.y=lerp(prior.y,hand.y,response);
       if(shape!==this.shape&&this.candidate!==shape){
         // Preserve the new wrist and elbow even on a doubtful finger read.
-        for(const k of ['style','facing','spread','extended','splay'])out[k]=prior[k];
+        for(const k of ['style','facing','spread','extended','splay','curl'])out[k]=prior[k];
         if(hand.style==='thumb'||prior.style==='thumb')out.angle=prior.angle;
       }else{
         this.shape=shape;
         this.side=side;
       }
+      if(out.curl&&prior.curl)out.curl=out.curl.map((value,i)=>{
+        const motion=ease(Math.abs(prior.curl[i]-value)/.24);
+        return lerp(prior.curl[i],value,1-Math.exp(-dt/(54-33*motion)));
+      });
       const turn=Math.atan2(Math.sin(out.angle-prior.angle),Math.cos(out.angle-prior.angle));
       const alpha=lerp(1-Math.exp(-dt/85),1,ease((Math.abs(turn)-.025)/.105));
       out.angle=prior.angle+turn*alpha*(hand.orientation??1);
@@ -219,6 +242,7 @@ export class TrackingFilter {
   #guide=null;
   get guide(){return this.#guide?.state??null;}
   beginGuide(){this.#guide=new Guide();}
+  skipEyes(){return this.#guide?.skipEyes();}
   cancelGuide(){this.#guide=null;}
 
   settle(raw,time){
@@ -248,6 +272,9 @@ export class TrackingFilter {
   period = interval;
   delay = 0;
   jawHold = 150;
+  shut={closedL:false,closedR:false};
+  sustained={closedL:false,closedR:false};
+  eyeHold=90;
   blinkUntil = {closedL:-Infinity,closedR:-Infinity};
 
   push(raw, time, arrival=time) {
@@ -299,14 +326,29 @@ export class TrackingFilter {
     const target=normalize(raw,this.center,this.mount,this.profile);
     // Keep an observed closure visible through at least one render tick,
     // even when the next camera sample reopens before the next paint.
-    if(raw.eyeMeasured)for(const key of ['closedL','closedR']){
-      if(target[key]>=.81)this.blinkUntil[key]=this.received+44;
-    }
     const elapsed=time-this.lastFace;
+    // Separate closing and opening thresholds keep a held eye shut through
+    // partial landmark noise, while the other eye remains independent.
+    for(const key of eyelids){
+      const held=elapsed<360&&this.shut[key];
+      this.shut[key]=!!raw.eyeMeasured&&target[key]>=(held?.57:.81);
+      // Extend only a confirmed hold. An isolated blink followed by
+      // tracking loss must still relax at the regular blink speed.
+      this.sustained[key]=held&&this.shut[key];
+      if(this.shut[key]){
+        target[key]=1;
+        this.blinkUntil[key]=this.received+44;
+      }
+    }
+    if(this.shut.closedL&&this.shut.closedR){
+      target.gazeX=this.pose.gazeX;
+      target.gazeY=this.pose.gazeY;
+    }
     // At 8 Hz two samples can be 250 ms apart after a dropped inference.
     // Hold through one missed result plus scheduling jitter, then relax if
     // the face really disappears. Never extend this on an occluded frame.
     const cadence=Math.max(this.period,elapsed<480?Math.min(elapsed,130):interval);
+    this.eyeHold=clamp(cadence*2.12+Math.min(delay,32),115,275);
     this.jawHold=clamp(2*cadence+Math.min(delay,60),150,310);
     const recovering=!first && elapsed>135;
     const previous=recovering ? this.read(time) || rest : this.pose;
@@ -369,7 +411,7 @@ export class TrackingFilter {
     const result={};
     for (const key of channels) {
       const fade=key==='jaw' ? ease((age-this.jawHold)/70) :
-        eyelids.has(key) ? ease((age-90)/168) : ease((age-140)/340);
+        eyelids.has(key) ? ease((age-(this.sustained[key]?this.eyeHold:90))/155) : ease((age-140)/340);
       const speed=head.has(key)?(this.velocity[key]||0)/1000:0;
       const prediction=speed?speed*leadMs(faceAge,this.facePeriod,Math.abs(speed)):0;
       result[key]=time<this.blinkUntil[key]?1:lerp(clamp(this.pose[key]+prediction,-1,1),rest[key],fade);
@@ -593,6 +635,7 @@ export function createCamera(video, update) {
   return {
     start,stop,read,calibrate,nodes,setMount,
     beginGuide(){current?.filter.beginGuide();},
+    skipEyes(){return current?.filter.skipEyes();},
     cancelGuide(){current?.filter.cancelGuide();},
     get guide(){return current?.filter.guide??null;},
     get active(){return Boolean(current);}
