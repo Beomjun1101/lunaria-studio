@@ -12,7 +12,7 @@ function range(frames,channel){
   return Math.max(...values)-Math.min(...values);
 }
 
-test('Z eases into a laugh with moving jaw, chin and shoulders while following gaze',()=>{
+test('Z eases into a laugh with a steady mouth and moving chin and shoulders while following gaze',()=>{
   const mixer=new ExpressionMixer();
   const [first,...laugh]=sample(mixer,'laugh',50);
   assert.ok(first.smile>0&&first.smile<.22&&first.closedL<.22);
@@ -26,7 +26,9 @@ test('Z eases into a laugh with moving jaw, chin and shoulders while following g
     assert.equal(frame.gazeX,pose.gazeX);
     assert.ok(frame.jaw>=.52&&frame.jaw<=.83);
   }
-  assert.ok(range(held,'jaw')>.25);
+  assert.ok(range(held,'jaw')<.07);
+  const steady=sample(mixer,'laugh',160,{...pose,jaw:1});
+  assert.ok(range(steady,'jaw')<.001);
   assert.ok(range(held,'pitch')>.07);
   assert.ok(range(held,'shoulderLift')>.04);
   const live={...rest,yaw:-.36,jaw:.32};

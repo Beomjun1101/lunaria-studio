@@ -143,9 +143,14 @@ function renderer(canvas, parts) {
     gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0);
   }
 
-  function begin(x,y,scale) {
+  function begin(x,y,scale,bottom) {
+    gl.disable(gl.SCISSOR_TEST);
     gl.viewport(0,0,canvas.width,canvas.height);
     gl.clear(gl.COLOR_BUFFER_BIT);
+    if(bottom<canvas.height){
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(0,canvas.height-bottom,canvas.width,bottom);
+    }
     gl.uniform4f(viewport,2*scale/canvas.width,-2*scale/canvas.height,
       x*2/canvas.width - 1,1-y*2/canvas.height);
   }
@@ -158,12 +163,21 @@ function canvasRenderer(canvas,parts) {
   const blend=document.createElement('canvas');
   const layer=blend.getContext('2d');
   let scale,originX,originY;
-  function begin(x,y,zoom) {
+  let clipped=false;
+  function begin(x,y,zoom,bottom) {
+    if(clipped)main.restore();
+    clipped=bottom<canvas.height;
     scale=zoom;
     originX=x;
     originY=y;
     main.resetTransform();
     main.clearRect(0,0,canvas.width,canvas.height);
+    if(clipped){
+      main.save();
+      main.beginPath();
+      main.rect(0,0,canvas.width,bottom);
+      main.clip();
+    }
   }
 
   function draw(key,cols,rows,project,opacity=1) {
@@ -258,7 +272,16 @@ export function projection(w,h,view,settings){
     const height=view.desktop?h:h*.353;
     const width=view.desktop?w:w*.138;
     const span=settings.wideArms?2*(1-center)*w/2500:width/1000;
-    const scale=fit(Math.min(span,height/1440));
+    const base=Math.min(span,height/1440);
+    if(view.broadcast && !view.desktop && Number.isFinite(settings.placeSize)){
+      // Use a common waist line for the body and sleeves when floated.
+      const scale=Math.min(base*clamp(settings.placeSize,.35,2.5),w/700,h/1440);
+      const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
+      const anchor=clamp(w*(settings.placeX??.922),half,w-half);
+      const bottom=clamp(h*(settings.placeY??1),1440*scale,h+830*scale);
+      return {x:anchor-552*scale,y:bottom-1440*scale,scale};
+    }
+    const scale=fit(base);
     const x=(center+(view.x??0))*w-scale*552;
     const y=(1+(view.y??0))*h-scale*1440+
       ((settings.position??7)-7)*.01*Math.min(height,scale*1440);
@@ -380,7 +403,8 @@ export async function createModel(canvas) {
     if(lost)return;
     const w = canvas.width, h = canvas.height;
     const {x,y,scale}=projection(w,h,view,rig.settings);
-    begin(x,y,scale);
+    const crop=view.broadcast&&!view.desktop&&Number.isFinite(rig.settings.placeSize);
+    begin(x,y,scale,crop?Math.round(y+1440*scale):h);
     let frame;
     if(driver){
       try{frame=driver(rig);}catch{fallback();}

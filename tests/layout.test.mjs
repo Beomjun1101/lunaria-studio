@@ -82,3 +82,17 @@ test('Studio editing retains the original centered projection',()=>{
     near(y+1440*scale,h+.07*Math.min(h,1525*scale));
   }
 });
+
+test('Broadcast placement uses the same fractional anchor at different output resolutions',()=>{
+  const settings={placeX:.38,placeY:.76,placeSize:1.5};
+  for(const w of [960,1920,3840]){
+    const h=w*9/16;
+    const base=projection(w,h,scene,{});
+    const {x,y,scale}=projection(w,h,scene,settings);
+    near(x+552*scale,.38*w);
+    near(y+1440*scale,.76*h);
+    near(scale,1.5*base.scale);
+    assert.deepEqual(projection(w,h,scene,{placeX:.922,placeY:1,placeSize:1}),base);
+    assert.deepEqual(projection(w,h,{desktop:true},settings),projection(w,h,{desktop:true},{}));
+  }
+});

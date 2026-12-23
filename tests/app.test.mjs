@@ -244,3 +244,21 @@ test('Front and smile start selected, guided setup can be skipped or restarted a
   assert.equal(ui.attention['aria-pressed'],'false');
   assert.equal(state.mount,'front');
 });
+
+test('Broadcast layout persists through reload, close-up and reset',async()=>{
+  const storage=new Map();
+  const a=await studio([],storage);
+  for(const [id,value] of Object.entries({placeX:38,placeY:76,placeSize:150})){
+    a.ui[id].value=value;
+    a.ui[id].oninput();
+  }
+  const {ui,tick,state}=await studio([],storage);
+  ui.studioCloseup.checked=true;
+  ui.studioCloseup.onchange();
+  tick();
+  const s=state.packet.settings;
+  assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.38,.76,1.5]);
+  ui.resetLayout.onclick();
+  tick();
+  assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.922,1,1]);
+});

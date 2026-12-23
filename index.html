@@ -26,7 +26,7 @@
         <button title="화면 초기화" id="percent">100%</button>
         <button aria-label="확대" id="plus"><i data-icon="plus"></i></button>
         <span></span>
-        <button aria-label="화면 중앙으로" title="화면 중앙으로" id="fit"><i data-icon="focus"></i></button>
+        <button aria-label="배치 초기화" title="배치 초기화" id="fit"><i data-icon="focus"></i></button>
       </div>
       <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
@@ -103,9 +103,20 @@
         <p class="hint" id="shortcutStatus" role="status">Z와 C를 놓으면 원래 표정과 자세로 돌아와요.</p>
       </section>
       <section>
+        <div class="expression-title">
+          <h2><i data-icon="focus"></i>방송 배치</h2>
+          <button id="resetLayout">배치 초기화</button>
+        </div>
+        <div class="slider"><label for="placeSize">크기</label><output for="placeSize"></output>
+          <input data-layout type="range" id="placeSize" step="0.1" value="100" min="35" max="250"></div>
+        <div class="slider"><label for="placeX">가로 위치</label><output for="placeX"></output>
+          <input data-layout type="range" id="placeX" value="92.2" min="0" max="100" step="0.1"></div>
+        <div class="slider"><label for="placeY">세로 위치 · 하단 기준</label><output for="placeY"></output>
+          <input data-layout type="range" id="placeY" value="100" min="0" max="120" step="0.1"></div>
+        <p class="hint">화면에서 드래그로 이동하고 휠로 크기를 조절하세요. 방송 배치는 자동 저장돼요.</p>
+      </section>
+      <section>
         <h2><i data-icon="motion"></i>움직임</h2>
-        <div class="slider"><label for="position">아바타 아래로</label><output for="position"></output>
-          <input type="range" id="position" value="7" min="-5" max="22"></div>
         <div class="slider"><label for="emotion">표정 감도</label><output for="emotion"></output>
           <input type="range" id="emotion" value="80" min="0" max="100"></div>
         <div class="slider"><label for="turn">고개 움직임</label><output for="turn"></output>

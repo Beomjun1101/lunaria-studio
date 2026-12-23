@@ -274,3 +274,4 @@ body.only #stage{height:100dvh}
 
 #character section.expression-title{justify-content:space-between;margin-bottom:0}
 #avatarPicker{min-height:34px;width:52%;padding:4px 10px;border-radius:9px}
+#resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}

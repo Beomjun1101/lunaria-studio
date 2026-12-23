@@ -1,7 +1,7 @@
 import {connectOutput} from './output-control.js';
 import {FPS,FrameClock} from './clock.js';
 import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
-import {createModel} from './render.js';
+import {createModel,projection} from './render.js';
 import {setupVoice} from './voice.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
@@ -226,7 +226,7 @@ async function verifySession() {
 setInterval(verifySession,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) verifySession();});
 
-const inputs = [...document.querySelectorAll('input[type=range]:not(#pitch):not(#alignOpacity)')];
+const inputs = [...document.querySelectorAll('input[type=range]:not([data-layout]):not(#pitch):not(#alignOpacity)')];
 function sync(input) {
   input.style.setProperty('--progress',((input.value-input.min)/(input.max-input.min)*100)+'%');
   input.previousElementSibling.value = input.value+'%';
@@ -275,41 +275,99 @@ function scene(name) {
 }
 for (const item of $('scenes').children) item.onclick = ()=>scene(item.dataset.scene);
 
-function zoom(amount) {
-  view.zoom = clamp(Math.round(amount*100)/100,.75,2.25);
-  $('percent').textContent = Math.round(view.zoom*100)+'%';
-  $('minus').disabled = view.zoom<=.75;
-  $('plus').disabled = view.zoom>=2.25;
+const layoutKey='lunaria.broadcastLayout';
+const placement={placeX:.922,placeY:1,placeSize:1};
+const broadcastView=()=>document.body.classList.contains('only') ||
+  (!$('studioCloseup').checked&&!alignment.active);
+function showZoom(){
+  const live=broadcastView(), value=live?settings.placeSize:view.zoom;
+  $('percent').textContent=Math.round(value*100)+'%';
+  $('minus').disabled=value<=(live?.35:.75);
+  $('plus').disabled=value>=(live?2.5:2.25);
 }
-function fit() {
-  zoom(1);
-  view.x = view.y = 0;
+function layout(values,save=true){
+  for(const key of Object.keys(placement)){
+    const input=$(key);
+    const value=Number.isFinite(values[key])?values[key]:settings[key]??placement[key];
+    input.value=Math.round(value*1000)/10;
+    sync(input);
+    settings[key]=Number(input.value)/100;
+  }
+  showZoom();
+  if(save)try{
+    window.localStorage.setItem(layoutKey,JSON.stringify(settings,Object.keys(placement)));
+  }catch{}
 }
-$('studioCloseup').onchange=fit;
-$('fit').onclick = $('percent').onclick = fit;
-$('plus').onclick = ()=>zoom(view.zoom+.1);
-$('minus').onclick = ()=>zoom(view.zoom-.1);
-avatar.ondblclick = ()=>{if(!document.body.classList.contains('only'))fit();};
-avatar.onpointerdown = e=>{
-  avatar.setPointerCapture(e.pointerId);
-  drag = {x:e.clientX,y:e.clientY,ox:view.x,oy:view.y};
+let restored;
+try{restored=JSON.parse(window.localStorage.getItem(layoutKey));}catch{}
+layout(restored||placement,false);
+for(const key of Object.keys(placement)){
+  $(key).oninput=()=>{
+    $('studioCloseup').checked=false;
+    layout({[key]:Number($(key).value)/100});
+  };
+}
+function zoom(factor){
+  if(broadcastView())layout({placeSize:settings.placeSize*factor});
+  else{
+    view.zoom=clamp(Math.round(view.zoom*factor*100)/100,.75,2.25);
+    showZoom();
+  }
+}
+function resetPreview(){
+  view.zoom=1;
+  view.x=view.y=0;
+  showZoom();
+}
+function fit(){
+  if(broadcastView())layout(placement);
+  else resetPreview();
+}
+$('studioCloseup').onchange=resetPreview;
+$('resetLayout').onclick=()=>{
+  $('studioCloseup').checked=false;
+  layout(placement);
 };
-avatar.onpointermove = e=>{
-  const rect = avatar.getBoundingClientRect();
-  if (drag) {
-    view.x = clamp(drag.ox+(e.clientX-drag.x)/rect.width,-.42,.42);
-    view.y = clamp(drag.oy+(e.clientY-drag.y)/rect.height,-.4,.43);
-  } else {
-    cursor.x = clamp((e.clientX-rect.left)/rect.width*2-1,-1,1);
-    cursor.y = clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
+$('fit').onclick=$('percent').onclick=fit;
+$('plus').onclick=()=>zoom(1.1);
+$('minus').onclick=()=>zoom(1/1.1);
+avatar.ondblclick=()=>{if(!document.body.classList.contains('only'))fit();};
+avatar.onpointerdown=e=>{
+  avatar.setPointerCapture(e.pointerId);
+  let ox=view.x,oy=view.y;
+  const live=broadcastView();
+  if(live){
+    const {width,height}=avatar;
+    const {x,y,scale}=projection(width,height,{broadcast:true},settings);
+    ox=(x+552*scale)/width;
+    oy=(y+1440*scale)/height;
+  }
+  drag={x:e.clientX,y:e.clientY,ox,oy,live};
+};
+avatar.onpointermove=e=>{
+  const rect=avatar.getBoundingClientRect();
+  if(drag){
+    const x=drag.ox+(e.clientX-drag.x)/rect.width;
+    const y=drag.oy+(e.clientY-drag.y)/rect.height;
+    if(drag.live)layout({placeX:x,placeY:y},false);
+    else{
+      view.x=clamp(x,-.42,.42);
+      view.y=clamp(y,-.4,.43);
+    }
+  }else{
+    cursor.x=clamp((e.clientX-rect.left)/rect.width*2-1,-1,1);
+    cursor.y=clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
   }
 };
-avatar.onlostpointercapture = ()=>{ drag = null; };
-avatar.onpointerleave = ()=>{cursor.x=cursor.y=0;};
+avatar.onlostpointercapture=()=>{
+  if(drag?.live)layout({});
+  drag=null;
+};
+avatar.onpointerleave=()=>{cursor.x=cursor.y=0;};
 avatar.addEventListener('wheel',e=>{
-  if (innerWidth<=760 && !e.ctrlKey) return;
+  if(innerWidth<=760&&!e.ctrlKey)return;
   e.preventDefault();
-  zoom(view.zoom * Math.exp(-e.deltaY*.0015));
+  zoom(Math.exp(-e.deltaY*.0015));
 },{passive:false});
 
 $('reset').onclick = ()=>{
@@ -498,8 +556,9 @@ function renderFrame(now) {
       model.budget.update(dt);
       resize();
     }
-    view.broadcast=document.body.classList.contains('only') ||
-      (!$('studioCloseup').checked && !alignment.active);
+    const mode=broadcastView();
+    if(view.broadcast!==mode)showZoom();
+    view.broadcast=mode;
     model.render(rig,view);
     // Camera pixels and joint handles are local preview layers. The shot
     // and recording paths below read only the separate avatar canvas.

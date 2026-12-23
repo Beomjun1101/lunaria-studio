@@ -186,16 +186,17 @@ export class ExpressionMixer {
     if(!body&&!eyes&&!smile){this.laughTime=0;return result;}
     this.laughTime+=seconds;
     const t=this.laughTime;
-    const phase=2*Math.PI*2.45*t+.34*Math.sin(5*t);
-    const pulse=.5+.5*Math.sin(phase);
-    const bounce=.5+.5*Math.sin(phase-.69);
+    // One opening, then a relaxed hold. Keep the chuckle in the shoulders.
+    const settle=ease((t-.32)/.58);
+    const phase=2*Math.PI*1.55*t+.26*Math.sin(4*t);
+    const bounce=.5+.5*Math.sin(phase-.69)*Math.exp(-.56*Math.max(0,t-1));
     const blend=(key,value,w)=>{result[key]=w===1?value:lerp(result[key]??0,value,w);};
     blend('joy',1,smile);
     blend('smile',1,smile);
     blend('round',0,smile);
     blend('wide',0,eyes);
     blend('frown',0,smile);
-    blend('jaw',.52+.28*pulse,smile);
+    blend('jaw',.71-.08*settle,smile);
     for(const side of ['L','R']){
       blend('closed'+side,1,eyes);
       blend('brow'+side,.25,smile);
@@ -405,8 +406,9 @@ export class Rig {
     if (separate && Math.abs(a.depth-b.depth)>.08) this.nearest=a.depth>b.depth?a:b;
     // Slow ambient air continues when the webcam is motionless. Feed it
     // into the pinned chains, so the roots never slide off the scalp.
-    const breeze=1+.26*Math.sin(time*.68);
-    const wind=breeze*(375*Math.sin(time*1.48)+145*Math.sin(time*2.39));
+    const breeze=.91+.24*Math.sin(time*.68)+.13*Math.sin(time*.37+1);
+    const airTime=time+.19*Math.sin(time*.74);
+    const wind=breeze*(355*Math.sin(airTime*1.39)+130*Math.sin(airTime*2.18));
     this.fringe.solve(this.crown(700, 320), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
     this.locks = [this.crown(275, 660), this.crown(1120, 660)];
@@ -414,7 +416,11 @@ export class Rig {
     this.pins = [this.crown(1094, 493), this.crown(1142, 479)];
     for (let i = 0; i < 2; i++) {
       const stream=wind+260*Math.sin((1.89+.15*i)*time+i*2.31);
-      const trail=stream*.87+170*Math.sin(time*1.27-.67+i*.83);
+      // A gust reaches the longer layers slightly later. Inertia from
+      // head turns is still computed independently on each chain.
+      const gust=airTime-.21-.09*i;
+      const trail=breeze*(310*Math.sin(gust*1.39)+118*Math.sin(gust*2.18))
+        +205*Math.sin(time*1.27-.67+i*1.45);
       this.hair[i].solve(this.locks[i], dt, damping, -this.roll * .91, stream);
       this.back[i].solve(this.crown(i ? 1090 : 290, 580), dt, damping, -this.roll * .68, trail * 1.45);
       this.earrings[i].solve(this.ear[i], dt, damping, 0, 0);
@@ -520,6 +526,19 @@ export class Rig {
     };
   }
 
+  fringePoint(x,y,point){
+    const side=x>0?1:0;
+    const length=ease((y-90)/420);
+    const edge=ease((Math.abs(x)-98)/135);
+    const amount=Math.tanh(this.settings.front*this.settings.sway/6200);
+    const tip=this.hair[side].offset(length*.68,amount);
+    const weight=length*edge;
+    return {
+      x:point.x+weight*25*Math.tanh(tip.x/61),
+      y:point.y+weight*9*Math.tanh(tip.y/30)
+    };
+  }
+
   rear(x,y) {
     const p = this.crown((x - 552) / .526 + 702, (y - 466) / .526 + 925);
     const t = clamp((y-274)/1160);
@@ -534,7 +553,9 @@ export class Rig {
       x:(left.x+right.x)*.5+(side-.5)*208*Math.tanh((right.x-left.x)/208),
       y:(left.y+right.y)*.29+(side-.5)*58*Math.tanh((right.y-left.y)/100)
     };
-    const follow = ease(t);
+    // Keep the central mass quieter than the loose outer strands.
+    const edge=ease(Math.abs(x-552)/430);
+    const follow = ease(t)*(.76+.34*edge);
     const top = 1 - ease(y/415);
     return {
       x:lerp(x + this.shift * .46, p.x, root) + tail.x * follow - (x-552) * .13 * top,

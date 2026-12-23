@@ -80,7 +80,10 @@ export function drawMaltese(draw,rig,head,front){
     return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
   };
   draw('dogFace',28,32,(u,v)=>project(500*u-250,540*v));
-  draw('fringe',28,32,(u,v)=>project(560*u-280,598*v-79));
+  draw('fringe',28,32,(u,v)=>{
+    const x=560*u-280,y=598*v-79;
+    return rig.fringePoint(x,y,project(x,y));
+  });
   for(const [i,key] of ['left','right'].entries()){
     const swing=rig.pin[i].angle()*rig.settings.earrings/75;
     draw(key,10,16,(u,v)=>{
