@@ -125,14 +125,17 @@ test('Blur, composition, editor focus, tab hiding and explicit clear release hel
   }
 });
 
-test('Changing avatar shortcuts clears held keys and rejects duplicate, malformed and non-letter bindings',t=>{
+test('Changing avatar shortcuts clears held keys and rejects duplicates, unknown poses and unsafe bindings',t=>{
   const k=keyboard(t);
   k.down('KeyZ');
   assert.equal(k.keys.active,'laugh');
   assert.equal(k.down('KeyV'),false);
-  assert.ok(k.keys.bind(['KeyG','KeyC','KeyX']));
+  const map=[{code:'KeyG',pose:'laugh',hold:true},{code:'KeyC',pose:'happy',hold:false},
+    {code:'KeyX',pose:'wave',hold:true}];
+  assert.ok(k.keys.bind(map));
   assert.equal(k.keys.sample(),'');
-  for(const bad of [null,[],['KeyZ','KeyX','KeyC','KeyV'],['KeyZ','KeyZ','KeyC'],['Digit0','KeyX','KeyC'],['KeyZZ','KeyX','KeyC']]){
+  for(const bad of [null,[null],[map[1],map[1]],[{...map[1],code:'KeyZZ'}],
+    [{...map[1],code:'Escape'}],[{...map[0],hold:false}],[{...map[1],pose:'missing'}]]){
     assert.equal(k.keys.bind(bad),false);
   }
   assert.equal(k.down('KeyZ'),false);

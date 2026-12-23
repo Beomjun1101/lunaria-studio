@@ -110,7 +110,7 @@
         </div>
         <div class="choices" id="expressions">
           <button data-pose="natural" aria-pressed="false"><canvas></canvas>자연</button>
-          <button data-pose="happy" aria-pressed="true" aria-keyshortcuts="X"><canvas></canvas>미소</button>
+          <button data-pose="happy" aria-pressed="true"><canvas></canvas>미소</button>
           <button data-pose="wink" aria-pressed="false"><canvas></canvas>윙크</button>
           <button data-pose="surprise" aria-pressed="false"><canvas></canvas>놀람</button>
         </div>
@@ -125,20 +125,20 @@
             <button data-pose="sad" aria-pressed="false"><canvas></canvas>슬픔</button>
           </div>
         </details>
-        <div id="shortcuts">
-          <span><kbd id="laughCap">Z</kbd>웃기</span>
-          <span><kbd id="smileCap">X</kbd>미소</span>
-          <span><kbd id="waveCap">C</kbd>인사</span>
-        </div>
-        <p class="hint" id="shortcutStatus" role="status">Z와 C 키를 놓으면 원래대로 돌아와요.</p>
-        <details>
+        <div id="shortcuts" aria-label="등록된 단축키"></div>
+        <p class="hint" id="shortcutStatus" role="status"></p>
+        <details id="keyEditor">
           <summary>단축키 변경</summary>
-          <div class="key-grid">
-            <label>웃기<select id="laughKey"></select></label>
-            <label>미소<select id="smileKey"></select></label>
-            <label>인사<select id="waveKey"></select></label>
+          <div class="key-row key-labels" aria-hidden="true">
+            <span>키</span><span>표정 · 동작</span><span>적용 방식</span>
           </div>
-          <p class="hint">영문 키 위치를 사용해요. 같은 키를 고르면 두 동작의 키가 서로 바뀝니다.</p>
+          <div id="keyRows"></div>
+          <div class="key-actions">
+            <button id="addShortcut" type="button">＋ 단축키 추가</button>
+            <button id="resetShortcuts" type="button">기본 키 복원</button>
+          </div>
+          <p class="hint">‘유지’는 다음 표정을 고를 때까지 적용돼요. 웃기와 인사는 키를 누르는 동안만 동작해요.</p>
+          <p class="hint">이미 쓰는 키를 고르면 두 키가 바뀌어요. 설정은 아바타별로 저장돼요.</p>
         </details>
       </section>
       <section>

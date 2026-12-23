@@ -10,7 +10,7 @@ import {setupVoice} from './voice.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
-import {expressionKeys} from './shortcuts.js';
+import {expressionKeys,shortcutEditor} from './shortcuts.js';
 import {Greeting} from './greeting.js';
 
 const $ = id=>document.getElementById(id);
@@ -301,50 +301,8 @@ defaultPose.onchange=()=>{
   defaultPose.blur?.();
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
-const keys=expressionKeys(()=>selectPose('happy'));
-const keyIds=['laugh','smile','wave'];
-const originalKeys=['KeyZ','KeyX','KeyC'];
-let shortcuts=originalKeys;
-function bindKeys(values,save=false){
-  // The old fourth slot belonged to the tongue pose. Keep the user's
-  // three other bindings, including a custom V for a different action.
-  if(Array.isArray(values)&&values.length===4){
-    values=values.slice(0,3);
-    save=true;
-  }
-  if(!keys.bind(values)){keys.bind(originalKeys);values=originalKeys;}
-  shortcuts=[...values];
-  for(const [i,id] of keyIds.entries()){
-    $(id+'Key').value=values[i];
-    $(id+'Cap').textContent=values[i].slice(3);
-  }
-  poses.find(b=>b.dataset.pose==='happy')?.setAttribute('aria-keyshortcuts',values[1].slice(3));
-  if(save)writeSetting('lunaria.keys',JSON.stringify(shortcuts));
-  $('shortcuts').dataset.active='change';
-  showShortcut('');
-}
-for(const [i,id] of keyIds.entries()){
-  const control=$(id+'Key');
-  control.innerHTML=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ',c=>'<option value="Key'+c+'">'+c+'</option>').join('');
-  control.onchange=()=>{
-    const next=[...shortcuts];
-    const duplicate=next.indexOf(control.value);
-    if(duplicate>=0)next[duplicate]=next[i];
-    next[i]=control.value;
-    bindKeys(next,true);
-    control.blur?.();
-  };
-}
-bindKeys(readJSON('lunaria.keys'));
-function showShortcut(action){
-  const active=action||(['happy','tongue'].includes(selected)?selected:'');
-  if($('shortcuts').dataset.active===active)return;
-  $('shortcuts').dataset.active=active;
-  $('shortcutStatus').textContent=action==='laugh'?'웃는 중 · '+shortcuts[0].slice(3)+' 키를 놓으면 돌아와요.':
-    action==='wave'?'오른손으로 인사하는 중이에요.':
-    selected==='tongue'?'메롱을 선택했어요. '+shortcuts[1].slice(3)+' 키로 미소를 지을 수 있어요.':
-    shortcuts[0].slice(3)+'와 '+shortcuts[2].slice(3)+' 키를 놓으면 원래대로 돌아와요.';
-}
+const keys=expressionKeys(selectPose,poses.map(b=>b.dataset.pose));
+const keymap=shortcutEditor($,poses,keys,readJSON,writeSetting);
 function scene(name) {
   stage.dataset.scene = name;
   for (const item of $('scenes').children) item.setAttribute('aria-pressed',item.dataset.scene===name);
@@ -488,7 +446,7 @@ function restoreProfile(id){
   useDefault(readSetting(preference()));
   // Warm up only the new avatar. Later expression changes still crossfade.
   Object.assign(rig.pose,{tongue:0},mixer.sample(rest,selected,1));
-  bindKeys(readJSON('lunaria.keys'));
+  keymap.restore();
   resize();
 }
 $('reset').onclick = ()=>{
@@ -497,7 +455,7 @@ $('reset').onclick = ()=>{
   useDefault('happy',true);
   $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
   $('eyeCorrection').checked=true;blinks.reset();
-  looks();bindKeys(originalKeys,true);resize();
+  looks();keymap.reset();resize();
   greeting.reset();
   selectMount('front');
   setAttention(false);
@@ -719,8 +677,10 @@ function renderFrame(now) {
   for (const key of ['smile','jaw','round','wide','frown']) {
     pose[key] = clamp(pose[key]*expression);
   }
-  const action=keys.sample();
-  // A deliberate C greeting can temporarily lift the right arm from
+  const temporary=keys.sample();
+  const action=temporary==='wave'||temporary==='laugh'?temporary:'';
+  const style=temporary&&!action?temporary:selected;
+  // A deliberate greeting can temporarily lift the right arm from
   // attention. The other arm stays lowered and the setting is preserved.
   const wave=action==='wave';
   const acting=settings.attention&&(wave||greeting.weight>0)
@@ -731,9 +691,9 @@ function renderFrame(now) {
     hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
   const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
-    (selected==='natural'||selected==='happy');
-  showShortcut(action||(greeting.weight>0?'wave':''));
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),selected,dt,action,greeting.weight);
+    (style==='natural'||style==='happy');
+  keymap.show(selected,temporary||(greeting.weight>0?'wave':''));
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight);
   delete goal.hands;
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);

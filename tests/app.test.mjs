@@ -13,23 +13,33 @@ const source=readFileSync(new URL('../studio/app.js',import.meta.url),'utf8')
   .replace(/^import .*;$/gm,'').replaceAll('import.meta.url','"file:///studio/app.js"');
 const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
 const shortcuts=readFileSync(new URL('../studio/shortcuts.js',import.meta.url),'utf8')
-  .replace('export function expressionKeys','function expressionKeys');
+  .replaceAll('export function ','function ');
+function field(ui,row,column=0){return ui.keyRows.children[row].children[column];}
+function edit(ui,row,column,value){
+  const select=field(ui,row,column);
+  select.value=value;select.onchange();
+}
 async function studio(missing=[],storage=new Map()){
   const ui={},state={},supports=key=>!missing.includes(key);
   function element(id){
     return {id,children:[],parentElement:{},previousElementSibling:{},dataset:{},
+      append(...nodes){this.children.push(...nodes);},
+      replaceChildren(...nodes){this.children=nodes;},
+      removeAttribute(k){delete this[k];},
       classList:{toggle(){}},style:{setProperty(){}},setAttribute(k,v){this[k]=v;},
       addEventListener(){},querySelector:()=>({}),querySelectorAll:()=>[]};
   }
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g))ui[id]=element(id);
-  const tab=element('voiceTab'),happy=element('happy');
+  const tab=element('voiceTab');
   tab.dataset.tab='voice';
-  happy.dataset.pose='happy';
-  const natural=element('natural');
-  natural.dataset.pose='natural';
-  ui.expressions.querySelectorAll=()=>[happy,natural];
-  const tongue=element('tongue');tongue.dataset.pose='tongue';
-  ui.extraPoses.querySelectorAll=()=>[tongue];
+  const buttons=Array.from(html.matchAll(/data-pose="(\w+)"[^>]*><canvas><\/canvas>([^<]+)/g),([,pose,name])=>{
+    const b=element(pose);
+    b.dataset.pose=pose;b.textContent=name;
+    return b;
+  });
+  const [natural,happy]=buttons;
+  ui.expressions.querySelectorAll=()=>buttons.slice(0,4);
+  ui.extraPoses.querySelectorAll=()=>buttons.slice(4);
   ui.tabs.querySelector=()=>tab;
   ui.tabs.children=[tab];
   ui.emotion.defaultValue=ui.emotion.value=80;
@@ -43,6 +53,7 @@ async function studio(missing=[],storage=new Map()){
   ui.broadcast.showModal=ui.alignDialog.showModal=()=>{};
   ui.stage.requestFullscreen=()=>{};
   const document={
+    createElement:element,
     querySelector:()=>null,
     getElementById:id=>ui[id],querySelectorAll:s=>s.startsWith('input')?[ui.emotion,ui.reach]:[],
     addEventListener(){},exitFullscreen(){},fullscreenEnabled:supports('fullscreen'),
@@ -77,7 +88,7 @@ async function studio(missing=[],storage=new Map()){
     },
     createModel:async()=>({async select(id){state.avatar=id;},thumbnail(){},render(_,view){state.view={...view};}})
   };
-  context.expressionKeys=runInNewContext('(()=>{'+shortcuts+';return expressionKeys;})()',context);
+  Object.assign(context,runInNewContext('(()=>{'+shortcuts+';return {expressionKeys,shortcutEditor};})()',context));
   await runInNewContext('(async()=>{'+source+'})()',context);
   const key=(type,code)=>events[type].forEach(fn=>fn({code,preventDefault(){}}));
   let now=0;
@@ -301,12 +312,12 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   ui.wardrobe.value='1';ui.wardrobe.onchange();
   ui.placeX.value='44';ui.placeX.oninput();
   ui.defaultPose.value='natural';ui.defaultPose.onchange();
-  ui.laughKey.value='KeyC';ui.laughKey.onchange();
-  assert.equal(ui.waveKey.value,'KeyZ');
+  edit(ui,0,0,'KeyC');
+  assert.equal(field(ui,2).value,'KeyZ');
   assert.equal(state.packet.settings.avatar,1);
   await choose('lunaria');
   assert.equal(ui.wardrobe.value,'0');
-  assert.equal(ui.waveKey.value,'KeyC');
+  assert.equal(field(ui,2).value,'KeyC');
   assert.equal(ui.defaultPose.value,'happy');
   assert.equal(state.packet.settings.avatar,0);
   await choose('maltese');
@@ -314,7 +325,7 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   again.tick();
   assert.equal(again.ui.wardrobe.value,'1');
   assert.equal(again.ui.defaultPose.value,'natural');
-  assert.equal(again.ui.laughKey.value,'KeyC');
+  assert.equal(field(again.ui,0).value,'KeyC');
   assert.equal(again.state.packet.settings.placeX,.44);
   assert.equal(again.state.packet.settings.avatar,1);
 });
@@ -342,21 +353,96 @@ test('Both avatars keep their first three bindings and can save the tongue as th
   const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])],
     ['lunaria.keys.maltese',JSON.stringify(['KeyG','KeyH','KeyJ','KeyB'])]]);
   const {ui}=await studio([],store);
-  assert.equal(ui.laughKey.value,'KeyV');
+  assert.equal(field(ui,0).value,'KeyV');
   ui.avatarPicker.value='maltese';
   await ui.avatarPicker.onchange();
-  assert.deepEqual(JSON.parse(store.get('lunaria.keys.maltese')),['KeyG','KeyH','KeyJ']);
-  assert.deepEqual(JSON.parse(store.get('lunaria.keys')),['KeyV','KeyX','KeyC']);
+  assert.deepEqual(JSON.parse(store.get('lunaria.keys.maltese')).map(b=>b.code),['KeyG','KeyH','KeyJ']);
+  assert.deepEqual(JSON.parse(store.get('lunaria.keys')).map(b=>b.code),['KeyV','KeyX','KeyC']);
   ui.defaultPose.value='tongue';ui.defaultPose.onchange();
   const again=await studio([],store);
   for(let i=0;i<24;i++)again.tick();
   assert.equal(again.ui.defaultPose.value,'tongue');
   assert.equal(again.state.packet.goal.tongue,1);
-  assert.equal(again.ui.laughKey.value,'KeyG');
-  assert.equal(again.ui.smileKey.value,'KeyH');
-  assert.equal(again.ui.waveKey.value,'KeyJ');
+  assert.equal(field(again.ui,0).value,'KeyG');
+  assert.equal(field(again.ui,1).value,'KeyH');
+  assert.equal(field(again.ui,2).value,'KeyJ');
   again.ui.avatarPicker.value='lunaria';
   await again.ui.avatarPicker.onchange();
   assert.equal(again.ui.defaultPose.value,'happy');
-  assert.equal(again.ui.laughKey.value,'KeyV');
+  assert.equal(field(again.ui,0).value,'KeyV');
+});
+
+test('Each slot can select any expression without changing the launch default or sending keyboard data',async()=>{
+  const {ui,key,state,tick}=await studio();
+  const options=[...ui.expressions.querySelectorAll(),...ui.extraPoses.querySelectorAll()];
+  assert.equal(options.length,11);
+  for(const [i,code] of ['KeyZ','KeyX','KeyC'].entries()){
+    const offered=field(ui,i,1).children.map(o=>o.value);
+    for(const b of options){
+      const pose=b.dataset.pose;
+      assert.ok(offered.includes(pose));
+      edit(ui,i,1,pose);
+      assert.equal(field(ui,i,2).value,'select');
+      key('keydown',code);key('keyup',code);
+      for(let n=0;n<20;n++)tick();
+      assert.equal(b['aria-pressed'],true);
+      assert.ok(b['aria-keyshortcuts'].split(' ').includes(code.at(-1)));
+      assert.equal(ui.shortcuts.dataset.active,pose);
+      assert.equal(ui.defaultPose.value,'happy');
+      assert.ok(!JSON.stringify(state.packet).includes(code));
+    }
+  }
+});
+
+test('An extra shortcut persists, works while held, and deleting it restores the original pose',async()=>{
+  const store=new Map();
+  const {ui}=await studio([],store);
+  ui.addShortcut.onclick();
+  edit(ui,3,0,'Digit2');
+  edit(ui,3,1,'tongue');
+  edit(ui,3,2,'hold');
+  const again=await studio([],store);
+  const advance=()=>{for(let i=0;i<26;i++)again.tick();};
+  assert.equal(field(again.ui,3).value,'Digit2');
+  again.key('keydown','Digit2');
+  advance();
+  assert.equal(again.state.packet.goal.tongue,1);
+  assert.equal(again.happy['aria-pressed'],true);
+  again.key('keyup','Digit2');advance();
+  assert.ok(!again.state.packet.goal.tongue);
+  again.key('keydown','Digit2');advance();
+  field(again.ui,3,3).onclick();advance();
+  assert.ok(!again.state.packet.goal.tongue);
+  assert.equal(again.ui.keyRows.children.length,3);
+  assert.ok(!again.ui.extraPoses.querySelectorAll()[0]['aria-keyshortcuts']);
+});
+
+test('Per-avatar pose assignments, removing all keys, and resetting just the keymap survive reload',async()=>{
+  const store=new Map();
+  const {ui}=await studio([],store);
+  edit(ui,1,1,'sad');
+  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
+  assert.equal(field(ui,1,1).value,'happy');
+  edit(ui,1,1,'tongue');
+  const other=await studio([],store);
+  assert.equal(field(other.ui,1,1).value,'tongue');
+  while(other.ui.keyRows.children.length)field(other.ui,0,3).onclick();
+  const empty=await studio([],store);
+  assert.equal(empty.ui.keyRows.children.length,0);
+  empty.natural.onclick();empty.key('keydown','KeyX');
+  assert.equal(empty.natural['aria-pressed'],true);
+  empty.ui.resetShortcuts.onclick();
+  assert.equal(empty.natural['aria-pressed'],true);
+  assert.equal(field(empty.ui,1,1).value,'happy');
+  empty.ui.avatarPicker.value='lunaria';await empty.ui.avatarPicker.onchange();
+  assert.equal(field(empty.ui,1,1).value,'sad');
+});
+
+test('Corrupt mappings fall back safely and no retired fourth shortcut is inferred',async()=>{
+  for(const entries of [[{code:'KeyA',pose:'unknown',hold:false}],
+    [{code:'KeyA',pose:'wave',hold:false}],['KeyZ',{}],{key:'V'}]){
+    const {ui}=await studio([],new Map([['lunaria.keys',JSON.stringify(entries)]]));
+    assert.equal(field(ui,0).value,'KeyZ');
+    assert.equal(ui.keyRows.children.length,3);
+  }
 });

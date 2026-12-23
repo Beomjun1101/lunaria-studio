@@ -7,21 +7,32 @@ function editing(node){
   return node?.isContentEditable || node?.closest?.(fields);
 }
 
-export function expressionKeys(onSmile){
-  let held=[],smileDown=false,composing=false,pending='';
-  let styles=new Map([['KeyZ','laugh'],['KeyC','wave']]),smile='KeyX';
+const defaults=[
+  {code:'KeyZ',pose:'laugh',hold:true},
+  {code:'KeyX',pose:'happy',hold:false},
+  {code:'KeyC',pose:'wave',hold:true}
+];
+const codes=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',c=>(c>='A'?'Key':'Digit')+c);
+const motion=pose=>pose==='laugh'||pose==='wave';
+
+export function expressionKeys(onSelect,poseIds=['happy']){
+  const allowed=new Set([...poseIds,'laugh','wave']);
+  const pressed=new Set();
+  let held=[],composing=false,pending='',bindings;
   function bind(list){
-    if(!Array.isArray(list)||list.length!==3||new Set(list).size!==list.length||
-       !list.every(code=>typeof code==='string'&&/^Key[A-Z]$/.test(code)))return false;
+    if(!Array.isArray(list)||list.length>codes.length||
+       !list.every(b=>b&&codes.includes(b.code)&&allowed.has(b.pose)&&
+         typeof b.hold==='boolean'&&(!motion(b.pose)||b.hold))||
+       new Set(list.map(b=>b.code)).size!==list.length)return false;
     clear();
-    styles=new Map([[list[0],'laugh'],[list[2],'wave']]);
-    smile=list[1];
+    bindings=new Map(list.map(b=>[b.code,b]));
     return true;
   }
+  bind(defaults);
   function clear(){
     held=[];
     pending='';
-    smileDown=false;
+    pressed.clear();
   }
   function leave(){
     composing=false;
@@ -34,26 +45,26 @@ export function expressionKeys(onSmile){
   window.addEventListener('keydown',e=>{
     // Physical codes stay the same when the keyboard switches to Hangul.
     const {code}=e;
-    if(code!==smile&&!styles.has(code))return;
+    const binding=bindings.get(code);
+    if(!binding)return;
     if(e.defaultPrevented||e.repeat||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey||
        e.getModifierState?.('AltGraph')||composing||e.isComposing||e.keyCode===229||
        e.key==='Dead'||blocked(e))return;
     e.preventDefault();
-    if(code===smile){
-      if(smileDown)return;
+    if(pressed.has(code))return;
+    pressed.add(code);
+    if(!binding.hold){
       held=[];
       pending='';
-      smileDown=true;
-      onSmile();
-    }else if(!held.includes(code)){
+      onSelect(binding.pose);
+    }else{
       held.push(code);
-      pending=styles.get(code);
+      pending=binding.pose;
     }
   });
-  // Release keys even if focus, modifiers or the input language changed.
+  // Always release, even if focus or the input language changed.
   window.addEventListener('keyup',e=>{
-    if(e.code===smile)smileDown=false;
-    else if(styles.has(e.code))held=held.filter(code=>code!==e.code);
+    if(pressed.delete(e.code))held=held.filter(code=>code!==e.code);
   },true);
   document.addEventListener('compositionstart',()=>{composing=true;clear();});
   document.addEventListener('compositionend',()=>{composing=false;});
@@ -63,7 +74,7 @@ export function expressionKeys(onSmile){
   window.addEventListener('pagehide',leave);
   return {
     bind,
-    get active(){return styles.get(held.at(-1))??'';},
+    get active(){return bindings.get(held.at(-1))?.pose??'';},
     // A quick tap can begin and end between two 32 fps frames.
     sample(){
       const action=pending||this.active;
@@ -72,4 +83,114 @@ export function expressionKeys(onSmile){
     },
     clear
   };
+}
+
+// The pose buttons are the source of truth for names and available styles.
+// Only resolved motion parameters go to the renderer and broadcast output.
+export function shortcutEditor($,poses,keys,readJSON,writeSetting){
+  const labels=new Map([['laugh','웃기'],['wave','인사'],
+    ...poses.map(b=>[b.dataset.pose,b.textContent.trim()])]);
+  const list=$('keyRows'),strip=$('shortcuts'),add=$('addShortcut');
+  let rows=[],chips=[],last='';
+  const node=(tag,text)=>{
+    const el=document.createElement(tag);
+    if(text!=null)el.textContent=text;
+    return el;
+  };
+  function menu(label,options,value,change){
+    const select=node('select');
+    select.setAttribute('aria-label',label);
+    for(const [id,name] of options){
+      const opt=node('option',name);
+      opt.value=id;select.append(opt);
+    }
+    select.value=value;
+    select.onchange=()=>change(select.value);
+    return select;
+  }
+  const letters=codes.map(code=>[code,code.at(-1)]);
+  function rowFor({code,pose,hold},i){
+    const row=node('div');
+    row.className='key-row';
+    const key=code.at(-1);
+    const letter=menu((i+1)+'번째 단축키',letters,code,value=>{
+      const other=rows.findIndex(b=>b.code===value);
+      const next=rows.slice();
+      if(other>=0)next[other]={...next[other],code};
+      next[i]={...next[i],code:value};
+      apply(next,true);
+    });
+    const target=menu(key+' 키 표정 또는 동작',labels,pose,value=>{
+      const next=rows.slice();
+      next[i]={code,pose:value,hold:motion(value)||(!motion(pose)&&hold)};
+      apply(next,true);
+    });
+    const behavior=menu(key+' 키 적용 방식',[['select','유지'],['hold','누를 때만']],hold?'hold':'select',value=>{
+      const next=rows.slice();
+      next[i]={code,pose,hold:value==='hold'};
+      apply(next,true);
+    });
+    behavior.disabled=motion(pose);
+    const remove=node('button','×');
+    remove.type='button';
+    remove.setAttribute('aria-label',key+' 키 삭제');
+    remove.onclick=()=>apply(rows.filter((_,n)=>n!==i),true);
+    row.append(letter,target,behavior,remove);
+    return row;
+  }
+  function apply(next,save=false){
+    if(!keys.bind(next)){
+      next=defaults;keys.bind(next);
+    }
+    rows=next;
+    if(save)writeSetting('lunaria.keys',JSON.stringify(rows));
+    list.replaceChildren(...rows.map(rowFor));
+    chips=rows.map(({code,pose,hold})=>{
+      const chip=node('span');
+      chip.append(node('kbd',code.at(-1)),node('span',labels.get(pose)));
+      chip.title=hold?'누르는 동안만 적용':'다른 표정을 선택할 때까지 유지';
+      return chip;
+    });
+    strip.replaceChildren(...chips);
+    strip.hidden=!rows.length;
+    last='';
+    add.disabled=rows.length===codes.length;
+    for(const button of poses){
+      const map=rows.filter(b=>b.pose===button.dataset.pose).map(b=>b.code.at(-1));
+      if(map.length)button.setAttribute('aria-keyshortcuts',map.join(' '));
+      else button.removeAttribute('aria-keyshortcuts');
+    }
+  }
+  function restore(){
+    const saved=readJSON('lunaria.keys');
+    // The historical fourth key was reserved for the tongue. Keep only
+    // the first three legacy codes. New, explicit bindings have no such limit.
+    if(Array.isArray(saved)&&[3,4].includes(saved.length)&&saved.every(k=>typeof k==='string')){
+      apply(defaults.map((b,i)=>({...b,code:saved[i]})),true);
+    }else apply(saved??defaults);
+  }
+  function reset(){apply(defaults,true);}
+  add.onclick=()=>{
+    const code=codes.find(c=>!rows.some(b=>b.code===c));
+    if(!code)return;
+    const pose=poses.find(p=>!rows.some(b=>b.pose===p.dataset.pose))?.dataset.pose??'happy';
+    apply([...rows,{code,pose,hold:false}],true);
+    list.lastElementChild?.firstElementChild?.focus();
+  };
+  $('resetShortcuts').onclick=reset;
+  function show(selected,temporary){
+    const active=temporary||selected;
+    const state=(temporary?'hold:':'select:')+active;
+    if(last===state)return;
+    last=state;
+    strip.dataset.active=active;
+    chips.forEach((chip,i)=>{
+      chip.dataset.active=String(rows[i].pose===active&&rows[i].hold===!!temporary);
+    });
+    $('shortcutStatus').textContent=!rows.length?'단축키를 추가해 표정을 지정하세요.':
+      temporary==='laugh'?'웃는 중이에요.':temporary==='wave'?'오른손으로 인사하는 중이에요.':
+      temporary?labels.get(active)+' · 키를 놓으면 원래 표정으로 돌아와요.':
+      '현재 표정 · '+labels.get(selected);
+  }
+  return {restore,reset,show};
 }
