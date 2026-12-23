@@ -266,6 +266,8 @@ export class TrackingFilter {
   received = -Infinity;
   pose = {...rest};
   velocity = {};
+  unconfirmed = {};
+  accepted = {};
   hands = emptyHands;
   handVelocity = [];
   handSamples = [new HandSamples(),new HandSamples()];
@@ -351,7 +353,16 @@ export class TrackingFilter {
     this.eyeHold=clamp(cadence*2.12+Math.min(delay,32),115,275);
     this.jawHold=clamp(2*cadence+Math.min(delay,60),150,310);
     const recovering=!first && elapsed>135;
-    const previous=recovering ? this.read(time) || rest : this.pose;
+    // A sample can arrive long after its capture timestamp. Recover from
+    // the displayed state at arrival, without extrapolating the whole gap.
+    const gap=this.received-this.faceReceived;
+    const previous=recovering ? this.read(this.received) || rest : this.pose;
+    if(recovering){
+      // Match the neck hold in HeadContinuity. A face returning to the
+      // same place must never have to travel there again from neutral.
+      const retain=1-ease((gap-310)/170);
+      for(const key of head)previous[key]=this.pose[key]*retain;
+    }
     const seconds=(first || recovering ? interval : elapsed)/1000;
     const yawDelta=first||recovering||profile?null:raw.yaw-this.raw.yaw;
     const turning=this.yawDelta==null||this.yawDelta*yawDelta>0;
@@ -359,6 +370,7 @@ export class TrackingFilter {
     for (const key of channels) {
       if (first) {
         this.pose[key]=target[key];
+        if(head.has(key))this.accepted[key]=target[key];
         continue;
       }
       if(key==='jaw'){
@@ -367,6 +379,22 @@ export class TrackingFilter {
       }
       const offset=target[key]-previous[key];
       const yaw=key==='yaw';
+      if(head.has(key)){
+        // Confirm implausible jumps on the capture clock, never on two
+        // repaints of the same image. Other channels, including a genuine
+        // blink or syllable on the bad sample, still advance.
+        const pending=this.unconfirmed[key];
+        const threshold=(yaw?.33:.18)+.0035*elapsed;
+        const suspect=!profile && elapsed<95 && Math.abs(target[key]-this.accepted[key])>threshold;
+        const confirmed=pending!=null && Math.sign(pending-previous[key])===Math.sign(offset)
+          && Math.abs(target[key]-pending)<Math.abs(offset)*.65;
+        this.unconfirmed[key]=suspect&&!confirmed ? target[key] : null;
+        if(suspect&&!confirmed){
+          this.velocity[key]=0;
+          continue;
+        }
+        this.accepted[key]=target[key];
+      }
       // Evaluate small yaw residuals in radians so calibrating one side
       // more strongly cannot amplify the same amount of detector noise.
       const movement=yaw?ease((Math.abs(offset)/gain-.009)/.039):ease(Math.abs(offset)/.16);
@@ -438,6 +466,8 @@ export class TrackingFilter {
     this.cancelGuide();
     this.seating=null;
     this.center=this.raw;
+    this.unconfirmed={};
+    this.accepted={};
     this.neutralShoulders=time-this.lastShoulders<165?this.shoulders:null;
     this.velocity={};
     this.yawDelta=0;
@@ -506,12 +536,19 @@ export function createCamera(video, update) {
   function accept(session, pose, time) {
     if (current !== session || !session.busy || time!==session.lastSent) return;
     session.busy = false;
+    const arrival=performance.now();
+    // Hysteresis avoids changing landmark resolution on an occasional
+    // slow frame. Keep the camera track and preview at their native size.
+    const lag=arrival-time;
+    session.pressure=clamp((session.pressure||0)+(lag>78?1:lag<46?-0.25:0),0,6);
+    if(session.pressure===6)session.reduce=true;
+    if(!session.pressure)session.reduce=false;
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,...measurement}=pose??{};
     if(time>(session.ignoreBefore??-Infinity)){
       session.nodes=nodes;
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
-      session.filter.push(pose?measurement:null,time,performance.now());
+      session.filter.push(pose?measurement:null,time,arrival);
     }
     const pending=session.pending;
     session.pending=null;
@@ -598,7 +635,16 @@ export function createCamera(video, update) {
     s.lastSent = time;
     s.busy = true;
     if (s.worker) {
-      createImageBitmap(video).then(frame=>{
+      const edge=Math.max(video.videoWidth,video.videoHeight);
+      const scale=864/edge;
+      const bitmap=s.reduce && !s.noResize && edge>864 && video.videoWidth && video.videoHeight ?
+        createImageBitmap(video,{resizeWidth:Math.round(video.videoWidth*scale),
+          resizeHeight:Math.round(video.videoHeight*scale),resizeQuality:'low'}).catch(()=>{
+            s.noResize=true;
+            if(s===current && s.worker)return createImageBitmap(video);
+          }) : createImageBitmap(video);
+      bitmap.then(frame=>{
+        if(!frame)return;
         if (current!==s || !s.worker) return frame.close();
         try { s.worker.postMessage({frame,time},[frame]); }
         catch { frame.close();fallback(s); }
@@ -637,6 +683,7 @@ export function createCamera(video, update) {
     beginGuide(){current?.filter.beginGuide();},
     skipEyes(){return current?.filter.skipEyes();},
     cancelGuide(){current?.filter.cancelGuide();},
+    get lastFace(){return current?.filter.faceReceived??-Infinity;},
     get guide(){return current?.filter.guide??null;},
     get active(){return Boolean(current);}
   };

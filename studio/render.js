@@ -23,11 +23,11 @@ export function pathsFor(id){
   return id==='maltese'?{...commonHands,...maltesePaths}:initialPaths;
 }
 Object.assign(paths,maltesePaths);
-async function loadParts(source=initialPaths) {
+async function loadParts(source=initialPaths,prefix='') {
   const images = {};
   await Promise.all(Object.entries(source).map(async ([name,path]) => {
     const image = new Image();
-    image.src = 'parts/' + path + '.png';
+    image.src = prefix+'parts/' + path + '.png';
     await image.decode();
     images[name] = image;
   }));
@@ -300,10 +300,10 @@ export function projection(w,h,view,settings){
   return constrain(x,y,scale);
 }
 
-export async function createModel(canvas,preferred='lunaria') {
+export async function createModel(canvas,preferred='lunaria',{prefix='',staged=false}={}) {
   // Opening a Maltese broadcast must not fetch Lunaria's portrait.
-  const parts = await loadParts(preferred==='maltese'?commonHands:initialPaths);
-  function garment(rig){
+  const parts = await loadParts(preferred==='maltese'?commonHands:initialPaths,prefix);
+  function garment(rig,draw){
     const mode=rig.settings.wardrobe;
     if(mode!==1&&mode!==2)return;
     const key=mode===1?'midnight':'rose';
@@ -354,8 +354,9 @@ export async function createModel(canvas,preferred='lunaria') {
   shade.fillRect(-1,-1,2,2);
   parts.shadow=shadow;
   let {begin,draw,budget} = renderer(canvas,parts);
-  let lost=false,driver,live;
+  let lost=false,driver,live,mirror,disposed=false;
   function status(label){
+    if(staged||disposed)return;
     const node=document.getElementById?.('rigStatus');
     if(node)node.textContent=label;
   }
@@ -373,32 +374,54 @@ export async function createModel(canvas,preferred='lunaria') {
     live?.dispose();
     live=driver=null;
     status('Live2D 연결 중…');
-    loadLunaria(id).then(core=>{
+    return loadLunaria(id,prefix).then(core=>{
       if(ticket!==generation)return core.dispose();
       live=core;
       driver=bindLunaria(core);
       status('Live2D 연결됨');
-    }).catch(()=>{if(ticket===generation)fallback();});
-  }
-  if(typeof window!=='undefined'){
-    window.addEventListener('pagehide',e=>{
-      if(!e.persisted){generation++;live?.dispose();live=driver=null;}
+    }).catch(error=>{
+      if(ticket===generation)fallback();
+      if(staged)throw error;
     });
   }
-  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();lost=true;});
-  canvas.addEventListener('webglcontextrestored',()=>{
+  function dropGPU(el){
+    if(!el)return;
+    const gl=el.getContext('webgl2')||el.getContext('webgl');
+    gl?.getExtension('WEBGL_lose_context')?.loseContext();
+  }
+  function releaseMirror(){
+    if(mirror)dropGPU(mirror.canvas);
+    mirror=null;
+  }
+  function dispose(){
+    if(disposed)return;
+    disposed=true;
+    generation++;
+    if(typeof window!=='undefined')window.removeEventListener?.('pagehide',hide);
+    canvas.removeEventListener?.('webglcontextlost',onLoss);
+    canvas.removeEventListener?.('webglcontextrestored',restore);
+    live?.dispose();live=driver=null;
+    releaseMirror();
+    dropGPU(canvas);
+  }
+  const hide=e=>{if(!e.persisted)dispose();};
+  const onLoss=e=>{e.preventDefault();lost=true;};
+  const restore=()=>{
     ({begin,draw,budget}=renderer(canvas,parts));
     lost=false;
-  });
+  };
+  if(typeof window!=='undefined')window.addEventListener('pagehide',hide);
+  canvas.addEventListener('webglcontextlost',onLoss);
+  canvas.addEventListener('webglcontextrestored',restore);
 
   let dog,active=false;
   async function select(id){
     if(id!=='maltese'&&!face){
-      Object.assign(parts,await loadParts(portrait));
+      Object.assign(parts,await loadParts(portrait,prefix));
       prepareFace();
     }
     if(id==='maltese'&&!dog){
-      Object.assign(parts,await loadParts(maltesePaths));
+      Object.assign(parts,await loadParts(maltesePaths,prefix));
       // Split the knit at the elbow with a shared overlap for bends.
       for(const [key,start,end] of [['upper',.16,.63],['lower',.50,1]]){
         const crop=document.createElement('canvas'),img=parts.cuff;
@@ -432,7 +455,8 @@ export async function createModel(canvas,preferred='lunaria') {
       parts.dogFace=dog.face;
     }
     active=id==='maltese';
-    connect(active?'maltese':'lunaria');
+    const pending=connect(active?'maltese':'lunaria');
+    if(staged)await pending;
   }
   function thumbnail(target,style) {
     if(active)return dog.thumbnail(target,style);
@@ -448,16 +472,15 @@ export async function createModel(canvas,preferred='lunaria') {
     ctx.drawImage(parts.earR,932,820,90,195);
   }
 
-  function render(rig,view) {
-    if(lost)return;
+  function render(rig,view,target=null) {
+    if(lost||disposed){
+      if(staged)throw Error('Renderer unavailable');
+      return;
+    }
     if(!requested)connect(active?'maltese':'lunaria');
-    const w = canvas.width, h = canvas.height;
-    const {x,y,scale}=projection(w,h,view,rig.settings);
-    const crop=view.broadcast&&!view.desktop&&Number.isFinite(rig.settings.placeSize);
-    begin(x,y,scale,crop?Math.round(y+1440*scale):h);
     let frame;
     if(driver){
-      try{frame=driver(rig);}catch{fallback();}
+      try{frame=driver(rig);}catch(error){if(staged)throw error;fallback();}
     }
     const head=frame?.head??((u,v)=>rig.head(u,v));
     rig.trackedHead=frame?.head;
@@ -465,6 +488,20 @@ export async function createModel(canvas,preferred='lunaria') {
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose);
     else face.paint(pose,!!budget);
+    // Both windows share a single face paint and Cubism update. The
+    // secondary renderer receives only the avatar layers.
+    if(view)paint(canvas,view,rig,head,begin,draw);
+    if(target!==mirror?.canvas)releaseMirror();
+    if(target){
+      mirror??={canvas:target,...renderer(target,parts)};
+      paint(target,{desktop:true},rig,head,mirror.begin,mirror.draw);
+    }
+  }
+  function paint(canvas,view,rig,head,begin,draw){
+    const w = canvas.width, h = canvas.height;
+    const {x,y,scale}=projection(w,h,view,rig.settings);
+    const crop=view.broadcast&&!view.desktop&&Number.isFinite(rig.settings.placeSize);
+    begin(x,y,scale,crop?Math.round(y+1440*scale):h);
     const jewelry = rig.settings.jewels/72;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
@@ -507,10 +544,10 @@ export async function createModel(canvas,preferred='lunaria') {
       arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    if(active)drawMaltese(draw,rig,head,true,garment);
+    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw));
     else {
       draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
-      garment(rig);
+      garment(rig,draw);
       draw('shadow',10,14,(u,v)=>rig.frame(552+(u-.5)*143,563+v*92));
       for (let i=0; i<2; i++) {
         draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
@@ -539,5 +576,10 @@ export async function createModel(canvas,preferred='lunaria') {
     if(rig.nearest===left){drawArm(right,false);drawArm(left,false);}
     else {drawArm(left,false);drawArm(right,false);}
   }
-  return {render,thumbnail,select,get budget(){return budget;}};
+  function activate(){
+    if(!live||!driver||lost||disposed)throw Error('Live2D unavailable');
+    staged=false;
+    status('Live2D 연결됨');
+  }
+  return {render,thumbnail,select,releaseMirror,dispose,activate,get budget(){return budget;}};
 }

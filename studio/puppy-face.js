@@ -1,4 +1,4 @@
-import {cheek} from './face.js';
+import {cheek,cubic} from './face.js';
 import {clamp,ease,lerp} from './physics.js';
 
 const oval=(c,x,y,w,h,color)=>{
@@ -7,6 +7,17 @@ const oval=(c,x,y,w,h,color)=>{
   c.fillStyle=color;
   c.fill();
 };
+
+// Root positions are fractions of the painted lid, starting at the temple.
+const fan=[[.018,20,8,6],[.107,17,12,4.8],[.19,14,13,4],[.264,10,11,3.1]];
+function lash(c,x,y,reach,rise,width){
+  c.beginPath();
+  c.moveTo(x-width*.5,y);
+  c.quadraticCurveTo(x-reach*.76,y-rise*.18,x-reach,y-rise);
+  c.quadraticCurveTo(x-reach*.60,y-rise*.47,x+width*.5,y);
+  c.closePath();
+  c.fill();
+}
 
 // Eye coordinates run from the temple to the nose. The source iris keeps
 // its own round proportions while the lids clip it at every aperture.
@@ -66,8 +77,9 @@ export function puppyEye(c,parts,p,i,only=''){
       c.fillStyle=white;
       c.fillRect(-60,-80,120,150);
     }
-    const x=1+p.gazeX*sign*12, y=1+p.gazeY*8;
-    const w=33.5-1.6*p.wide, h=35.5-1.6*p.wide;
+    // Leave a little iris under the upper lid, even at a downward glance.
+    const x=1+p.gazeX*sign*10, y=p.gazeY*6.5;
+    const w=34.5-1.6*p.wide, h=39-1.6*p.wide;
     if(wants('iris')){
       c.save();
       oval(c,x,y,w,h,'#572c32');
@@ -79,7 +91,7 @@ export function puppyEye(c,parts,p,i,only=''){
       c.globalAlpha=.30;
       iris(parts.ruby);
       c.globalAlpha=1;
-      const shade=c.createLinearGradient(0,y-h,0,y+h);
+      const shade=c.createLinearGradient(0,top*.74,0,bottom*.78);
       shade.addColorStop(0,'rgba(63,24,41,.4)');
       shade.addColorStop(.46,'rgba(85,22,38,.05)');
       shade.addColorStop(1,'rgba(255,197,149,.1)');
@@ -90,10 +102,10 @@ export function puppyEye(c,parts,p,i,only=''){
       c.restore();
     }
     if(wants('gleam')){
-      const light=x-sign*(12+2.7*p.yaw+2*p.gazeX);
+      const light=x*.72-sign*(12+1.7*p.yaw);
       c.save();
       c.globalAlpha=ease(open/.49);
-      c.translate(light,y-15-2*p.pitch);
+      c.translate(light,y*.72-15-1.4*p.pitch);
       c.rotate(-.48*sign);
       oval(c,0,0,8,5.7,'rgba(255,254,249,.94)');
       c.restore();
@@ -108,6 +120,11 @@ export function puppyEye(c,parts,p,i,only=''){
       c.strokeStyle='rgba(126,70,65,'+(.48*clamp(open*2))+')';
       c.lineWidth=1.45;
       c.stroke();
+      c.fillStyle='rgba(111,58,51,'+.66*ease((open-.28)/.52)+')';
+      for(const t of [.105,.19]){
+        lash(c,cubic(t,-55,-39,31,43),cubic(t,outer,bottom,bottom-6,inner)-.5,
+          9-20*t,-6,2.8);
+      }
     }
   }
   if(wants('upper')){
@@ -117,14 +134,13 @@ export function puppyEye(c,parts,p,i,only=''){
     c.quadraticCurveTo(-68,outer-2,-78,outer-6);
     c.quadraticCurveTo(-67,outer+2,-55,outer+4);
     c.closePath();c.fill();
-    c.strokeStyle='#633739';c.lineWidth=1.55;c.lineCap='round';
-    const root=.64*top+.36*outer;
-    for(const d of [0,8]){
-      c.beginPath();
-      c.moveTo(-39+d,root-7-d*.46);
-      c.quadraticCurveTo(-46+d,root-10-d*.5,-52+d,root-18-d*.5);
-      c.stroke();
+    // Match the reverse cubic of the upper lash band through every blink.
+    for(const [t,reach,rise,width] of fan){
+      const x=cubic(t,-57,-33,32,43);
+      const y=cubic(t,outer-10,top-17+2*shut,top-13,inner);
+      lash(c,x,y+2.5,reach,rise*(1-.42*shut),width);
     }
+    c.lineCap='round';
     c.beginPath();
     c.moveTo(-23,top*.75-12);
     c.quadraticCurveTo(7,top*.77-19,29,top*.61-13);

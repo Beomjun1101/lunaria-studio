@@ -273,7 +273,16 @@ body.only #stage{height:100dvh}
 @media(max-width:480px){#onair{padding:0 8px;font-size:12px}#onair svg{display:none}.row{gap:6px}#mode{padding:0 9px;font-size:12px}}
 
 #character section.expression-title{justify-content:space-between;margin-bottom:0}
-#avatarPicker{min-height:34px;width:52%;padding:4px 10px;border-radius:9px}
+#avatarPicker{min-height:34px;width:auto;flex:1;min-width:0;max-width:52%;padding:4px 6px;border-radius:9px}
+#refreshAvatar{min-height:34px;padding:4px 10px;font-size:12px;border-radius:9px;background:#363053;color:#e1d6ff;white-space:nowrap}
+#refreshAvatar[data-new=true]{color:#21193c;background:#cebbff}
+#popAvatar[aria-pressed=true]{color:#21193c;background:#cebbff}
+#avatarScreens button{width:100%;margin-bottom:8px}
+#avatarScreens .hint{margin:0 0 14px}
+#broadcast{max-height:86dvh;overflow-y:auto}
+.eye-option span{font-size:11px;color:var(--secondary);margin-left:3px}
+@media(max-width:760px){#popAvatar{display:none}}
+
 #resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
 
 #extraPoses{grid-template-columns:repeat(3,minmax(0,1fr));row-gap:16px}

@@ -49,13 +49,16 @@ test('A wink fades the iris continuously and keeps the other eye open',()=>{
   assert.equal(prior,0);
 });
 
-test('Laughing hides both irises on hardware and software even while gaze changes',()=>{
+test('A small and a wide laugh both keep smiling lips and fully hide the irises',()=>{
   const paint=capture();
   for(const software of [true,false]){
     for(const gazeX of [-1,0,1]){
-      const closed=paint({joy:1,smile:1,closedL:1,closedR:1,jaw:.72,gazeX},software);
-      assert.ok(!closed.some(d=>d.name.startsWith('iris')));
-      assert.ok(closed.some(d=>d.name==='smile'));
+      for(const jaw of [.22,.36,.72]){
+        const closed=paint({joy:1,smile:1,closedL:1,closedR:1,jaw,gazeX},software);
+        assert.ok(!closed.some(d=>d.name.startsWith('iris')));
+        const alpha=closed.filter(d=>d.name==='smile').reduce((sum,d)=>sum+d.alpha,0);
+        assert.ok(Math.abs(alpha-1)<1e-9);
+      }
       const open=paint({smile:.72,gazeX},software);
       assert.equal(open.filter(d=>d.name.startsWith('iris')&&d.alpha===1).length,2);
     }

@@ -141,5 +141,8 @@ export function connectOutput($,toast,onChange=()=>{}){
   }
   window.addEventListener('keydown',e=>{if(e.key==='Escape')leave();});
   $('stage').addEventListener('dblclick',leave);
-  return {stop,send,get active(){return broadcasting||!!starting;}};
+  async function refresh(release){
+    if(broadcasting&&!(await post('refresh',{release})).ok)throw Error('Output unavailable');
+  }
+  return {stop,send,refresh,get active(){return broadcasting||!!starting;}};
 }

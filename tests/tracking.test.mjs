@@ -399,3 +399,29 @@ test('A stalled worker load or missing result triggers fallback, which can be ca
   assert.equal(video.next,null);
   camera.stop();
 });
+
+test('Sustained worker load reduces inference size without reopening the webcam',async t=>{
+  const options=[];
+  const {camera,video,workers,streams}=mockCamera(t,async(source,opts)=>{
+    options.push(opts);
+    return {close(){}};
+  });
+  video.videoWidth=1280;
+  video.videoHeight=720;
+  await camera.start();
+  const [worker]=workers;
+  worker.onmessage({data:{type:'ready'}});
+  for(let i=0;i<10;i++){
+    video.currentTime=(i+1)/10;
+    video.next(100*i,{mediaTime:video.currentTime});
+    await Promise.resolve();
+    if(i)worker.onmessage({data:{type:'pose',time:100*(i-1),pose:rest}});
+    await Promise.resolve();
+  }
+  assert.equal(options[0],undefined);
+  assert.deepEqual(options.at(-1),{resizeWidth:864,resizeHeight:486,resizeQuality:'low'});
+  assert.equal(streams.length,1);
+  assert.equal(video.videoWidth,1280);
+  assert.ok(camera.active);
+  camera.stop();
+});

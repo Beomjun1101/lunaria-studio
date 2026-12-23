@@ -18,7 +18,7 @@ export function cheek(ctx,x,y,w,h,angle,strength){
 }
 
 // Small lash roots follow the same cubic as the lid at every aperture.
-function cubic(t,a,b,c,d) {
+export function cubic(t,a,b,c,d) {
   const u=1-t;
   return a*u*u*u + 3*b*t*u*u + 3*c*t*t*u + d*t*t*t;
 }
@@ -269,13 +269,16 @@ export function drawMouth(ctx, parts, pose) {
     const w = width*scale;
     ctx.drawImage(parts[name],-w/2,-h*center,w,h);
   };
+  // A soft laugh stays below the full-size smile key. Keep the lifted
+  // corners while scaling that artwork to the actual gap between the lips.
+  const laughing=ease(((pose.joy||0)-.38)/.54);
   const blend=(name,amount)=>{
-    if (!['smile','ah','ah-medium'].includes(name)) return paint(name,amount);
-    const rounded=ease((round-.25)/.55);
-    const grin=name==='smile'?ease((smile-.24)/.56):0;
+    if (!['parted','smile','ah','ah-medium'].includes(name)) return paint(name,amount);
+    const rounded=name==='parted'?0:ease((round-.25)/.55);
+    const grin=(name==='smile'?1:laughing)*ease((smile-.24)/.56);
     paint(name==='ah-medium'?'o-medium':'o',rounded*amount);
     paint('smile',amount*(1-rounded)*grin);
-    paint(name==='ah-medium'?name:'ah',amount*(1-rounded)*(1-grin));
+    paint(name==='smile'?'ah':name,amount*(1-rounded)*(1-grin));
   };
   blend(first,1-t);
   blend(last,t);

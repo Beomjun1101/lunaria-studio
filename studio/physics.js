@@ -19,7 +19,7 @@ export function demo(time, cursor) {
     const phase = (time + period - origin) % period;
     return phase < width ? Math.sin(Math.PI * phase / width) ** 1.5 : 0;
   };
-  const blink = clamp(1.32 * (pulse(3.93, 2.11, .2) + pulse(7.86, 2.45, .16)));
+  const blink = clamp(1.32 * pulse(3.93, 2.11, .2));
   const sway = .67*Math.sin(time*.82) + .24*Math.sin(time*1.35);
   return {
     ...rest,
@@ -31,6 +31,33 @@ export function demo(time, cursor) {
     closedL:blink, closedR:blink, smile:.18 + .32 * pulse(6.2, 1.5, 3.1),
     browL:.17 * sway, browR:.14 * sway
   };
+}
+
+// Only the measured lids go through this gate. A wink, the laugh key
+// and calibration are independent. Keep the first blink latency-free.
+export class BlinkGate {
+  reset(){this.started=this.repeat=this.reopened=undefined;}
+  sample(pose,now,enabled=true){
+    if(!enabled||!pose||now-this.last>300)this.reset();
+    this.last=now;
+    if(!enabled||!pose)return pose;
+    const low=Math.min(pose.closedL,pose.closedR),high=Math.max(pose.closedL,pose.closedR);
+    if(this.started!=null){
+      if(high<.29){
+        this.reopened=now-this.started<=265?now:undefined;
+        this.started=undefined;
+      }
+    }else if(this.repeat!=null){
+      if(high<.25||high-low>.48||now-this.repeat>=185){
+        this.reset();
+        if(low>.69)this.started=now;
+      }else return {...pose,closedL:0,closedR:0};
+    }else if(low>.28&&high-low<.46&&now-this.reopened<=260){
+      this.repeat=now;
+      return {...pose,closedL:0,closedR:0};
+    }else if(low>.69)this.started=now;
+    return pose;
+  }
 }
 
 export function express(pose, style) {
@@ -210,8 +237,6 @@ export class ExpressionMixer {
     if(!body&&!eyes&&!smile){this.laughTime=0;return result;}
     this.laughTime+=seconds;
     const t=this.laughTime;
-    // One opening, then a relaxed hold. Keep the chuckle in the shoulders.
-    const settle=ease((t-.32)/.58);
     const phase=2*Math.PI*1.55*t+.26*Math.sin(4*t);
     const bounce=.5+.5*Math.sin(phase-.69)*Math.exp(-.56*Math.max(0,t-1));
     const blend=(key,value,w)=>{result[key]=w===1?value:lerp(result[key]??0,value,w);};
@@ -220,7 +245,9 @@ export class ExpressionMixer {
     blend('round',0,smile);
     blend('wide',0,eyes);
     blend('frown',0,smile);
-    blend('jaw',.71-.08*settle,smile);
+    // Lift the corners first, then part the lips once. The same envelope
+    // retraces smoothly on release, even when a second press interrupts it.
+    blend('jaw',.36,smile*smile);
     for(const side of ['L','R']){
       blend('closed'+side,1,eyes);
       blend('brow'+side,.25,smile);
@@ -302,6 +329,62 @@ class Strand {
   }
 }
 
+// Each guide is one chain of length-constrained links. The UV columns
+// follow the illustrated locks, which have different lengths and stiffness.
+// Blend neighbouring guides on one surface so no gaps open at the roots.
+const frontGuides=[
+  // atlas u, start v, tip v, reach, drag, bend
+  [.05,.21,.80,20,7.1,43],[.15,.19,.97,23,6.6,34],
+  [.27,.12,.56,10,9.7,60],[.39,.12,.55,12,7.8,52],
+  [.49,.09,.58,14,8.5,46],[.60,.12,.56,11,9.5,57],
+  [.74,.15,.54,13,8.3,55],[.85,.20,.98,21,7.6,39],[.95,.19,.79,19,6.8,42]
+];
+const rearGuides=[
+  [.04,.30,.81,30,5.8,31],[.15,.32,.94,24,7.6,37],
+  [.32,.26,.71,21,6.2,46],[.5,.28,1,13,8.3,45],
+  [.68,.26,.71,23,7.3,39],[.85,.31,.94,24,6.9,34],[.96,.30,.81,31,5.7,29]
+];
+class HairLayer {
+  constructor(front){
+    this.front=front;
+    this.guides=(front?frontGuides:rearGuides).map(([u,start,end,reach,drag,bend])=>{
+      const length=(end-start)*(front?598:770);
+      const chain=new Strand(length>310?6:4,length,front?5200:6400,drag,bend);
+      return {u,start,end,reach,chain};
+    });
+  }
+  step(rig,dt,time,damping,wind){
+    const {front,guides}=this,{settings}=rig;
+    this.gain=Math.tanh(settings.sway*(front?settings.front:settings.rear)/5400);
+    for(const {u,start,chain} of guides){
+      const root=front
+        ?rig.crown(702+(u-.5)*390/.526,925+(598*start-506)/.526)
+        :rig.crown(lerp(rig.profile.tips[0][0],rig.profile.tips[1][0],u),496);
+      // The crown already rolls with the skull. Gravity lets free ends
+      // hang back toward vertical. Differential air drag breaks symmetry.
+      const gust=wind*.74+350*Math.sin((1.17+.61*u)*time+u*13+(front?0:1.7));
+      chain.solve(root,dt,damping,rig.roll*(front?.76:.4),gust);
+    }
+  }
+  sample(g,v){
+    const f=ease((v-g.start)/(g.end-g.start));
+    if(!f||!this.gain)return {x:0,y:0};
+    const d=g.chain.offset(f,1);
+    const scale=this.gain*f*g.reach;
+    return {x:scale*Math.tanh(d.x/(g.chain.length*.145)),
+      y:scale*.42*Math.tanh(d.y/(g.chain.length*.085))};
+  }
+  offset(u,v){
+    const list=this.guides;
+    let j=1;
+    while(j<list.length-1&&u>list[j].u)j++;
+    const a=list[j-1],b=list[j];
+    const w=ease((u-a.u)/(b.u-a.u));
+    const left=this.sample(a,v),right=this.sample(b,v);
+    return {x:lerp(left.x,right.x,w),y:lerp(left.y,right.y,w)};
+  }
+}
+
 // The fitted bodice follows the ribcage through a pair of damped springs.
 // Attachment points for embroidery and jewelry share this displacement field.
 class Bodice {
@@ -331,12 +414,45 @@ class Bodice {
   }
 }
 
+// Feed the rig a short hold instead of repeatedly re-centring the head
+// when tracking flickers. Never hold the lips, eyelids or hand samples.
+const neckChannels=['x','y','roll','pitch','yaw','shoulderShift','shoulderLift','shoulderTilt'];
+export class HeadContinuity {
+  last=null;
+  sample(pose,age,now){
+    if(!Number.isFinite(age)){this.last=this.resume=this.start=this.stamp=null;return pose;}
+    if(!this.last&&!pose)return pose;
+    const stamp=now-age;
+    const fresh=pose&&(this.stamp==null||stamp>this.stamp+.01);
+    this.stamp=stamp;
+    const next={...(pose||rest)};
+    if(age>135&&this.last&&(!fresh||age>310)){
+      const fade=ease((age-310)/500);
+      for(const k of neckChannels)next[k]=lerp(this.last[k]||0,0,fade);
+      this.resume=next;
+      this.start=null;
+    }else if(pose){
+      if(this.resume){
+        // Make progress even when the only fresh result in a long
+        // interval is already more than 135 ms old on delivery.
+        this.start??=now-(age>135?45:0);
+        const weight=ease((now-this.start)/145);
+        for(const k of neckChannels)next[k]=lerp(this.resume[k]||0,pose[k]||0,weight);
+        if(weight===1){this.resume=null;this.start=null;}
+      }
+      this.last=Object.fromEntries(neckChannels.map(k=>[k,next[k]??0]));
+    }
+    return next;
+  }
+}
+
 export class Rig {
   profile=avatars.lunaria;
   ears=[0,0];
   earSpeed=[0,0];
   extension=new Strand(4,290,5600,9.7,54);
-  tips=[new Strand(5,456,4650,7,38),new Strand(5,437,4480,7.4,36)];
+  frontHair;
+  rearHair;
   pose = {...rest};
   velocity = {...rest};
   chestYaw = 0;
@@ -380,7 +496,19 @@ export class Rig {
     const turn = settings.turn / 70;
     for(const key of channels){
       const target=Number.isFinite(goal[key])?goal[key]:pose[key];
-      if(bodyChannels.has(key)){
+      if(settings.eyeCorrection!==0&&key.startsWith('gaze')){
+        // Hold the last fixation during a blink. Suppress landmark noise
+        // around both straight-ahead and off-centre fixation points.
+        if(Math.min(goal.closedL,goal.closedR)>.60){this.velocity[key]=0;continue;}
+        const limit=key==='gazeX'?.68:.54;
+        const aim=limit*clamp(target,-1,1)*ease((Math.abs(target)-.07)/.21);
+        const delta=aim-pose[key];
+        const error=-Math.sign(delta)*Math.max(0,Math.abs(delta)-.022);
+        const rate=32,decay=Math.exp(-rate*dt);
+        const tangent=this.velocity[key]+rate*error;
+        pose[key]=clamp(pose[key]+clamp((error+tangent*dt)*decay-error,-5*dt,5*dt),-limit,limit);
+        this.velocity[key]=clamp((this.velocity[key]-rate*tangent*dt)*decay,-5,5);
+      }else if(bodyChannels.has(key)){
         // Critically damped response. Velocities are carried across a new
         // expression, head reversal or dropped camera sample.
         const rate=key==='x'||key==='y'?23:27;
@@ -398,6 +526,7 @@ export class Rig {
     // Low-amplitude breathing movement falls away when tracking a turn.
     const still=1-ease((Math.abs(pose.yaw)+Math.abs(pose.roll))/.28);
     this.idleGaze=still*(.055*Math.sin(time*.76)+.023*Math.sin(time*1.68))*settings.breath/60;
+    if(settings.eyeCorrection!==0)this.idleGaze*=.14;
     this.yaw = clamp(pose.yaw * turn, -1, 1);
     this.nod = clamp(pose.pitch * turn, -1, 1);
     this.roll = clamp(pose.roll * turn, -1, 1) * .265;
@@ -450,7 +579,11 @@ export class Rig {
     const wind=breeze*(355*Math.sin(airTime*1.39)+130*Math.sin(airTime*2.18));
     this.fringe.solve(this.crown(...roots.front), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
-    if(roots.extension)this.extension.solve(this.crown(...roots.extension),dt,damping,-this.roll*.75,wind*1.16);
+    if(roots.extension){
+      this.extension.solve(this.crown(...roots.extension),dt,damping,this.roll*.75,wind*1.16);
+      (this.frontHair??=new HairLayer(true)).step(this,dt,time,damping,wind);
+      (this.rearHair??=new HairLayer(false)).step(this,dt,time,damping,wind);
+    }
     this.locks = [this.crown(...roots.left),this.crown(...roots.right)];
     this.ear = this.profile.ears.map(pt=>this.crown(...pt));
     this.pins = this.profile.pins.map(pt=>this.crown(...pt));
@@ -464,7 +597,6 @@ export class Rig {
       this.hair[i].solve(this.locks[i], dt, damping, -this.roll * .91, stream);
       this.back[i].solve(this.crown(...(i?roots.backR:roots.backL)), dt, damping, -this.roll * .68, trail * 1.45);
       if(this.profile===avatars.maltese){
-        this.tips[i].solve(this.crown(...this.profile.tips[i]),dt,damping,-this.roll*.75,trail*1.55);
         const curiosity=(i?1:-1)*(pose.browR-pose.browL)*.19;
         const lift=.1*(pose.smile-.55)+.26*pose.wide-.23*pose.frown+
           .19*pose.joy+curiosity-.11*Math.min(pose.closedL,pose.closedR)*(1-pose.joy);
@@ -495,6 +627,8 @@ export class Rig {
   }
 
   bangs(u,v) {
+    // On Maltese the face and the fringe use separate meshes.
+    if(this.profile===avatars.maltese)return 0;
     const bangs = ease((v - 208)/530) * ease((780-v)/80) * ease((785-u)/112) * ease((u-385)/145);
     return bangs*this.fringeMove;
   }
@@ -584,16 +718,8 @@ export class Rig {
   }
 
   fringePoint(x,y,point){
-    const side=x>0?1:0;
-    const length=ease((y-90)/420);
-    const edge=ease((Math.abs(x)-98)/135);
-    const amount=Math.tanh(this.settings.front*this.settings.sway/6200);
-    const tip=this.hair[side].offset(length*.68,amount);
-    const weight=length*edge;
-    return {
-      x:point.x+weight*25*Math.tanh(tip.x/61),
-      y:point.y+weight*9*Math.tanh(tip.y/30)
-    };
+    const d=this.frontHair?.offset(x/560+.5,(y+79)/598);
+    return d?{x:point.x+d.x,y:point.y+d.y}:point;
   }
 
   shortHair(u,v){
@@ -605,16 +731,13 @@ export class Rig {
     const x=552+(u-.5)*width,y=24+1190*v-drop;
     const pt=this.rear(x,y);
     const outer=ease((Math.abs(u-.5)-.08)/.26);
-    if(!outer||this.profile!==avatars.maltese)return pt;
+    if(!this.rearHair||this.profile!==avatars.maltese)return pt;
     const side=u<.5?-1:1,i=u<.5?0:1;
-    const t=ease((v-.23)/.65);
-    const gain=Math.tanh(this.settings.sway*this.settings.rear/5200);
-    const trail=this.tips[i].offset(t,gain);
+    const trail=this.rearHair.offset(u,v);
     const shoulder=this.arms[i].shoulder;
     const contact=ease((pt.y-shoulder.y+135)/158)*ease((152-Math.abs(pt.x-shoulder.x))/102);
     const lift=contact*clamp(12+(this.profile.shoulderY-shoulder.y)*.4,0,32);
-    return {x:pt.x+outer*(t*31*Math.tanh(trail.x/65)+side*lift*.6),
-      y:pt.y+outer*(t*trail.y*.34-lift)};
+    return {x:pt.x+trail.x+outer*side*lift*.6,y:pt.y+trail.y-outer*lift};
   }
 
   rear(x,y) {

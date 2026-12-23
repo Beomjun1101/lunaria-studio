@@ -106,10 +106,10 @@ export function createGate(origin,transport=fetch) {
     const buffers=new Map();
     const session={upstream:secret,expires:Date.now()+ttl*1000,buffers,
       timer:setTimeout(()=>revoke(id),ttl*1000).unref()};
-    session.model=async path=>{
+    session.model=async (path,release='')=>{
       const isMoc=mocPaths.includes(path);
       if((!isMoc&&!modelFiles.has(path))||!sessions.has(id)||session.expires<=Date.now())return null;
-      if(!buffers.has(path)){
+      if(!buffers.has(path)||(release&&buffers.get(path).release!==release)){
         const promise=remote(path,'GET',null,secret).then(async r=>{
           if(r.status===401)revoke(id);
           if(r.status!==200 || r.headers.get('content-type')?.split(';')[0]!==(isMoc?types.moc3:types.png) ||
@@ -118,10 +118,13 @@ export function createGate(origin,transport=fetch) {
             throw Error('Model unavailable');
           }
           return readPart(r,isMoc);
-        }).catch(error=>{buffers.delete(path);throw error;});
-        buffers.set(path,promise);
+        }).catch(error=>{
+          if(buffers.get(path)?.promise===promise)buffers.delete(path);
+          throw error;
+        });
+        buffers.set(path,{promise,release});
       }
-      const data=await buffers.get(path);
+      const data=await buffers.get(path).promise;
       return sessions.has(id)?data:null;
     };
     sessions.set(id,session);
@@ -158,9 +161,10 @@ export function createGate(origin,transport=fetch) {
       const publicFile=path==='/entry.css'||path==='/studio/twilight.png';
       if(!session&&!publicFile)return path==='/'?respond(200,page(''),types.html):respond(401);
       if(path==='/session')return respond(204);
-      const asset=path==='/'?'/index.html':path;
+      const version=/^\/r([0-9a-f]{32})\/(?=(?:studio|parts)\/)/.exec(path);
+      const asset=path==='/'?'/index.html':version?path.slice(34):path;
       if(asset.endsWith('.moc3')&&!mocPaths.includes(asset))return respond(404);
-      const data=asset.startsWith('/parts/')?await session.model(asset):await load(asset);
+      const data=asset.startsWith('/parts/')?await session.model(asset,version?.[1]):await load(asset);
       return data==null?respond(404):respond(200,data,types[asset.split('.').pop()]);
     }catch{
       return respond(503,page('스튜디오 연결을 확인하고 다시 시도해 주세요.'),types.html);

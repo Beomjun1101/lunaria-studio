@@ -1,3 +1,6 @@
+import {avatarWindow} from './avatar-window.js';
+import {prepareAvatar} from './refresh.js';
+import {BlinkGate,HeadContinuity} from './physics.js';
 import {avatarFor} from './avatars.js';
 import {connectOutput} from './output-control.js';
 import {FPS,FrameClock} from './clock.js';
@@ -11,8 +14,12 @@ import {expressionKeys} from './shortcuts.js';
 import {Greeting} from './greeting.js';
 
 const $ = id=>document.getElementById(id);
-const stage = $('stage'), avatar = $('avatar');
+const stage = $('stage');
+let avatar = $('avatar');
+let motion={Rig,ExpressionMixer,BlinkGate,HeadContinuity},project=projection;
+let blinks=new BlinkGate(),continuity=new HeadContinuity();
 const icons = {
+  window:'<rect x="2" y="4" width="20" height="16" rx="3"/><rect x="10" y="10" width="9" height="7" rx="1" fill="currentColor"/>',
   solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
   broadcast:'<rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3m-2-13 5 3-5 3Z"/>',
   mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/>',
@@ -84,6 +91,10 @@ $('alignOpen').hidden=!canCamera || typeof $('alignDialog').showModal!=='functio
 if(!canRecord)$('voice').querySelector('.hint').textContent='울림을 막으려면 이어폰을 착용하세요.';
 const voice=canVoice?setupVoice($,toast):null;
 const output=connectOutput($,toast,syncClock);
+const popout=avatarWindow($,toast,()=>{
+  if(!popout.active)model?.releaseMirror?.();
+  syncClock();
+},window);
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -128,6 +139,7 @@ const camera = createCamera($('input'),(state,message)=>{
   const connected = state !== 'off';
   tracking = state;
   if(!connected){
+    blinks.reset();continuity=new motion.HeadContinuity();
     alignment.close();
     updateJoints(null,false);
   }
@@ -218,6 +230,7 @@ $('mode').onclick = ()=>{
 function shutdown() {
   keys.clear();
   greeting.reset();
+  popout.close();
   output.stop();
   stopRecording();
   camera.stop();
@@ -370,57 +383,62 @@ $('resetLayout').onclick=()=>{
 $('fit').onclick=$('percent').onclick=fit;
 $('plus').onclick=()=>zoom(1.1);
 $('minus').onclick=()=>zoom(1/1.1);
-avatar.ondblclick=()=>{if(!document.body.classList.contains('only'))fit();};
-avatar.onpointerdown=e=>{
-  avatar.setPointerCapture(e.pointerId);
-  let ox=view.x,oy=view.y;
-  const live=broadcastView();
-  if(live){
-    const {width,height}=avatar;
-    const {x,y,scale}=projection(width,height,{broadcast:true},settings);
-    ox=(x+552*scale)/width;
-    oy=(y+1440*scale)/height;
-  }
-  drag={x:e.clientX,y:e.clientY,ox,oy,live};
-};
-avatar.onpointermove=e=>{
-  const rect=avatar.getBoundingClientRect();
-  if(drag){
-    const x=drag.ox+(e.clientX-drag.x)/rect.width;
-    const y=drag.oy+(e.clientY-drag.y)/rect.height;
-    if(drag.live)layout({placeX:x,placeY:y},false);
-    else{
-      view.x=clamp(x,-.42,.42);
-      view.y=clamp(y,-.4,.43);
+function bindControls(avatar){
+  avatar.ondblclick=()=>{if(!document.body.classList.contains('only'))fit();};
+  avatar.onpointerdown=e=>{
+    avatar.setPointerCapture(e.pointerId);
+    let ox=view.x,oy=view.y;
+    const live=broadcastView();
+    if(live){
+      const {width,height}=avatar;
+      const {x,y,scale}=project(width,height,{broadcast:true},settings);
+      ox=(x+552*scale)/width;
+      oy=(y+1440*scale)/height;
     }
-  }else{
-    cursor.x=clamp((e.clientX-rect.left)/rect.width*2-1,-1,1);
-    cursor.y=clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
-  }
-};
-avatar.onlostpointercapture=()=>{
-  if(drag?.live)layout({});
-  drag=null;
-};
-avatar.onpointerleave=()=>{cursor.x=cursor.y=0;};
-avatar.addEventListener('wheel',e=>{
-  if(innerWidth<=760&&!e.ctrlKey)return;
-  e.preventDefault();
-  zoom(Math.exp(-e.deltaY*.0015));
-},{passive:false});
+    drag={x:e.clientX,y:e.clientY,ox,oy,live};
+  };
+  avatar.onpointermove=e=>{
+    const rect=avatar.getBoundingClientRect();
+    if(drag){
+      const x=drag.ox+(e.clientX-drag.x)/rect.width;
+      const y=drag.oy+(e.clientY-drag.y)/rect.height;
+      if(drag.live)layout({placeX:x,placeY:y},false);
+      else{
+        view.x=clamp(x,-.42,.42);
+        view.y=clamp(y,-.4,.43);
+      }
+    }else{
+      cursor.x=clamp((e.clientX-rect.left)/rect.width*2-1,-1,1);
+      cursor.y=clamp((e.clientY-rect.top)/rect.height*2-1,-1,1);
+    }
+  };
+  avatar.onlostpointercapture=()=>{
+    if(drag?.live)layout({});
+    drag=null;
+  };
+  avatar.onpointerleave=()=>{cursor.x=cursor.y=0;};
+  avatar.addEventListener('wheel',e=>{
+    if(innerWidth<=760&&!e.ctrlKey)return;
+    e.preventDefault();
+    zoom(Math.exp(-e.deltaY*.0015));
+  },{passive:false});
+}
+bindControls(avatar);
 
 function saveMotion(){
   if(!settings.placeSize)return;
   const data=Object.fromEntries(inputs.map(el=>[el.id,Number(el.value)]));
-  for(const k of ['wardrobe','accessory','eco','wideArms'])data[k]=settings[k];
+  for(const k of ['wardrobe','accessory','eco','wideArms','eyeCorrection'])data[k]=settings[k];
   writeSetting('lunaria.motion',JSON.stringify(data));
 }
 function looks(){
+  settings.eyeCorrection=$('eyeCorrection').checked?1:0;
   settings.wardrobe=Number($('wardrobe').value)||0;
   settings.accessory=Number($('accessory').value??1);
   settings.eco=$('eco').checked?1:0;
 }
-for(const key of ['wardrobe','accessory','eco'])$(key).onchange=()=>{
+for(const key of ['wardrobe','accessory','eco','eyeCorrection'])$(key).onchange=()=>{
+  if(key==='eyeCorrection')blinks.reset();
   looks();saveMotion();resize();$(key).blur?.();
 };
 function restoreProfile(id){
@@ -436,6 +454,7 @@ function restoreProfile(id){
   }
   $('wideArms').checked=settings.wideArms=data.wideArms===true;
   $('eco').checked=data.eco===1;
+  $('eyeCorrection').checked=data.eyeCorrection!==0;
   $('accessory').value=String([0,1,2].includes(data.accessory)?data.accessory:1);
   $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
   looks();
@@ -456,6 +475,7 @@ $('reset').onclick = ()=>{
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
   useDefault('happy',true);
   $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
+  $('eyeCorrection').checked=true;blinks.reset();
   looks();bindKeys(originalKeys,true);resize();
   greeting.reset();
   selectMount('front');
@@ -602,7 +622,7 @@ function animate(now) {
 }
 function renderFrame(now) {
   if(!frameClock.due(now)) return;
-  if(backgroundClock&&!output.active&&!recording)syncClock();
+  if(backgroundClock&&!output.active&&!recording&&!popout.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const live=alignment.correct(camera.read(now),settings.reach);
@@ -616,7 +636,10 @@ function renderFrame(now) {
     indicator.dataset.active=String(speech.speaking);
     indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
   }
-  const base=camera.active?{...(live||rest)}:demo(time,cursor);
+  const corrected=blinks.sample(live,now,settings.eyeCorrection&&tracking==='live'&&
+    (!camera.guide||camera.guide.step==='done'));
+  const stable=camera.active?continuity.sample(corrected,now-camera.lastFace,now):null;
+  const base=camera.active?{...(stable||rest)}:demo(time,cursor);
   if(paused)Object.assign(base,rest);
   const pose=mixer.speak(base,speech,dt,tracking==='live');
   const expression = settings.emotion/80;
@@ -650,7 +673,8 @@ function renderFrame(now) {
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
-  if(!document.hidden || recording){
+  const preview=!document.hidden||!!recording;
+  if(preview||popout.active){
     if(model.budget){
       model.budget.update(dt);
       resize();
@@ -658,10 +682,17 @@ function renderFrame(now) {
     const mode=broadcastView();
     if(view.broadcast!==mode)showZoom();
     view.broadcast=mode;
-    model.render(rig,view);
+    if(popout.active){
+      try{model.render(rig,preview?view:null,popout.target(model));}
+      catch{
+        popout.close();
+        if(preview)model.render(rig,view);
+        toast('아바타 창을 닫았어요. 스튜디오 연결은 유지됩니다.');
+      }
+    }else model.render(rig,view);
     // Camera pixels and joint handles are local preview layers. The shot
     // and recording paths below read only the separate avatar canvas.
-    alignment.draw(nodes,rig,view);
+    if(preview)alignment.draw(nodes,rig,view);
   }
   if(recording){
     recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
@@ -671,12 +702,12 @@ function renderFrame(now) {
 }
 let backgroundClock;
 function syncClock(){
-  if(document.hidden && (output.active || recording) && model && !backgroundClock && typeof Worker==='function'){
+  if(document.hidden && (output.active || recording || popout.active) && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;
     worker.onmessage=()=>{if(backgroundClock===worker)renderFrame(performance.now());};
     worker.postMessage({fps:FPS,deadline:performance.timeOrigin+(frameClock.next??performance.now())});
-  }else if(backgroundClock && (!document.hidden||(!output.active&&!recording))){
+  }else if(backgroundClock && (!document.hidden||(!output.active&&!recording&&!popout.active))){
     backgroundClock.terminate();
     backgroundClock=null;
   }
@@ -689,15 +720,52 @@ try {
   let saved;
   try{saved=window.localStorage.getItem('lunaria.avatar');}catch{}
   model = await createModel(avatar,avatarFor(saved).id);
-  const picker=$('avatarPicker');
+  const picker=$('avatarPicker'),refresh=$('refreshAvatar');
+  let release='';
+  refresh.onclick=async()=>{
+    if(picker.disabled||refresh.disabled||!rig.settings)return;
+    picker.disabled=refresh.disabled=true;
+    refresh.textContent='확인 중';
+    let next;
+    try{
+      const session=await fetch('/session',{cache:'no-store',redirect:'error'});
+      if(!session.ok)throw Error('Session unavailable');
+      const version=session.headers.get('X-Avatar-Version')||crypto.randomUUID().replaceAll('-','');
+      if(version===release)return toast('이미 최신 아바타예요.');
+      refresh.textContent='적용 중';
+      next=await prepareAvatar(avatar,current,version);
+      const previous=model;
+      const nextMixer=Object.assign(new next.motion.ExpressionMixer(),mixer);
+      const nextBlinks=Object.assign(new next.motion.BlinkGate(),blinks);
+      const nextContinuity=Object.assign(new next.motion.HeadContinuity(),continuity);
+      bindControls(next.canvas);
+      rig=next.commit(rig,view);
+      avatar=next.canvas;model=next.model;motion=next.motion;project=next.projection;
+      mixer=nextMixer;blinks=nextBlinks;continuity=nextContinuity;
+      release=version;
+      drag=null;
+      previous.dispose();
+      for(const b of poses)model.thumbnail(b.firstElementChild,b.dataset.pose);
+      await output.refresh?.(release);
+      toast('최신 아바타를 적용했어요.');
+    }catch{
+      if(next&&next.model!==model)next.model.dispose();
+      toast(next&&next.model===model?'아바타를 적용했어요. 별도 방송 출력을 확인해 주세요.':
+        '업데이트에 실패해 기존 아바타를 유지합니다.');
+    }finally{
+      picker.disabled=refresh.disabled=false;
+      refresh.textContent='업데이트';refresh.blur?.();
+    }
+  };
   async function choose(id,initial=false){
-    picker.disabled=true;
+    picker.disabled=refresh.disabled=true;
     $('onair').disabled=true;
     try{
       await model.select(id);
       if(id!==current){
-        rig=new Rig();
-        mixer=new ExpressionMixer();
+        rig=new motion.Rig();
+        mixer=new motion.ExpressionMixer();
+        blinks.reset();continuity=new motion.HeadContinuity();
         greeting.reset();
         keys.clear();
       }
@@ -715,7 +783,7 @@ try {
       }else toast('아바타를 불러오지 못해 현재 모델을 유지해요.');
     }finally{
       picker.value=current;
-      picker.disabled=false;
+      picker.disabled=refresh.disabled=false;
       $('onair').disabled=false;
     }
     for(const button of poses)model.thumbnail(button.firstElementChild,button.dataset.pose);

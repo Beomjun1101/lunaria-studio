@@ -2,11 +2,12 @@ import {Rig} from './physics.js';
 import {createModel} from './render.js';
 import {FrameClock,PoseStream} from './clock.js';
 
-const canvas=document.querySelector('canvas');
+import {prepareAvatar} from './refresh.js';
+let canvas=document.querySelector('canvas');
 const maltese=canvas.dataset.avatar==='maltese';
-const model=await createModel(canvas,maltese?'maltese':'lunaria');
+let model=await createModel(canvas,maltese?'maltese':'lunaria');
 await model.select(maltese?'maltese':'lunaria');
-const rig=new Rig();
+let rig=new Rig();
 const desktop=location.hash==='#desktop';
 const view={x:0,y:0,zoom:1,desktop,broadcast:!desktop};
 let reported=false,pending;
@@ -45,6 +46,22 @@ function clear(){
   canvas.style.visibility='hidden';
 }
 const feed=new EventSource('frames');
+let currentRelease='',ticket=0;
+feed.addEventListener('refresh',async event=>{
+  if(event.data===currentRelease)return;
+  const serial=++ticket;
+  let next;
+  try{
+    next=await prepareAvatar(canvas,maltese?'maltese':'lunaria',event.data);
+    if(serial!==ticket||feed.readyState===EventSource.CLOSED){next.model.dispose();return;}
+    const previous=model;
+    rig=next.commit(rig,view);
+    canvas=next.canvas;
+    model=next.model;
+    currentRelease=event.data;
+    previous.dispose();
+  }catch{if(next?.model!==model)next?.model.dispose();}
+});
 feed.onmessage=event=>frame(JSON.parse(event.data));
 feed.addEventListener('end',()=>{clear();feed.close();});
 feed.onerror=()=>{if(feed.readyState===EventSource.CLOSED)clear();};

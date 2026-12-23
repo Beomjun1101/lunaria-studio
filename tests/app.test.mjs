@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
 import {Greeting} from '../studio/greeting.js';
-import {Rig,ExpressionMixer,demo,rest,clamp} from '../studio/physics.js';
+import {avatarWindow} from '../studio/avatar-window.js';
+import {Rig,ExpressionMixer,demo,rest,clamp,BlinkGate,HeadContinuity} from '../studio/physics.js';
 
 // Run startup and the animation loop with no capture devices, HTTP or GPU.
 const source=readFileSync(new URL('../studio/app.js',import.meta.url),'utf8')
@@ -53,7 +54,7 @@ async function studio(missing=[],storage=new Map()){
   const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
   const nodes={privateCameraData:true};
   const context={
-    avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    BlinkGate,HeadContinuity,avatarWindow,projection:()=>({x:0,y:0,scale:1}),avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},

@@ -53,11 +53,11 @@ export async function loadCore(){
   return loading;
 }
 
-export async function loadLunaria(id='lunaria'){
+export async function loadLunaria(id='lunaria',prefix=''){
   const profile=avatarFor(id);
   // The protected path is relative to either the studio or its live output.
   // A rejected session must never turn into a redirect to an HTML login page.
-  const response=await fetch(profile.moc,{
+  const response=await fetch(prefix+profile.moc,{
     mode:'same-origin',credentials:'same-origin',redirect:'error',cache:'no-store',
     referrerPolicy:'no-referrer'
   });

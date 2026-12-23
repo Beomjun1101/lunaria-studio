@@ -135,7 +135,7 @@ function drawSkeleton(ctx,frame,source,offsets,selected){
 }
 
 export function createAlignment($,onOpen){
-  const dialog=$('alignDialog'),map=$('alignMap'),video=$('input'),avatar=$('avatar');
+  const dialog=$('alignDialog'),map=$('alignMap'),video=$('input');
   const preview=$('alignedPreview'),toggle=$('overlayCamera');
   const base=document.createElement('canvas'),model=document.createElement('canvas');
   for(const layer of [base,model]){layer.width=map.width;layer.height=map.height;}
@@ -296,6 +296,7 @@ export function createAlignment($,onOpen){
     catch{return false;} // The stream may end after checking readyState.
     finally{cam.restore();}
     clear(portraitCanvas);
+    const avatar=$('avatar');
     const viewport=projection(avatar.width,avatar.height,view,rig.settings);
     const scale=f.scale/viewport.scale;
     ink.drawImage(avatar,f.x-viewport.x*scale,f.y-viewport.y*scale,

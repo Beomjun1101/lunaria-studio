@@ -24,9 +24,9 @@ test('Z eases into a laugh with a steady mouth and moving chin and shoulders whi
     assert.equal(frame.closedR,1);
     assert.equal(frame.yaw,pose.yaw);
     assert.equal(frame.gazeX,pose.gazeX);
-    assert.ok(frame.jaw>=.52&&frame.jaw<=.83);
+    assert.ok(frame.jaw>=.32&&frame.jaw<=.4);
   }
-  assert.ok(range(held,'jaw')<.07);
+  assert.equal(range(held,'jaw'),0);
   const steady=sample(mixer,'laugh',160,{...pose,jaw:1});
   assert.ok(range(steady,'jaw')<.001);
   assert.ok(range(held,'pitch')>.07);
@@ -36,6 +36,25 @@ test('Z eases into a laugh with a steady mouth and moving chin and shoulders whi
   assert.equal(release[0].yaw,live.yaw);
   assert.ok(release[0].smile>.78);
   assert.deepEqual(release.at(-1),live);
+});
+
+test('A laugh parts the lips after the smile, holds still and closes once on release',()=>{
+  for(const fps of [16,32,64]){
+    const mixer=new ExpressionMixer();
+    const step=action=>mixer.sample(rest,'happy',1/fps,action);
+    for(let i=0;i<fps;i++)step('');
+    const opening=Array.from({length:fps},()=>step('laugh'));
+    const closing=Array.from({length:fps},()=>step(''));
+    assert.ok(opening[fps/8-1].smile>.76&&opening[fps/8-1].jaw<.04);
+    assert.ok(opening[fps/4-1].jaw>.08&&opening[fps/4-1].jaw<.2);
+    assert.ok(opening[fps/2-1].jaw>.32);
+    assert.ok(closing[fps/8-1].jaw>0);
+    for(let i=1;i<fps;i++){
+      assert.ok(opening[i].jaw>=opening[i-1].jaw);
+      assert.ok(closing[i].jaw<=closing[i-1].jaw);
+    }
+    assert.deepEqual(closing.at(-1),express(rest,'happy'));
+  }
 });
 
 test('C adds a smile and head tilt without producing speech or changing blinks',()=>{

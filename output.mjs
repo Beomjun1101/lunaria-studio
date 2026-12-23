@@ -8,7 +8,7 @@ import {avatars} from './studio/avatars.js';
 import {validFrame} from './studio/clock.js';
 import {mocPaths,validMoc} from './auth.mjs';
 
-const files=new Set(['overlay.html','studio/overlay.js','studio/overlay.css','studio/clock.js',
+const files=new Set(['overlay.html','studio/overlay.js','studio/refresh.js','studio/overlay.css','studio/clock.js',
   'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js','studio/maltese.js',
   'studio/cubism-params.js','studio/lunaria.js','studio/avatars.js','studio/puppy-face.js','studio/wardrobe.js']);
 const allowed=new Map(Object.values(avatars).map(({id,moc})=>[id,new Set([
@@ -86,6 +86,13 @@ export function outputService(origin){
     }
     if(!live || live.owner!==owner) return new Response(null,{status:410});
     if(action==='/broadcast/stop'){end();return new Response(null,{status:204});}
+    if(action==='/broadcast/refresh'){
+      if(typeof body?.release!=='string'||!(/^[0-9a-f]{32}$/).test(body.release))
+        return new Response(null,{status:400});
+      live.refresh='event: refresh\ndata: '+body.release+'\n\n';
+      for(const client of live.clients)client.write(live.refresh);
+      return new Response(null,{status:204});
+    }
     if(action!=='/broadcast/frame'||!validFrame(body))
       return new Response(null,{status:400});
     live.last=Date.now();
@@ -101,7 +108,9 @@ export function outputService(origin){
     const prefix='/output/'+live?.id+'/';
     if(!live || req.method!=='GET'||!req.url.startsWith(prefix)||
        (req.headers.origin && req.headers.origin!==origin))return res.writeHead(404,headers).end();
-    const path=req.url.slice(prefix.length)||'overlay.html';
+    const raw=req.url.slice(prefix.length)||'overlay.html';
+    const version=/^r([0-9a-f]{32})\/(?=(?:studio|parts)\/)/.exec(raw);
+    const path=version?raw.slice(version[0].length):raw;
     if(path==='ready'){
       live.ready=true;
       return res.writeHead(204,headers).end();
@@ -111,13 +120,14 @@ export function outputService(origin){
       res.writeHead(200,{...headers,'Content-Type':'text/event-stream','Connection':'keep-alive'});
       res.write('retry: 1000\n\n');
       if(live.frame)res.write(live.frame);
+      if(live.refresh)res.write(live.refresh);
       live.clients.add(res);
       res.on('close',()=>live?.clients.delete(res));
       return;
     }
     if(!files.has(path)&&!allowed.get(live.avatar)?.has(path))return res.writeHead(404,headers).end();
     const channel=live;
-    const data=path.startsWith('parts/')?await channel.model?.('/'+path):await readFile(new URL('./'+path,import.meta.url));
+    const data=path.startsWith('parts/')?await channel.model?.('/'+path,version?.[1]):await readFile(new URL('./'+path,import.meta.url));
     if(!data || channel!==live || (mocPaths.includes('/'+path)&&!validMoc(data)))return res.writeHead(404,headers).end();
     const result=path==='overlay.html'&&channel.avatar==='maltese'
       ?Buffer.from(data).toString('utf8').replace('<canvas ','<canvas data-avatar="maltese" ')

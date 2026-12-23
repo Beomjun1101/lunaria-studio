@@ -192,11 +192,23 @@ export function drawMaltese(draw,rig,head,front,garment){
     const dy=Math.min(0,v)*.526;
     return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
   };
-  draw('dogFace',28,32,(u,v)=>{
+  // Move each eye with its socket, but keep the iris circular. Blend
+  // out the local rigid transform before the nose, cheek and brow.
+  const sockets=[project(-92,296),project(92,296)];
+  draw('dogFace',40,40,(u,v)=>{
     const x=500*u-250,y=540*v;
     const cheek=ease((y-291)/68)*ease((465-y)/54)*ease(Math.abs(x)/124);
     const smile=rig.pose.smile+rig.pose.joy*.45;
-    return project(x+cheek*smile*x*.018,y-cheek*smile*6);
+    const pt=project(x+cheek*smile*x*.018,y-cheek*smile*6);
+    const dx=x-(x<0?-92:92),dy=y-296;
+    const width=Math.abs(x)>92?158:91;
+    const weight=ease((width-Math.abs(dx))/(width-50))*ease((148-Math.abs(dy))/96);
+    if(weight){
+      const center=sockets[x<0?0:1];
+      pt.x+=weight*(center.x+dx*rig.cos-dy*rig.sin-pt.x);
+      pt.y+=weight*(center.y+dy*rig.cos+dx*rig.sin-pt.y);
+    }
+    return pt;
   });
   const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
   draw('fringe',28,32,(u,v)=>{

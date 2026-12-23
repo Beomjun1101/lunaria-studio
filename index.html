@@ -29,6 +29,7 @@
         <button aria-label="배치 초기화" title="배치 초기화" id="fit"><i data-icon="focus"></i></button>
       </div>
       <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
+      <button class="glass square" id="popAvatar" title="다른 앱 위에 띄우기" aria-label="다른 앱 위에 띄우기" hidden><i data-icon="window"></i></button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
     </div>
     <div id="notice" role="status" hidden></div>
@@ -52,6 +53,7 @@
         <p class="hint" id="mountHint" hidden>화면을 살짝 뒤로 기울이고 편하게 바라보세요. 처음 잡힌 자세를 기준으로 맞춰요.</p>
         <label class="option"><input type="checkbox" id="studioCloseup">크게 보며 조정하기</label>
         <span id="speechStatus" hidden></span>
+        <label class="option eye-option"><input type="checkbox" id="eyeCorrection" checked>눈 보정 <span>시선 안정 · 연속 깜빡임 줄이기</span></label>
         <p id="rigStatus" class="hint" role="status">Live2D 연결 중…</p>
         <p class="hint" id="eyeStatus" hidden></p>
         <p id="status" role="status">카메라 영상은 이 기기에서만 처리돼요.</p>
@@ -78,6 +80,7 @@
           <option value="lunaria">루나리아</option>
           <option value="maltese">말티즈</option>
         </select>
+        <button id="refreshAvatar" title="웹캠을 유지하고 아바타만 새로 불러오기" disabled>업데이트</button>
       </section>
       <section>
         <div class="expression-title">
@@ -280,6 +283,12 @@
     <form method="dialog"><button class="dismiss" aria-label="닫기">×</button></form>
     <h2 id="broadcastTitle">아바타만 띄우기</h2>
     <p class="hint">설정창과 배경을 빼고 아바타만 보여 줍니다.</p>
+    <div id="avatarScreens">
+      <button class="primary" id="topAvatar" hidden>다른 앱 위에 띄우기</button>
+      <button class="sub" id="separateAvatar" hidden>별도 창 열기 · 다른 모니터로 이동</button>
+      <p id="windowNote" class="hint">아바타 창을 원하는 화면으로 드래그하세요. 스튜디오 탭은 열어 두세요.</p>
+      <button class="sub" id="closeAvatarWindow" hidden>아바타 창 닫기</button>
+    </div>
     <div id="localOutput" hidden>
       <button class="primary" id="floating" hidden>데스크톱 투명 창 열기</button>
       <p class="hint" id="floatingHint" hidden>드래그로 이동하고 스크롤로 크기를 바꿔요. Mac에서는 메뉴 막대의 달 아이콘, Windows와 Linux에서는 우클릭으로 창을 관리해요.</p>
