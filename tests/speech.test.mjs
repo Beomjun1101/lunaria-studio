@@ -132,7 +132,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   const $=k=>ui[k]??={children:[],style:{setProperty(){}},classList:{toggle(){}},
     previousElementSibling:{},setAttribute(){}};
   const voice=setupVoice($,message=>warnings.push(message));
-  const local={mode:'local',pitch:0,robot:false,noiseReduction:true};
+  const local={mode:'local',pitch:0,robot:false,noiseReduction:false};
   assert.deepEqual(voice.getSettings(),local);
   assert.equal(voice.speech(dt),null);
   const loading=voice.start();
@@ -144,7 +144,11 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.equal(sources[0].next,filters[0]);
   assert.equal(filters[0].next,analysers[0]);
   const flag=filters[0].parameters.get('enabled');
+  assert.equal(flag.value,0);
+  ui.noiseReduction.checked=true;
+  ui.noiseReduction.onchange();
   assert.equal(flag.value,1);
+  assert.equal(voice.getSettings().noiseReduction,true);
   ui.noiseReduction.checked=false;
   ui.noiseReduction.onchange();
   assert.equal(flag.value,0);
@@ -155,12 +159,14 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.equal(flag.value,1);
   assert.equal(requests.length,1);
   assert.equal(voice.applySettings({mode:'vcclient',pitch:2,robot:false}),false);
-  assert.deepEqual(voice.getSettings(),local);
+  assert.deepEqual(voice.getSettings(),{...local,noiseReduction:true});
   assert.ok(analysers[0].next instanceof AudioWorkletNode);
   analysers[0].tones=vowel;
   for(let i=0;i<6;i++)voice.speech(dt);
   assert.ok(voice.speech(dt).jaw>.5);
   voice.reset();
+  assert.equal(flag.value,0);
+  assert.equal(ui.noiseReduction.checked,false);
   assert.deepEqual(voice.speech(dt),closed);
   voice.stop();
   assert.ok(tracks.every(t=>t.ended));
@@ -174,10 +180,13 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   // Import cannot start hardware, arm paired camera capture, or select a device.
   $('paired').checked=true;
   const ai={mode:'vcclient',pitch:-3,robot:false};
+  assert.equal(voice.applySettings({...ai,noiseReduction:true}),true);
+  assert.equal(ui.noiseReduction.checked,true);
   assert.equal(voice.applySettings(ai),true);
+  assert.equal(ui.noiseReduction.checked,false);
   assert.equal($('paired').checked,false);
   assert.equal(requests.length,2);
-  assert.deepEqual(voice.getSettings(),{...ai,noiseReduction:true});
+  assert.deepEqual(voice.getSettings(),{...ai,noiseReduction:false});
   await voice.start();
   assert.match(warnings.pop(),/VCClient/);
   assert.equal(requests.length,2);
@@ -211,7 +220,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   voice.stop();
 
   // A failed filter must not silence the microphone or bypass the pitch effect.
-  voice.applySettings(local);
+  voice.applySettings({...local,noiseReduction:true});
   await voice.start();
   const output=voice.track();
   filters.at(-1).onprocessorerror();
@@ -227,6 +236,8 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.ok(voice.track());
   assert.equal(sources.at(-1).next,analysers.at(-2));
   assert.match(warnings.pop(),/소음 감소/);
+  voice.reset();
   voice.stop();
+  assert.equal(ui.noiseReduction.checked,false);
   assert.ok(tracks.every(t=>t.ended));
 });

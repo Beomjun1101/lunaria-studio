@@ -104,7 +104,7 @@ export function setupVoice($,toast,canRecord=true){
     if(current?.filter)current.filter.parameters.get('enabled').value=Number(noise.checked);
     noiseHint.textContent=failed?'필터를 불러오지 못해 소음 감소를 껐어요. 마이크를 다시 연결하면 재시도해요.':
       noise.checked?'팬 소리처럼 계속 들리는 소음을 줄여요. 작은 목소리와 말끝을 살리기 위해 일부 소음은 남겨요.':
-      '소음 감소를 껐어요. 마이크 연결 중에도 켜고 끌 수 있어요.';
+      '팬 소리 등 지속적인 소음을 줄여요. 마이크 연결 중에도 켜고 끌 수 있어요.';
     noiseHint.classList.toggle('error',failed);
   }
   noise.onchange=syncNoise;
@@ -141,8 +141,8 @@ export function setupVoice($,toast,canRecord=true){
   }
   function reset(){
     current?.mouth?.reset();
-    if(current?.filterFailed)current.retryNoise=true;
-    else noise.checked=true;
+    if(current?.filterFailed)current.retryNoise=false;
+    noise.checked=false;
     syncNoise();
     robot=false;
     pitch.value='0';
@@ -158,7 +158,7 @@ export function setupVoice($,toast,canRecord=true){
     // A file never grants a permission, chooses hardware or arms a paired start.
     $('paired').checked=false;
     showMode(config.mode);
-    noise.checked=config.noiseReduction!==false;
+    noise.checked=config.noiseReduction===true;
     syncNoise();
     robot=config.robot;
     pitch.value=String(config.pitch);

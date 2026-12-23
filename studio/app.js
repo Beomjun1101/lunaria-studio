@@ -836,7 +836,7 @@ try {
     capture:()=>({
       avatar:current,pose:selected,scene:stage.dataset.scene,mount,
       attention:settings.attention,closeup:$('studioCloseup').checked,
-      voice:voice?.getSettings()??{mode:'local',pitch:0,robot:false,noiseReduction:true},
+      voice:voice?.getSettings()??{mode:'local',pitch:0,robot:false,noiseReduction:false},
       profile:{
         defaultPose:defaultPose.value,motion:motionControls(),
         layout:Object.fromEntries(Object.keys(placement).map(key=>[key,settings[key]])),

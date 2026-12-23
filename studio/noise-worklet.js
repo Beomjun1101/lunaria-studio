@@ -35,7 +35,7 @@ function fft(re,im,inverse){
 
 class VoiceNoiseReduction extends AudioWorkletProcessor {
   static get parameterDescriptors(){
-    return [{name:'enabled',defaultValue:1,minValue:0,maxValue:1,automationRate:'k-rate'}];
+    return [{name:'enabled',defaultValue:0,minValue:0,maxValue:1,automationRate:'k-rate'}];
   }
   constructor(){
     super();

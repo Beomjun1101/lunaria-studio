@@ -14,7 +14,7 @@ function render(rate,input,enabledAt=()=>1){
     Processor=implementation;
   });
   const param=Processor.parameterDescriptors.find(p=>p.name==='enabled');
-  assert.equal(param.defaultValue,1);
+  assert.equal(param.defaultValue,0);
   assert.equal(param.automationRate,'k-rate');
   const node=new Processor({processorOptions:{}});
   const padded=new Float32Array(Math.ceil((input.length+delay)/quantum)*quantum);
