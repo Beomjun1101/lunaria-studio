@@ -493,8 +493,10 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     if(driver){
       try{frame=driver(rig);}catch(error){if(staged)throw error;fallback();}
     }
-    const head=frame?.head??((u,v)=>rig.head(u,v));
-    rig.trackedHead=frame?.head;
+    const head=frame?.head??((u,v,hair)=>rig.head(u,v,hair));
+    // The eyes, brows, lips and tracking markers sit on the skull.
+    // Only the illustrated head layer should inherit the fringe motion.
+    rig.trackedHead=(u,v)=>head(u,v,false);
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose);
@@ -563,7 +565,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
         draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
       }
       draw('head',44,40,(u,v)=>head(u*1378,v*1142));
-      draw('face',32,26,(u,v)=>head(380+u*644,490+v*544));
+      draw('face',32,26,(u,v)=>rig.trackedHead(380+u*644,490+v*544));
       let previousEnd;
       for (let i=0;i<2&&rig.settings.accessory!==0;i++) {
         const point = rig.pins[i];

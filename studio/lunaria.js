@@ -120,7 +120,7 @@ export function bindLunaria(core){
     // the live displacement (body shift, breathing and delayed neck).
     const dx=rig.origin.x-552-33*rig.yaw-125*rig.roll;
     const dy=rig.origin.y-466-16*rig.nod;
-    function head(u,v){
+    function head(u,v,hair=true){
       const sx=u*cols/1378,sy=v*rows/1142;
       const x=Math.min(cols-1,Math.floor(sx)),y=Math.min(rows-1,Math.floor(sy));
       const a=sx-x,b=sy-y,i=stride*y+2*x;
@@ -131,7 +131,7 @@ export function bindLunaria(core){
       const jaw=10*pose.jaw*jawT*jawT*(3-2*jawT);
       // The square 1576 px model leaves space above the crown and
       // beside both elbows. Convert into the studio's portrait space.
-      return {x:543+1576*sample(i)+dx-rig.sin*jaw+rig.bangs(u,v),
+      return {x:543+1576*sample(i)+dx-rig.sin*jaw+(hair?rig.bangs(u,v):0),
         y:660-1576*sample(i+1)+dy+rig.cos*jaw};
     }
     return {pose,head};

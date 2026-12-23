@@ -7,6 +7,7 @@ import {FPS,FrameClock} from './clock.js';
 import {Rig, clamp, demo, rest, ExpressionMixer} from './physics.js';
 import {createModel,projection} from './render.js';
 import {setupVoice} from './voice.js';
+import {setupPresets} from './presets.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
@@ -88,8 +89,8 @@ $('expand').hidden=document.fullscreenEnabled===false || typeof stage.requestFul
   typeof document.exitFullscreen!=='function';
 $('onair').hidden=typeof $('broadcast').showModal!=='function';
 $('alignOpen').hidden=!canCamera || typeof $('alignDialog').showModal!=='function';
-if(!canRecord)$('voice').querySelector('.hint').textContent='울림을 막으려면 이어폰을 착용하세요.';
-const voice=canVoice?setupVoice($,toast):null;
+if(!canRecord)$('monitorHint').textContent='울림을 막으려면 이어폰을 착용하세요.';
+const voice=canVoice?setupVoice($,toast,canRecord):null;
 const output=connectOutput($,toast,syncClock);
 const popout=avatarWindow($,toast,()=>{
   if(!popout.active)model?.releaseMirror?.();
@@ -279,7 +280,9 @@ for (const input of inputs) {
 }
 
 const poses=[...$('expressions').querySelectorAll('button'),...$('extraPoses').querySelectorAll('button')];
-function selectPose(name) {
+let shortcutBlend=false;
+function selectPose(name,fromShortcut=false) {
+  shortcutBlend=fromShortcut;
   selected=name;
   if(poses.slice(4).some(b=>b.dataset.pose===name))$('extra').open=true;
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
@@ -301,7 +304,7 @@ defaultPose.onchange=()=>{
   defaultPose.blur?.();
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
-const keys=expressionKeys(selectPose,poses.map(b=>b.dataset.pose));
+const keys=expressionKeys(name=>selectPose(name,true),poses.map(b=>b.dataset.pose));
 const keymap=shortcutEditor($,poses,keys,readJSON,writeSetting);
 function scene(name) {
   stage.dataset.scene = name;
@@ -403,11 +406,14 @@ function bindControls(avatar){
 }
 bindControls(avatar);
 
-function saveMotion(){
-  if(!settings.placeSize)return;
+function motionControls(){
   const data=Object.fromEntries(inputs.map(el=>[el.id,Number(el.value)]));
   for(const k of ['wardrobe','accessory','eco','wideArms','eyeCorrection'])data[k]=settings[k];
-  writeSetting('lunaria.motion',JSON.stringify(data));
+  return data;
+}
+function saveMotion(){
+  if(!settings.placeSize)return;
+  writeSetting('lunaria.motion',JSON.stringify(motionControls()));
 }
 function looks(){
   settings.eyeCorrection=$('eyeCorrection').checked?1:0;
@@ -679,6 +685,9 @@ function renderFrame(now) {
   }
   const temporary=keys.sample();
   const action=temporary==='wave'||temporary==='laugh'?temporary:'';
+  // Keep the same timing through release back to the selected expression.
+  // Clicking a preset or restoring a profile returns to the normal curve.
+  if(temporary&&!action)shortcutBlend=true;
   const style=temporary&&!action?temporary:selected;
   // A deliberate greeting can temporarily lift the right arm from
   // attention. The other arm stays lowered and the setting is preserved.
@@ -693,7 +702,7 @@ function renderFrame(now) {
   const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
   keymap.show(selected,temporary||(greeting.weight>0?'wave':''));
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight);
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend);
   delete goal.hands;
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
@@ -782,11 +791,11 @@ try {
       refresh.textContent='업데이트';refresh.blur?.();
     }
   };
-  async function choose(id,initial=false){
+  async function choose(id,initial=false,restoring=false){
     picker.disabled=refresh.disabled=true;
     $('onair').disabled=true;
     try{
-      await model.select(id);
+      if(!restoring||id!==current)await model.select(id);
       if(id!==current){
         rig=new motion.Rig();
         mixer=new motion.ExpressionMixer();
@@ -799,6 +808,7 @@ try {
       avatar.setAttribute('aria-label',id==='maltese'?'말티즈 실시간 상반신 모델':'루나리아 실시간 상반신 모델');
       try{window.localStorage.setItem('lunaria.avatar',id);}catch{}
     }catch(error){
+      if(restoring)throw error;
       console.error(error);
       if(initial){
         if(id==='lunaria')throw error;
@@ -822,6 +832,42 @@ try {
     }
     return choose(picker.value).finally(()=>picker.blur?.());
   };
+  setupPresets($,{
+    capture:()=>({
+      avatar:current,pose:selected,scene:stage.dataset.scene,mount,
+      attention:settings.attention,closeup:$('studioCloseup').checked,
+      voice:voice?.getSettings()??{mode:'local',pitch:0,robot:false},
+      profile:{
+        defaultPose:defaultPose.value,motion:motionControls(),
+        layout:Object.fromEntries(Object.keys(placement).map(key=>[key,settings[key]])),
+        joints:alignment.offsets(),shortcuts:keymap.bindings()
+      }
+    }),
+    blocked:()=>picker.disabled?'모델을 불러온 뒤 다시 시도해 주세요.':
+      output.active||recording?'방송 출력이나 녹화를 종료한 뒤 불러와 주세요.':
+      alignment.active?'관절 맞추기와 웹캠 겹쳐 보기를 닫은 뒤 불러와 주세요.':'',
+    async apply(preset){
+      const record=$('record'),wasDisabled=record.disabled;
+      record.disabled=true;
+      try{
+        await choose(preset.avatar,false,true);
+        blinks.reset();greeting.reset();
+        selectPose(preset.pose);
+        scene(preset.scene);
+        setAttention(preset.attention);
+        $('studioCloseup').checked=preset.closeup;
+        resetPreview();
+        const notes=[];
+        // Changing camera position restarts its live calibration. Preserve
+        // that calibration if a user imports during a tracking session.
+        if(camera.active&&mount!==preset.mount)notes.push('연결 중인 카메라 위치는 유지했어요.');
+        else selectMount(preset.mount);
+        if(!voice)notes.push('이 브라우저에서는 음성 설정을 적용할 수 없어요.');
+        else if(voice.applySettings(preset.voice)===false)notes.push('연결 중인 음성 입력은 유지했어요.');
+        return notes.join(' ');
+      }finally{record.disabled=wasDisabled;}
+    }
+  });
   $('loading').hidden = true;
   modeButton();
   requestAnimationFrame(animate);

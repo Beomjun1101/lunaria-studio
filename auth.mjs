@@ -38,6 +38,10 @@ const policy={
   'Vary':'Cookie'
 };
 
+// Only the authenticated studio can reach the two local VCClient endpoints.
+const studioHeaders={'Content-Security-Policy':policy['Content-Security-Policy'].replace(
+  "connect-src 'self';","connect-src 'self' http://127.0.0.1:18888/api/v1/ ws://localhost:18888/ws/audio;")};
+
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png',moc3:'application/octet-stream',task:'application/octet-stream',wasm:'application/wasm'};
 
 const page = error=>`<!doctype html>
@@ -165,7 +169,7 @@ export function createGate(origin,transport=fetch) {
       const asset=path==='/'?'/index.html':version?path.slice(34):path;
       if(asset.endsWith('.moc3')&&!mocPaths.includes(asset))return respond(404);
       const data=asset.startsWith('/parts/')?await session.model(asset,version?.[1]):await load(asset);
-      return data==null?respond(404):respond(200,data,types[asset.split('.').pop()]);
+      return data==null?respond(404):respond(200,data,types[asset.split('.').pop()],asset==='/index.html'?studioHeaders:{});
     }catch{
       return respond(503,page('스튜디오 연결을 확인하고 다시 시도해 주세요.'),types.html);
     }

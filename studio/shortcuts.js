@@ -15,15 +15,28 @@ const defaults=[
 const codes=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',c=>(c>='A'?'Key':'Digit')+c);
 const motion=pose=>pose==='laugh'||pose==='wave';
 
+export function validBindings(list,allowed){
+  if(!Array.isArray(list)||list.length>codes.length||
+       !list.every(b=>b&&Object.keys(b).length===3&&codes.includes(b.code)&&allowed.has(b.pose)&&
+         typeof b.hold==='boolean'&&(!motion(b.pose)||b.hold))||
+       new Set(list.map(b=>b.code)).size!==list.length)return false;
+  return true;
+}
+
+export function savedBindings(saved){
+  // Retire the old fourth V slot, but retain explicit four-key maps.
+  if(Array.isArray(saved)&&[3,4].includes(saved.length)&&saved.every(k=>typeof k==='string')){
+    return defaults.map((b,i)=>({...b,code:saved[i]}));
+  }
+  return saved??defaults;
+}
+
 export function expressionKeys(onSelect,poseIds=['happy']){
   const allowed=new Set([...poseIds,'laugh','wave']);
   const pressed=new Set();
   let held=[],composing=false,pending='',bindings;
   function bind(list){
-    if(!Array.isArray(list)||list.length>codes.length||
-       !list.every(b=>b&&codes.includes(b.code)&&allowed.has(b.pose)&&
-         typeof b.hold==='boolean'&&(!motion(b.pose)||b.hold))||
-       new Set(list.map(b=>b.code)).size!==list.length)return false;
+    if(!validBindings(list,allowed))return false;
     clear();
     bindings=new Map(list.map(b=>[b.code,b]));
     return true;
@@ -163,11 +176,8 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
   }
   function restore(){
     const saved=readJSON('lunaria.keys');
-    // The historical fourth key was reserved for the tongue. Keep only
-    // the first three legacy codes. New, explicit bindings have no such limit.
-    if(Array.isArray(saved)&&[3,4].includes(saved.length)&&saved.every(k=>typeof k==='string')){
-      apply(defaults.map((b,i)=>({...b,code:saved[i]})),true);
-    }else apply(saved??defaults);
+    const normalized=savedBindings(saved);
+    apply(normalized,saved!=null&&normalized!==saved);
   }
   function reset(){apply(defaults,true);}
   add.onclick=()=>{
@@ -192,5 +202,5 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
       temporary?labels.get(active)+' · 키를 놓으면 원래 표정으로 돌아와요.':
       '현재 표정 · '+labels.get(selected);
   }
-  return {restore,reset,show};
+  return {restore,reset,show,bindings:()=>rows};
 }

@@ -328,6 +328,6 @@ export function createAlignment($,onOpen){
       preview.hidden=false;
     }
   }
-  return {draw,close,setProfile,correct:(live,reach)=>correctMotion(live,applied,reach,profile),
+  return {draw,close,setProfile,offsets:()=>applied,correct:(live,reach)=>correctMotion(live,applied,reach,profile),
     get active(){return dialog.open||toggle.checked;}};
 }

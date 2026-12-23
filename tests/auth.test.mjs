@@ -55,6 +55,9 @@ test('Cache only authorized PNGs within one session and revoke output access imm
   const cookie=header.split(';')[0];
   const session=gate.sessionOf(new Request(origin,{headers:{cookie}}));
   assert.equal((await get('/session',cookie)).status,204);
+  assert.ok(!(await get('/')).headers.get('content-security-policy').includes('18888'));
+  const home=await gate.handle(new Request(origin,{headers:{cookie}}),async()=>'studio');
+  assert.ok(home.headers.get('content-security-policy').includes("connect-src 'self' http://127.0.0.1:18888/api/v1/ ws://localhost:18888/ws/audio;"));
   assert.equal((await get('/parts/unknown.png',cookie)).status,404);
   assert.equal((await get('/parts/hands/palm.png',cookie)).status,200);
   assert.deepEqual(await session.model('/parts/hands/palm.png'),png);

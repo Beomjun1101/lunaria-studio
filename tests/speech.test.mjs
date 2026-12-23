@@ -77,8 +77,8 @@ test('Muted, invalid or reset input cannot leave a stale shape on the next frame
   assert.deepEqual(mouth.read(dt),closed);
 });
 
-test('Speech reads the pre-effect microphone with monitoring off and releases both tracks on stop',async t=>{
-  const tracks=[],analysers=[];
+test('Voice tracks local speech, protects active routes and fails closed on disconnected or mismatched inputs',async t=>{
+  const tracks=[],analysers=[],requests=[],warnings=[];
   const stream=()=>{
     const track={enabled:true,muted:false,stop(){this.ended=true;}};
     tracks.push(track);
@@ -103,7 +103,15 @@ test('Speech reads the pre-effect microphone with monitoring off and releases bo
     parameters=new Map([['pitch',{}],['robot',{}]]);
   }
   const globals={Audio:class {pause(){}},AudioContext,AudioWorkletNode,
-    navigator:{mediaDevices:{async getUserMedia({video}){assert.equal(video,false);return stream();}}},
+    location:{origin:'https://studio.example'},
+    fetch:async()=>{throw Error('No VCClient server available');},
+    navigator:{mediaDevices:{async getUserMedia({video,audio}){
+      assert.equal(video,false);
+      requests.push(audio);
+      const source=stream();
+      source.getAudioTracks()[0].getSettings=()=>({deviceId:'test-cable'});
+      return source;
+    }}},
     requestAnimationFrame(){return 1;},cancelAnimationFrame(){}};
   for(const [k,value] of Object.entries(globals)){
     const old=Object.getOwnPropertyDescriptor(globalThis,k);
@@ -113,13 +121,17 @@ test('Speech reads the pre-effect microphone with monitoring off and releases bo
   const ui={};
   const $=k=>ui[k]??={children:[],style:{setProperty(){}},classList:{toggle(){}},
     previousElementSibling:{},setAttribute(){}};
-  const voice=setupVoice($,assert.fail);
+  const voice=setupVoice($,message=>warnings.push(message));
+  const local={mode:'local',pitch:0,robot:false};
+  assert.deepEqual(voice.getSettings(),local);
   assert.equal(voice.speech(dt),null);
   const loading=voice.start();
   assert.equal(voice.speech(dt),null);
   await loading;
   assert.equal(ui.monitor.checked,false);
   assert.equal(voice.track(),tracks[1]);
+  assert.equal(voice.applySettings({mode:'vcclient',pitch:2,robot:false}),false);
+  assert.deepEqual(voice.getSettings(),local);
   assert.ok(analysers[0].next instanceof AudioWorkletNode);
   analysers[0].tones=vowel;
   for(let i=0;i<6;i++)voice.speech(dt);
@@ -133,4 +145,41 @@ test('Speech reads the pre-effect microphone with monitoring off and releases bo
   await voice.start();
   assert.deepEqual(voice.speech(dt),closed);
   voice.stop();
+  assert.deepEqual(warnings,[]);
+
+  // Import cannot start hardware, arm paired camera capture, or select a device.
+  $('paired').checked=true;
+  const ai={mode:'vcclient',pitch:-3,robot:false};
+  assert.equal(voice.applySettings(ai),true);
+  assert.equal($('paired').checked,false);
+  assert.equal(requests.length,2);
+  assert.deepEqual(voice.getSettings(),ai);
+  await voice.start();
+  assert.match(warnings.pop(),/VCClient/);
+  assert.equal(requests.length,2);
+  assert.equal(voice.track(),undefined);
+
+  const virtual={...ai,mode:'virtual'};
+  assert.equal(voice.applySettings(virtual),true);
+  for(const id of ['','default','communications']){
+    ui.micDevice.value=id;
+    await voice.start();
+    assert.match(warnings.pop(),/가상 입력/);
+    assert.equal(requests.length,2);
+  }
+  ui.micDevice.value='removed-device';
+  await voice.start();
+  assert.equal(voice.track(),undefined);
+  assert.equal(tracks.at(-1).ended,true);
+  assert.match(warnings.pop(),/장치/);
+  ui.micDevice.value='test-cable';
+  await voice.start();
+  assert.deepEqual(requests.at(-1).deviceId,{exact:'test-cable'});
+  assert.equal(requests.at(-1).echoCancellation,false);
+  assert.equal(voice.track(),tracks.at(-1));
+  assert.equal(ui.monitor.checked,false);
+  assert.deepEqual(voice.getSettings(),virtual);
+  assert.deepEqual(warnings,[]);
+  voice.stop();
+  assert.ok(tracks.every(t=>t.ended));
 });

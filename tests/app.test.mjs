@@ -69,6 +69,7 @@ async function studio(missing=[],storage=new Map()){
   const context={
     BlinkGate,HeadContinuity,avatarWindow,projection:()=>({x:0,y:0,scale:1}),avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
+    setupPresets(){},
     setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
@@ -415,6 +416,39 @@ test('An extra shortcut persists, works while held, and deleting it restores the
   assert.ok(!again.state.packet.goal.tongue);
   assert.equal(again.ui.keyRows.children.length,3);
   assert.ok(!again.ui.extraPoses.querySelectorAll()[0]['aria-keyshortcuts']);
+});
+
+test('A keyboard wink uses more intermediate frames in both modes and a click restores menu timing',async()=>{
+  for(const mode of ['hold','select']){
+    const {ui,tick,key,state,happy}=await studio();
+    ui.webcam.onclick();
+    const sample=n=>{
+      for(let i=0;i<n;i++)tick();
+      return state.packet.goal.closedL;
+    };
+    const wink=ui.expressions.querySelectorAll().find(b=>b.dataset.pose==='wink');
+    edit(ui,1,1,'wink');
+    edit(ui,1,2,mode);
+    sample(20);
+    key('keydown','KeyX');
+    if(mode==='select')key('keyup','KeyX');
+    const closing=sample(15);
+    assert.ok(closing>.9&&closing<1);
+    assert.equal(sample(5),1);
+    assert.equal(wink['aria-pressed'],mode==='select');
+    if(mode==='hold'){
+      key('keyup','KeyX');
+      const opening=sample(15);
+      assert.ok(opening>0&&opening<.1);
+      assert.equal(sample(5),0);
+    }else{
+      assert.equal(sample(20),1);
+      happy.onclick();
+      assert.equal(sample(15),0);
+    }
+    wink.onclick();
+    assert.equal(sample(15),1);
+  }
 });
 
 test('Per-avatar pose assignments, removing all keys, and resetting just the keymap survive reload',async()=>{

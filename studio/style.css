@@ -340,3 +340,25 @@ body.only #stage{height:100dvh}
 #turnMeter[data-side=right] i{left:60%}
 #turnMeter[data-ready=yes] i{background:#4cc59b}
 #turnDot{position:absolute;top:50%;left:var(--at,50%);transform:translate(-50%,-50%);border-radius:50%;background:#fff;width:16px;height:16px;box-shadow:0 0 0 2px #383052,0 2px 6px #110b35;transition:left .07s linear}
+
+#presetPanel{margin:0 0 8px;padding:11px 0;border-bottom:1px solid var(--rule)}
+#presetPanel summary{font-weight:600}
+#presetPanel[open] summary,#vcHelp[open] summary{margin-bottom:12px}
+.preset-row,.audio-devices{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:7px;margin-top:8px}
+.preset-row:first-of-type,.audio-devices{grid-template-columns:minmax(0,1fr) auto}
+.preset-row.transfer{grid-template-columns:1.2fr 1fr}
+.preset-row .sub,.audio-devices .sub{min-height:37px;padding:4px 10px}
+#savePreset,#vcCheck{color:#e6deff;background:#383253;border-color:#afa0ff50}
+#deletePreset{color:#efb9c5}
+#presetName{min-width:0;cursor:text;border-radius:10px;border:1px solid #ffffff20;background:#10121e;padding:0 10px;font-size:13px}
+#presetName::placeholder{color:var(--secondary)}
+#presetList,#micDevice,#sink,#voiceMode{min-width:0;padding-inline:8px;text-overflow:ellipsis}
+#presetStatus,#vcInfo{color:#9fe2cf;overflow-wrap:anywhere;margin-bottom:0}
+#presetStatus:empty,#vcInfo:empty{display:none}
+#presetStatus.error,#vcInfo.error{color:#ffb7bd}
+.audio-devices{margin:10px 0 19px}
+#vcHelp details{margin:12px 0 14px}
+#vcHelp a{color:#cfc2ff;text-underline-offset:3px}
+#vcHelp ol{padding-left:18px}
+#vcHelp li{margin-bottom:9px}
+#vcArgs{display:block;overflow-wrap:anywhere;user-select:all;background:#0c0e19;border-radius:6px;padding:7px 9px;margin-top:5px;color:#ded9f8}

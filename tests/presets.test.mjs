@@ -1,0 +1,150 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {capturePreset,decodePreset,restorePreset,setupPresets} from '../studio/presets.js';
+
+function memory(entries=[]){
+  const data=new Map(entries);
+  return {
+    data,getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,String(value)),
+    removeItem:key=>data.delete(key)
+  };
+}
+function sample(storage=memory()){
+  return capturePreset('말티즈 방송', {
+    avatar:'maltese',pose:'tongue',mount:'lap',scene:'alpha',attention:true,closeup:false,
+    voice:{mode:'vcclient',pitch:3,robot:false},deviceId:'never-copy',nodes:{x:123},
+    profile:{
+      defaultPose:'happy',layout:{placeX:.911,placeY:.98,placeSize:1.25},
+      motion:{emotion:86,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
+        earrings:75,hairpin:65,damping:48,breath:60,reach:70,lipDelay:120,wardrobe:2,
+        accessory:2,wideArms:true,eco:0,eyeCorrection:1},
+      shortcuts:[{code:'KeyG',pose:'tongue',hold:true},{code:'Digit1',pose:'wink',hold:false}],
+      joints:{'0eye':{x:10.5,y:0},'1elbow':{x:-73,y:104}}
+    }
+  },storage);
+}
+
+test('Portable snapshot transfers both avatars, manual joints, expressions, keymap and voice controls only',async()=>{
+  const source=memory([
+    ['lunaria.motion',JSON.stringify({emotion:33,wideArms:true,device:'never-copy'})],
+    ['lunaria.keys',JSON.stringify(['KeyG','KeyH','KeyJ','KeyV'])],
+    ['lunaria.defaultPose','wink'],
+    ['lunaria.joints.lunaria',JSON.stringify({'0shoulder':{x:31,y:5}})],
+    ['unrelated','never-copy'],['lunaria.credentials','never-copy']
+  ]);
+  const encoded=JSON.stringify(sample(source));
+  assert.doesNotMatch(encoded,/never-copy|nodes|credentials|monitor|deviceId|permission|paired/);
+  const preset=decodePreset(encoded);
+  assert.equal(preset.profiles.lunaria.motion.emotion,33);
+  assert.equal(preset.profiles.lunaria.defaultPose,'wink');
+  assert.equal(preset.profiles.lunaria.joints['0shoulder'].x,31);
+  assert.deepEqual(preset.profiles.lunaria.shortcuts.map(b=>b.code),['KeyG','KeyH','KeyJ']);
+  assert.equal(preset.pose,'tongue');
+  assert.equal(preset.voice.mode,'vcclient');
+  const target=memory([['unrelated','unchanged'],['lunaria.presets.v1','[]']]);
+  await restorePreset(target,preset,async data=>{
+    assert.equal(target.getItem('lunaria.avatar'),'maltese');
+    assert.deepEqual(data,preset);
+  });
+  assert.equal(target.getItem('unrelated'),'unchanged');
+  assert.equal(target.getItem('lunaria.presets.v1'),'[]');
+  assert.equal(target.getItem('lunaria.defaultPose.v2.maltese'),'happy');
+  assert.deepEqual(JSON.parse(target.getItem('lunaria.keys.maltese')),preset.profiles.maltese.shortcuts);
+  assert.deepEqual(JSON.parse(target.getItem('lunaria.broadcastLayout.maltese')),preset.profiles.maltese.layout);
+  assert.equal(JSON.parse(target.getItem('lunaria.joints.maltese'))['0eye'].x,10.5);
+  assert.deepEqual(sample(target),preset);
+});
+
+test('Default portable motion controls match the actual studio range and toggle defaults',()=>{
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const motion=sample().profiles.lunaria.motion;
+  for(const id of Object.keys(motion).filter(k=>!['wardrobe','accessory','eyeCorrection','eco','wideArms'].includes(k))){
+    const field=html.match(new RegExp('<input [^>]*id="'+id+'"[^>]*>'))[0];
+    assert.equal(Number(field.match(/value="([0-9.]+)"/)[1]),motion[id],id);
+  }
+});
+
+test('Unknown versions, oversized data, unsupported controls and unsafe payloads never reach apply',async()=>{
+  const target=memory([['lunaria.avatar','lunaria']]);
+  assert.throws(()=>decodePreset('not json'));
+  assert.throws(()=>decodePreset(' '.repeat(65537)));
+  assert.throws(()=>decodePreset(JSON.stringify(sample()).replace('{"format"', '{"__proto__":{},"format"')));
+  const motion=p=>p.profiles.maltese.motion;
+  for(const invalid of [
+    p=>p.format='other',p=>p.version=2,p=>p.name=' ',p=>p.name='a'.repeat(41),
+    p=>p.avatar='../outside',p=>p.mount='webcam',p=>p.scene='url',p=>p.pose='laugh',
+    p=>p.voice.mode='remote',p=>p.voice.url='https://untrusted',p=>p.voice.monitor=true,
+    p=>p.voice.robot=1,p=>p.voice.pitch=13,p=>p.unknown='x',
+    p=>p.profiles.lunaria.url='//',p=>p.profiles.maltese.joints['0wrist']={x:0,y:0},
+    p=>p.profiles.maltese.joints['1elbow'].x=-201,
+    p=>p.profiles.maltese.joints['1elbow'].z=1,p=>p.profiles.maltese.layout.placeY=1.3,
+    p=>p.profiles.maltese.layout.placeX='0.3',p=>p.profiles.lunaria.layout.placeSize=0,
+    p=>p.profiles.maltese.shortcuts.push(p.profiles.maltese.shortcuts[0]),
+    p=>p.profiles.lunaria.shortcuts[0].pose='javascript:',
+    p=>p.profiles.lunaria.shortcuts[0].device='id',p=>p.profiles.maltese.shortcuts[0].code='Escape',
+    p=>motion(p).wideArms=1,p=>motion(p).eco=2,p=>motion(p).lipDelay=111,
+    p=>motion(p).reach=0,p=>motion(p).front=101,p=>delete motion(p).turn,
+    p=>motion(p).persistCamera=true
+  ]){
+    const data=sample();
+    invalid(data);
+    assert.throws(()=>decodePreset(JSON.stringify(data)),String(invalid));
+    let called=false;
+    await assert.rejects(restorePreset(target,data,()=>{called=true;}));
+    assert.equal(called,false);
+    assert.deepEqual([...target.data],[['lunaria.avatar','lunaria']]);
+  }
+  assert.equal(Object.prototype.persistCamera,undefined);
+});
+
+test('Quota exhaustion and model failures roll back prior slots, including keys absent on the destination',async()=>{
+  const initial=[['lunaria.motion','{}'],['lunaria.defaultPose','shy'],['lunaria.avatar','lunaria']];
+  const target=memory(initial);
+  target.setItem=(key,value)=>{
+    if(key==='lunaria.keys.maltese')throw Error('Quota');
+    target.data.set(key,value);
+  };
+  await assert.rejects(restorePreset(target,sample(),()=>assert.fail('must not switch')),/Quota/);
+  assert.deepEqual([...target.data],initial);
+  const offline=memory(initial);
+  await assert.rejects(restorePreset(offline,sample(),async()=>{throw Error('No model');}),/No model/);
+  assert.deepEqual([...offline.data],initial);
+});
+
+test('Named local save, reload and deletion stay separate from portable loading and respect active recording',async t=>{
+  const saved=memory();
+  const elements={};
+  const $=id=>elements[id]??={value:'',classList:{toggle(){}},replaceChildren(...options){this.value=options[0]?.value??'';},
+    add(o){this.value=o.value;},click(){this.onclick?.();}};
+  const globals={window:{localStorage:saved,confirm:()=>true},Option:class{constructor(name,value){this.value=value;}}};
+  for(const [k,v] of Object.entries(globals)){
+    const prev=Object.getOwnPropertyDescriptor(globalThis,k);
+    Object.defineProperty(globalThis,k,{configurable:true,value:v});
+    t.after(()=>prev?Object.defineProperty(globalThis,k,prev):delete globalThis[k]);
+  }
+  let loaded=[],recording=false;
+  setupPresets($,{capture:()=>{
+    const p=sample();
+    return {...p,profile:p.profiles.maltese};
+  },apply:p=>loaded.push(p.name),blocked:()=>recording?'녹화 중':''});
+  assert.equal($('loadPreset').disabled,true);
+  for(const name of ['A','B']){
+    $('presetName').value=name;$('savePreset').onclick();
+  }
+  $('presetList').value='A';recording=true;
+  await $('loadPreset').onclick();
+  assert.equal(loaded.length,0);
+  recording=false;
+  await $('loadPreset').onclick();
+  assert.deepEqual(loaded,['A']);
+  $('deletePreset').onclick();
+  assert.equal($('presetList').value,'B');
+  $('presetFile').files=[{size:65537,text(){assert.fail('oversized');}}];
+  await $('presetFile').onchange();assert.deepEqual(loaded,['A']);
+  $('presetFile').files=[{size:24,text:async()=>'{"version":8}'}];
+  await $('presetFile').onchange();assert.deepEqual(loaded,['A']);
+  $('presetFile').files=[{size:3000,text:async()=>JSON.stringify(sample())}];
+  await $('presetFile').onchange();assert.deepEqual(loaded,['A','말티즈 방송']);
+  assert.equal($('presetList').value,'B');
+});

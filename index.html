@@ -76,6 +76,25 @@
           <button id="restartGuide" hidden>표정 다시 맞추기</button>
         </div>
       </section>
+      <details id="presetPanel">
+        <summary>설정 저장 · 불러오기</summary>
+        <div class="preset-row">
+          <input id="presetName" maxlength="40" type="text" aria-label="설정 이름" placeholder="설정 이름" autocomplete="off">
+          <button class="sub" id="savePreset">설정 저장</button>
+        </div>
+        <div class="preset-row">
+          <select id="presetList" aria-label="저장한 설정"></select>
+          <button class="sub" id="loadPreset">불러오기</button>
+          <button class="sub" id="deletePreset">삭제</button>
+        </div>
+        <p class="hint">저장한 목록은 이 브라우저에 남아요. 다른 기기에서는 현재 설정을 JSON 파일로 옮겨 불러오세요.</p>
+        <div class="preset-row transfer">
+          <button class="sub" id="exportPreset">현재 설정 내보내기</button>
+          <button class="sub" id="importPreset">파일 불러오기</button>
+          <input id="presetFile" type="file" accept=".json,application/json" hidden>
+        </div>
+        <p class="hint" id="presetStatus" role="status"></p>
+      </details>
       <nav id="tabs" aria-label="설정 항목">
         <button aria-pressed="true" data-tab="character">아바타</button>
         <button aria-pressed="false" data-tab="motion">팔과 손</button>
@@ -240,7 +259,32 @@
       </div>
       <div id="voice" hidden>
         <section>
-          <h2><i data-icon="mic"></i>마이크와 입 모양</h2>
+          <h2><i data-icon="mic"></i>음성 입력</h2>
+          <select id="voiceMode" aria-label="음성 변조 방식">
+            <option value="local">기본 효과 · 음높이와 로봇</option>
+            <option value="vcclient">AI 음성 변조 · VCClient v3</option>
+            <option value="virtual">가상 오디오 · 변조된 소리 받기</option>
+          </select>
+          <div id="vcHelp" hidden>
+            <p class="hint">마이크 소리를 이 기기의 VCClient로 보내 변조해요. 사용할 음성 모델을 VCClient에서 먼저 선택하세요.</p>
+            <details>
+              <summary>VCClient v3 연결 방법</summary>
+              <ol class="hint">
+                <li><a href="https://github.com/w-okada/voice-changer/blob/v.3/README_ko.md" target="_blank" rel="noopener noreferrer">w-okada의 설치 안내</a>를 따라 서버를 준비하세요. 방송에 쓸 수 있는 모델인지 확인하세요.</li>
+                <li>서버 실행 파일에 아래 옵션을 붙여 실행하세요. 현재 스튜디오 주소만 허용하세요.<code id="vcArgs"></code></li>
+                <li>이 기기의 <a href="http://localhost:18888/" target="_blank" rel="noopener noreferrer">VCClient 설정</a>에서 모델을 선택하고 입출력을 네트워크로 맞추세요. 원음 통과와 별도 모니터를 끄세요.</li>
+                <li>서버는 켜 두고 설정 탭을 닫으세요. 아래에서 서버를 확인하고 마이크를 연결하세요.</li>
+              </ol>
+              <p class="hint">직접 연결이 차단되면 가상 오디오를 선택하세요. <a href="https://github.com/w-okada/voice-changer/blob/v.3/LICENSE" target="_blank" rel="noopener noreferrer">VCClient 라이선스</a></p>
+            </details>
+            <button id="vcCheck" class="sub">서버 확인</button>
+            <p id="vcInfo" class="hint" role="status"></p>
+          </div>
+          <p id="virtualHelp" class="hint" hidden>VCClient의 출력을 가상 오디오 장치로 보내세요. 아래에서 같은 장치의 입력을 선택하고 방송 전에 변조된 소리인지 확인하세요. 실제 마이크를 고르면 원음이 나와요.</p>
+          <div class="audio-devices">
+            <select id="micDevice" aria-label="입력 장치"><option value="">기본 마이크</option></select>
+            <button id="findMics" class="sub" title="입력 장치 목록을 위해 마이크 권한을 요청할 수 있어요.">장치 찾기</button>
+          </div>
           <div class="slider"><label for="lipDelay">입 모양 지연</label><output for="lipDelay"></output>
             <input type="range" id="lipDelay" value="0" min="0" max="240" step="10"></div>
           <button class="sub" id="micToggle">마이크 연결</button>
@@ -248,6 +292,7 @@
           <p class="hint" id="audioStatus" role="status">마이크를 연결하면 말소리에 맞춰 입이 움직여요. 음성은 이 기기에서 처리돼요.</p>
         </section>
         <section>
+          <div id="localEffects">
           <h2>목소리</h2>
           <div class="chips" id="voices">
             <button data-voice="0" aria-pressed="true">원음</button>
@@ -257,9 +302,11 @@
           </div>
           <div class="slider"><label for="pitch">음높이</label><output for="pitch">0 반음</output>
             <input type="range" id="pitch" min="-12" max="12" step="1" value="0"></div>
+          </div>
+          <h2>소리 출력</h2>
           <label class="option"><input id="monitor" type="checkbox" disabled>변조된 목소리 듣기</label>
           <select aria-label="출력 장치" id="sink" hidden><option value="">기본 출력 장치</option></select>
-          <p class="hint">울림을 막으려면 이어폰을 착용하세요. 듣기를 꺼도 녹화에는 변조된 목소리가 들어가요.</p>
+          <p class="hint" id="monitorHint">울림을 막으려면 이어폰을 착용하세요. 듣기를 꺼도 녹화에는 변조된 목소리가 들어가요.</p>
         </section>
       </div>
     </div>

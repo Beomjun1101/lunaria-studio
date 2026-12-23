@@ -156,6 +156,7 @@ test('Live2D uses both intermediate eye states, jaw and portrait coordinates on 
   for(const [u,v] of [[0,0],[574.5,567],[1378,1142]]){
     const q=frame.head(u,v);
     assert.ok(Math.abs(q.x-u-6)<.001);
+    assert.ok(Math.abs(frame.head(u,v,false).x-u-4)<.001);
     assert.ok(Math.abs(q.y-v-3-(v===1142?6:0))<.001);
   }
   assert.throws(()=>bindLunaria({...core,mesh:()=>null}),/메시/);
