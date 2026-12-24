@@ -1,3 +1,5 @@
+import {headroom} from './proportions.js';
+
 // Only the production studio may connect. A saved opt-in permits a single
 // readiness probe. Opening the avatar still requires a click.
 const endpoint='http://127.0.0.1:18765/overlay/';
@@ -64,7 +66,7 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
   const aspect=clamp((screen?.availWidth||width)/(screen?.availHeight||height),.1,10);
   const half=1350*scale/aspect;
   const left=Math.max(0,center-half),right=Math.min(1,center+half);
-  const top=Math.max(0,waist-1790*scale),bottom=Math.min(1,waist);
+  const top=Math.max(0,waist-(1790+headroom(settings))*scale),bottom=Math.min(1,waist);
   const w=right-left,h=bottom-top;
   const layout={x:left,y:top,w,h,aspect};
   // The PNG resolution is independent of physical window size. Keep both

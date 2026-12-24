@@ -74,6 +74,12 @@ section+section{border-top:1px solid var(--rule)}
 #guideTitle{display:block;font-size:16px;margin-top:6px;word-break:keep-all}
 #guideHint{font-size:13px;color:#d5d3e2;line-height:1.5;word-break:keep-all;margin:6px 0 9px}
 #guideProgress{width:100%;height:6px;display:block;accent-color:#b9a8ff}
+#tonguePanel{border-top:1px solid var(--rule);padding:12px 0 2px;margin-top:14px}
+#tonguePanel .row{justify-content:space-between;min-height:29px}
+#tonguePanel label{display:flex;align-items:center;font-size:13px;cursor:pointer}
+#tonguePanel .hint{margin:5px 0;color:#c6c4da}
+#tongueProgress{width:100%;height:6px;accent-color:#8ce3d4;display:block;margin-top:9px}
+#fitTongue{padding:7px 10px;border-radius:8px;background:#302946;color:#d8cdff;font-size:12px}
 #calibrate,#restartGuide{width:100%;gap:7px;border-radius:9px;color:#d6ccfb;border:1px solid #ffffff22;margin-top:12px;min-height:36px;font-size:13px}
 #calibrate svg{width:16px}
 #cameraMount{display:grid;grid-template-columns:1fr 1.42fr;gap:3px;padding:3px;margin-top:13px;background:#0e0f19;border:1px solid #ffffff12;border-radius:11px}
@@ -330,9 +336,30 @@ body.game-clean aside,body.game-clean #stage>:not(#avatar,#gameVideo){display:no
   #quickOnly svg{display:block}
   #sizeShortcut svg{display:none}
 }
-#resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
+#resetLayout,#resetShape{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
+#shapeCount{float:right;font-size:12px;color:var(--secondary)}
+#shapeEditor h3{font-size:13px;color:#cec3fc;border-top:1px solid var(--rule);margin:19px 0 13px;padding-top:14px}
+#shapeEditor h3:first-of-type{border:0;padding:0}
+#shapeEditor .slider+.slider{margin-top:11px}
+#shapeEditor .slider:has(input[data-edited=true]) output{color:#8be4d4}
+#shapeEditor .hint{margin-bottom:0}
 
 #extraPoses{row-gap:16px}
+#faceMix{padding:13px 0;border-block:1px solid var(--rule)}
+#faceMix summary{font-weight:650}
+#mixBadge{float:right;color:var(--secondary);font-weight:450;font-size:12px}
+#faceMix[data-active=true] #mixBadge{color:#84e7d2}
+.mix-grid{display:grid;grid-template-columns:minmax(0,1fr) minmax(124px,1.17fr);align-items:center;gap:16px}
+#mixPreview{display:block;width:100%;aspect-ratio:1;border-radius:16px;background:linear-gradient(145deg,#66618c,#34344f)}
+.mix-controls label{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#e4e3f2}
+.mix-controls output{font-size:12px;color:#c5b9ff;font-variant-numeric:tabular-nums}
+.mix-controls input[type=range]{display:block;margin:1px 0 7px}
+.mix-controls input[type=range]:last-child{margin-bottom:0}
+.mix-actions{display:grid;grid-template-columns:2fr 3fr;gap:8px}
+.mix-actions button{min-height:36px;font-size:13px;border-radius:10px;background:#292b40;color:#ecedfa}
+#mixApply{color:#1e1736;background:#bbaaff;font-weight:700}
+#faceMix .hint{margin:10px 0 0}
+#faceMix #mixMessage{margin:13px 0 9px;color:#d1c7ff}
 .look-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .look-grid label{font-size:12px;color:#cec7f4}
 .look-grid select{margin-top:6px;padding:4px 8px;min-height:35px}

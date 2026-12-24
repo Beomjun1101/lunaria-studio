@@ -76,6 +76,10 @@ const turn=()=>new Promise(resolve=>setTimeout(resolve,0));
 self.onmessage=async ({data})=>{
   const {frame,time,type}=data;
   try{
+    if(type==='tongue'){
+      detector?.setTongueEnabled?.(data.enabled===true);
+      return;
+    }
     if(type==='mount'||type==='load'){
       mount=data.mount==='lap'?'lap':'front';
       if(type==='mount'){

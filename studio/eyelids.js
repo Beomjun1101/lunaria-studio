@@ -107,11 +107,20 @@ export class Eyelids {
     // blendshapes have cross-talk. A partial, fast wink needs *both* the
     // muscle signal and some actual movement on that side.
     const asymmetry=Math.abs(closedL-closedR);
-    if(l&&r&&asymmetry>.25&&Math.abs(scores?.yaw??0)<.75){
-      if(closedL>.34&&leftScore>.65&&closedR<.14&&rightScore<.25)
-        closedL=Math.max(closedL,clamp((leftScore-.47)/.28));
-      if(closedR>.34&&rightScore>.65&&closedL<.14&&leftScore<.25)
-        closedR=Math.max(closedR,clamp((rightScore-.47)/.28));
+    if(l&&r&&asymmetry>.25&&Math.abs(scores?.yaw??0)<.98){
+      const gapL=l.gap/(this.left.open??.29),gapR=r.gap/(this.right.open??.29);
+      // A side turn can lift both blink scores. Require an actual open
+      // contour opposite the wink before discarding that side's score.
+      const wink=(gap,other,score,opposite)=>gap<.73&&other>.78&&other-gap>.18&&
+        score>.60&&score-opposite>.19;
+      if(wink(gapL,gapR,leftScore,rightScore))return {
+        closedL:Math.max(closedL,clamp((leftScore-.47)/.28)),
+        closedR:Math.min(closedR,clamp((.91-gapR)/.71))
+      };
+      if(wink(gapR,gapL,rightScore,leftScore))return {
+        closedL:Math.min(closedL,clamp((.91-gapL)/.71)),
+        closedR:Math.max(closedR,clamp((rightScore-.47)/.28))
+      };
     }
     if(l&&r&&asymmetry<.62&&Math.min(leftScore,rightScore)>.32&&Math.abs(scores.yaw??0)<.95){
       const strength=clamp((Math.min(leftScore,rightScore)-.32)/.30);

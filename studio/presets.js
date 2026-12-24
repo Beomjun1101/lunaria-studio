@@ -1,4 +1,4 @@
-import {savedBindings,validBindings} from './shortcuts.js';
+import {savedBindings,validBindings,mixIds} from './shortcuts.js';
 
 // A portable snapshot contains only operator-selected controls. Never dump
 // browser storage, media tracks, device IDs, model URLs or tracked positions.
@@ -6,6 +6,10 @@ const format='lunaria-studio',version=1,library='lunaria.presets.v1',maxBytes=64
 const avatars=['lunaria','maltese'];
 const poses=['natural','happy','wink','surprise','shy','sleepy','pout','curious','flustered','sad','tongue'];
 const targets=new Set([...poses,'laugh','wave']);
+const malteseTargets=new Set([...targets,...mixIds()]);
+const commands=id=>id==='maltese'?malteseTargets:targets;
+const shapeRange={headSize:20,faceWidth:10,faceHeight:10,eyeSize:10,eyeGap:10,mouthSize:20,
+  shoulderWidth:20,bodyWidth:20,bodyHeight:20};
 const defaults={
   emotion:80,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
   earrings:75,hairpin:65,damping:48,breath:60,reach:70,lipDelay:0,
@@ -20,6 +24,7 @@ const validName=name=>typeof name==='string'&&name.trim()===name&&name.length>=1
 function validMotion(key,value){
   if(key==='wideArms')return typeof value==='boolean';
   if(!Number.isInteger(value))return false;
+  if(Object.hasOwn(shapeRange,key))return Math.abs(value-100)<=shapeRange[key];
   if(key==='lipDelay')return within(value,0,240)&&value%10===0;
   if(key==='accessory'||key==='wardrobe')return within(value,0,2);
   if(key==='eco'||key==='eyeCorrection')return within(value,0,1);
@@ -34,10 +39,11 @@ function validLayout(layout){
   return exact(layout,...Object.keys(baseLayout))&&within(layout.placeSize,.35,2.5)&&
     within(layout.placeX,0,1)&&within(layout.placeY,0,1.2);
 }
-function validProfile(p){
+function validProfile(p,id){
   return exact(p,'motion','layout','defaultPose','shortcuts','joints')&&
     poses.includes(p.defaultPose)&&validLayout(p.layout)&&validOffsets(p.joints)&&
-    validBindings(p.shortcuts,targets)&&exact(p.motion,...Object.keys(defaults))&&
+    validBindings(p.shortcuts,commands(id))&&
+    (exact(p.motion,...Object.keys(defaults))||exact(p.motion,...Object.keys(defaults),...Object.keys(shapeRange)))&&
     Object.entries(p.motion).every(([key,value])=>validMotion(key,value));
 }
 function validVoice(v){
@@ -56,11 +62,14 @@ export function validScene(scene){
      ['cover','contain'].includes(scene.fit));
 }
 function validate(p){
-  if(!exact(p,'format','version','name','avatar','pose','mount','scene','attention','closeup','voice','profiles')||
+  const mix=p?.mix;
+  if(!exact(p,'format','version','name','avatar','pose','mount','scene','attention','closeup','voice','profiles',...(mix===undefined?[]:['mix']))||
+    (mix!==undefined&&(p.avatar!=='maltese'||!exact(mix,'closedL','closedR','puff','tongue')||
+      !Object.values(mix).every(v=>within(v,0,1))))||
     p.format!==format||p.version!==version||!validName(p.name)||!avatars.includes(p.avatar)||
     !poses.includes(p.pose)||!['front','lap'].includes(p.mount)||typeof p.attention!=='boolean'||
     !validScene(p.scene)||typeof p.closeup!=='boolean'||
-    !validVoice(p.voice)||!exact(p.profiles,...avatars)||!avatars.every(id=>validProfile(p.profiles[id])))
+    !validVoice(p.voice)||!exact(p.profiles,...avatars)||!avatars.every(id=>validProfile(p.profiles[id],id)))
     throw Error('Invalid preset');
   return p;
 }
@@ -88,18 +97,20 @@ function savedProfile(storage,id){
   };
   const motion={...defaults},stored=get('motion');
   for(const key of Object.keys(defaults))if(validMotion(key,stored?.[key]))motion[key]=stored[key];
+  for(const key of Object.keys(shapeRange))motion[key]=validMotion(key,stored?.[key])?stored[key]:100;
   const layout=get('layout'),defaultPose=get('defaultPose'),joints=get('joints');
   const shortcuts=savedBindings(get('shortcuts'));
   return {motion,layout:validLayout(layout)?layout:baseLayout,
     defaultPose:poses.includes(defaultPose)?defaultPose:'happy',
-    shortcuts:validBindings(shortcuts,targets)?shortcuts:savedBindings(null),
+    shortcuts:validBindings(shortcuts,commands(id))?shortcuts:savedBindings(null),
     joints:validOffsets(joints)?joints:{}};
 }
 export function capturePreset(name,state,storage){
   const {avatar,pose,mount,scene,attention,closeup,voice,profile}=state;
   const profiles=Object.fromEntries(avatars.map(id=>[id,id===avatar?profile:savedProfile(storage,id)]));
   // Keep saved objects independent of the live controls and their defaults.
-  const preset=validate({format,version,name,avatar,pose,mount,scene,attention,closeup,voice,profiles});
+  const preset=validate({format,version,name,avatar,pose,mount,scene,attention,closeup,voice,profiles,
+    ...(state.mix===undefined?{}:{mix:state.mix})});
   return JSON.parse(JSON.stringify(preset));
 }
 

@@ -85,6 +85,14 @@
           <button id="calibrate" hidden><i data-icon="focus"></i>정면 맞추기</button>
           <button id="restartGuide" hidden>표정 다시 맞추기</button>
         </div>
+        <div id="tonguePanel" hidden>
+          <div class="row">
+            <label><input id="autoTongue" type="checkbox" checked autocomplete="off">웹캠 메롱 인식</label>
+            <button id="fitTongue" type="button" hidden>메롱 맞추기</button>
+          </div>
+          <p id="tongueHint" class="hint" role="status">입 주변만 이 기기에서 분석해요. 영상은 저장하지 않아요.</p>
+          <progress id="tongueProgress" max="1" value="0" aria-label="혀 동작 측정 진행률" hidden></progress>
+        </div>
         <div id="faceLibrary" hidden>
           <div class="row"><button id="saveFace" class="sub">보정 저장</button><button id="loadFace" class="sub">보정 불러오기</button></div>
           <p class="hint" id="faceNote" role="status"></p>
@@ -171,6 +179,28 @@
             <button data-pose="sad" aria-pressed="false"><canvas></canvas>슬픔</button>
           </div>
         </details>
+        <details id="faceMix" hidden>
+          <summary>표정 조합 <span id="mixBadge">미리보기</span></summary>
+          <div class="mix-grid">
+            <canvas id="mixPreview" width="200" height="200" aria-label="말티즈 표정 조합 미리보기"></canvas>
+            <div class="mix-controls">
+              <label for="mixLeft">왼눈 윙크 <output for="mixLeft">0%</output></label>
+              <input data-mix type="range" id="mixLeft" min="0" max="100" value="0" autocomplete="off">
+              <label for="mixRight">오른눈 윙크 <output for="mixRight">0%</output></label>
+              <input data-mix type="range" id="mixRight" min="0" max="100" value="0" autocomplete="off">
+              <label for="mixPuff">볼 빵빵 <output for="mixPuff">0%</output></label>
+              <input data-mix type="range" id="mixPuff" min="0" max="100" value="0" autocomplete="off">
+              <label for="mixTongue">혀 내밀기 <output for="mixTongue">0%</output></label>
+              <input data-mix type="range" id="mixTongue" min="0" max="100" value="0" autocomplete="off">
+            </div>
+          </div>
+          <p class="hint" id="mixMessage" role="status">조합을 적용하기 전까지는 미리보기에만 보여요.</p>
+          <div class="mix-actions">
+            <button type="button" id="mixClear">조합 해제</button>
+            <button type="button" id="mixApply">조합 적용</button>
+          </div>
+          <p class="hint">웹캠 표정에 원하는 동작을 더해요. 다른 표정을 선택하면 조합이 풀려요. 혀를 내밀어도 반응이 약하면 웹캠에서 ‘메롱 맞추기’를 눌러 주세요.</p>
+        </details>
         <div id="shortcuts" aria-label="등록된 단축키"></div>
         <p class="hint" id="shortcutStatus" role="status"></p>
         <details id="keyEditor">
@@ -184,6 +214,7 @@
             <button id="resetShortcuts" type="button">기본 키 복원</button>
           </div>
           <p class="hint">‘유지’는 다음 표정을 고를 때까지 적용돼요. 웃기와 인사는 키를 누르는 동안만 동작해요.</p>
+          <p class="hint" id="mixKeyHelp" hidden>‘조합’ 키를 여러 개 누르면 효과가 겹쳐요. 손을 떼면 해당 효과만 풀려요.</p>
           <p class="hint">이미 쓰는 키를 고르면 두 키가 바뀌어요. 설정은 아바타별로 저장돼요.</p>
         </details>
       </section>
@@ -200,6 +231,37 @@
           <input data-layout type="range" id="placeY" value="100" min="0" max="120" step="0.1"></div>
         <label class="option"><input id="eco" type="checkbox">저사양 모드 · 화면 해상도 낮추기</label>
         <p class="hint">화면을 드래그해 위치를 옮기세요. 크기는 ‘크기’ 슬라이더로만 조절할 수 있어요. 배치는 자동 저장돼요.</p>
+      </section>
+      <section id="proportions">
+        <div class="expression-title">
+          <h2><i data-icon="avatar"></i>얼굴·몸 비율</h2>
+          <button id="resetShape" type="button">비율 초기화</button>
+        </div>
+        <details id="shapeEditor">
+          <summary>비율 조절 <span id="shapeCount">기본값</span></summary>
+          <h3>머리와 얼굴</h3>
+          <div class="slider"><label for="headSize">머리 크기</label><output for="headSize">100%</output>
+            <input type="range" id="headSize" data-shape min="80" max="120" value="100" step="1"></div>
+          <div class="slider"><label for="faceWidth">얼굴 폭</label><output for="faceWidth">100%</output>
+            <input type="range" id="faceWidth" data-shape min="90" max="110" value="100" step="1"></div>
+          <div class="slider"><label for="faceHeight">얼굴 길이</label><output for="faceHeight">100%</output>
+            <input type="range" id="faceHeight" data-shape min="90" max="110" value="100" step="1"></div>
+          <h3>눈과 입</h3>
+          <div class="slider"><label for="eyeSize">눈 크기</label><output for="eyeSize">100%</output>
+            <input type="range" id="eyeSize" data-shape min="90" max="110" value="100" step="1"></div>
+          <div class="slider"><label for="eyeGap">눈 사이 간격</label><output for="eyeGap">100%</output>
+            <input type="range" id="eyeGap" data-shape min="90" max="110" value="100" step="1"></div>
+          <div class="slider"><label for="mouthSize">입 크기</label><output for="mouthSize">100%</output>
+            <input type="range" id="mouthSize" data-shape min="80" max="120" value="100" step="1"></div>
+          <h3>상체</h3>
+          <div class="slider"><label for="shoulderWidth">어깨 폭</label><output for="shoulderWidth">100%</output>
+            <input type="range" id="shoulderWidth" data-shape min="80" max="120" value="100" step="1"></div>
+          <div class="slider"><label for="bodyWidth">몸통 폭</label><output for="bodyWidth">100%</output>
+            <input type="range" id="bodyWidth" data-shape min="80" max="120" value="100" step="1"></div>
+          <div class="slider"><label for="bodyHeight">상체 길이</label><output for="bodyHeight">100%</output>
+            <input type="range" id="bodyHeight" data-shape min="80" max="120" value="100" step="1"></div>
+          <p class="hint">100%가 원래 비율이에요. 선택한 아바타에만 저장돼요. 전체 크기와 위치는 방송 배치에서 조절하세요.</p>
+        </details>
       </section>
       <section id="looks">
         <h2>의상과 장신구</h2>

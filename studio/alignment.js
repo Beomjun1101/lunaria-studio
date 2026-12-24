@@ -1,5 +1,6 @@
 import {avatarFor} from './avatars.js';
 import {projection} from './render.js';
+import {fitRig} from './proportions.js';
 import {clamp,eyes as anchors} from './physics.js';
 import {drawNodeView} from './node-view.js';
 
@@ -21,7 +22,9 @@ export function jointFrame(nodes,rig,width,height){
   const mirror=p=>({x:left+(1-p.x)*w,y:top+p.y*h});
   const center=mirror(nodes.reference);
   const eyeMap=rig.profile?.eyes??anchors;
-  const head=rig.trackedHead??((x,y)=>rig.head(x,y));
+  const fit=fitRig(rig);
+  const arms=fit?.arms??rig.arms;
+  const head=rig.trackedHead??(fit?(x,y)=>fit.marker(rig.head.bind(rig),x,y):(x,y)=>rig.head(x,y));
   const eyes=[head(eyeMap.left,eyeMap.y),head(eyeMap.right,eyeMap.y)];
   const pivot=mean(...eyes);
   const a=nodes.arms?.[0]?.shoulder,b=nodes.arms?.[1]?.shoulder;
@@ -33,15 +36,15 @@ export function jointFrame(nodes,rig,width,height){
   const shoulders=!nodes.eyes?.length&&a&&b&&a.x-b.x>.055&&
     [a.x,a.y,b.x,b.y].every(Number.isFinite);
   const origin=shoulders?mirror(mean(a,b)):center;
-  const anchor=shoulders?mean(rig.arms[0].shoulder,rig.arms[1].shoulder):pivot;
-  const span=rig.arms[1].shoulder.x-rig.arms[0].shoulder.x;
+  const anchor=shoulders?mean(arms[0].shoulder,arms[1].shoulder):pivot;
+  const span=arms[1].shoulder.x-arms[0].shoulder.x;
   const scale=shoulders?(a.x-b.x)*w/Math.max(1,span):
     clamp(bodyScale,faceScale*.84,faceScale*1.22)*.66+faceScale*.34;
   const x=origin.x-anchor.x*scale,y=origin.y-anchor.y*scale;
   const project=p=>({x:x+p.x*scale,y:y+p.y*scale});
   const source={},target={};
   for(let i=0;i<2;i++){
-    const arm=rig.arms[i],camera=nodes.arms?.[i],hand=nodes.hands?.[i];
+    const arm=arms[i],camera=nodes.arms?.[i],hand=nodes.hands?.[i];
     const mark=(id,p,q)=>{
       if(!p||!q||![p.x,p.y,q.x,q.y].every(Number.isFinite))return;
       source[i+id]=mirror(p);

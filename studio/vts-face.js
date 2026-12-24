@@ -23,6 +23,8 @@ export function vtsPose(frame={}){
     if(has(brow)||has('Brows'))pose['brow'+side[0]]=clamp((has(brow)?frame[brow]:frame.Brows)*2-1,-1,1);
   }
   if(has('MouthOpen'))pose.jaw=clamp(frame.MouthOpen);
+  if(has('TongueOut'))pose.tongue=clamp(frame.TongueOut);
+  if(has('CheekPuff'))pose.puff=clamp(frame.CheekPuff);
   if(has('MouthSmile')){
     const smile=frame.MouthSmile*2-1;
     pose.smile=clamp(smile);

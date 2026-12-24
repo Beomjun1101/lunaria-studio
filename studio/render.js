@@ -5,6 +5,7 @@ import {loadLunaria,bindLunaria} from './lunaria.js';
 import {makeFace} from './face.js';
 import {RenderBudget} from './clock.js';
 import {handSprites} from './hands.js';
+import {proportions,fitRig,fitLayers,headroom} from './proportions.js';
 
 export const paths = {
   head:'sapphire/head-base', torso:'sapphire/torso-base', hairBack:'sapphire/hair-back',
@@ -312,17 +313,25 @@ function canvasRenderer(canvas,parts) {
 // inversion and broadcast rendering must use the same crop as the preview.
 export function projection(w,h,view,settings){
   const zoom=view.zoom??1;
+  const extra=headroom(settings);
+  // Allow room for wider ears, hair or sleeves at a corner. Keep the
+  // existing stage anchor until the enlarged silhouette reaches the edge.
+  const shape=proportions(settings);
+  const dog=settings.avatar===1;
+  const radius=settings.wideArms?1250:shape?
+    Math.max(552,(dog?460:520)*shape.width,(dog?502:535)*Math.max(shape.shoulders,shape.bodyWidth)):552;
+  const eyeSpan=700*Math.max(1,shape?.width??1);
   // At extreme zoom a narrow window may be smaller than the face itself.
   // Reserve the horizontal range of the eyes and the vertical range from
   // the crown through the mouth, including a little room for head motion.
-  const fit=base=>Math.min(base*zoom,w/700,h/670);
+  const fit=base=>Math.min(base*zoom,w/eyeSpan,h/(670+extra));
   function constrain(x,y,scale){
-    const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
+    const half=Math.min(w/2,scale*radius);
     const center=clamp(x+552*scale,half,w-half);
     // Never expose the cut edge of the bodice. Once the portrait fills
     // the canvas vertically, pan within the headroom of a close-up.
     const waist=h-1440*scale;
-    const headroom=clamp(-waist,0,60*scale);
+    const headroom=clamp(-waist,0,(60+extra)*scale);
     return {
       x:center-552*scale,
       y:clamp(y,Math.max(waist,headroom),h-610*scale),
@@ -334,7 +343,7 @@ export function projection(w,h,view,settings){
   // Wide-arm mode still needs the full span of both hands.
   const portrait=view.desktop&&!Number.isFinite(settings.placeSize);
   if(portrait&&!settings.wideArms){
-    const scale=Math.min(w/942,h/1320);
+    const scale=Math.min(w/(942+2*(radius-552)),h/(1320+extra));
     return {x:w*.5-552*scale,y:h-1200*scale,scale};
   }
   if(view.broadcast || view.desktop){
@@ -344,11 +353,11 @@ export function projection(w,h,view,settings){
       // stage height. Toggling the sidebar changes the available width,
       // not the selected scale. Move the anchor inward to fit the arms
       // before limiting a span too wide even for a centred portrait.
-      const span=settings.wideArms?2500:700;
-      const scale=Math.min(height/1440*clamp(settings.placeSize,.35,2.5),w/span,h/1440);
-      const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
+      const span=settings.wideArms?2500:eyeSpan;
+      const scale=Math.min(height/1440*clamp(settings.placeSize,.35,2.5),w/span,h/(1440+extra));
+      const half=Math.min(w/2,scale*radius);
       const anchor=clamp(w*(settings.placeX??.922),half,w-half);
-      const bottom=clamp(h*(settings.placeY??1),1440*scale,h+830*scale);
+      const bottom=clamp(h*(settings.placeY??1),(1440+extra)*scale,h+830*scale);
       return {x:anchor-552*scale,y:bottom-1440*scale,scale};
     }
     // The native window is already placed and sized by the OS. The OBS
@@ -364,7 +373,7 @@ export function projection(w,h,view,settings){
       ((settings.position??7)-7)*.01*Math.min(height,scale*1440);
     return constrain(x,y,scale);
   }
-  const scale=fit(Math.min(w/(settings.wideArms?2500:1086),h/1525));
+  const scale=fit(Math.min(w/(settings.wideArms?2500:1086+2*(radius-552)),h/(1525+extra)));
   const x=w*.5-scale*552+(view.x??0)*w;
   const y=h-scale*1440+Math.max(0,scale*1525-h)*.925+(view.y??0)*h+
     (settings.position??7)/100*(settings.wideArms?Math.min(h,scale*1525):h);
@@ -388,7 +397,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   }
   // The ivory bodice ends at the cap sleeves. The rig supplies both
   // arm segments, so the silhouette remains clear during a high wave.
-  let face;
+  let face,previewFace;
   function prepareFace(){
     face=makeFace(parts);
     parts.face=face.canvas;
@@ -466,16 +475,16 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   }
   // Render the same solved pose on a dedicated display surface. No studio
   // preview, user-selected background, game, or camera is copied here.
-  let shared,sharedHead,sharedRig;
+  let shared,sharedHead,sharedRig,sharedFit,sharedShape;
   function releaseShared(){
     if(shared)dropGPU(shared.canvas);
-    shared=sharedHead=sharedRig=null;
+    shared=sharedHead=sharedRig=sharedFit=sharedShape=null;
   }
   function renderShared(rig,target,layout){
     if(lost||disposed||rig!==sharedRig||!sharedHead)throw Error('No avatar frame');
     if(shared&&target!==shared.canvas)throw Error('Unexpected share target');
     shared??={canvas:target,...renderer(target,parts)};
-    const scale=Math.min(target.width/2600,target.height/1570);
+    const scale=Math.min(target.width/2600,target.height/(1570+headroom(rig.settings)));
     const centered={x:target.width/2-552*scale,y:target.height-1440*scale,scale};
     paint(target,layout?{broadcast:true}:{viewport:centered},rig,sharedHead,shared.begin,shared.draw);
   }
@@ -545,16 +554,25 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     const pending=connect(active?'maltese':'lunaria');
     if(staged)await pending;
   }
-  function thumbnail(target,style) {
-    if(active)return dog.thumbnail(target,style);
+  function thumbnail(target,style,settings) {
+    const shape=proportions(settings);
+    if(active)return dog.thumbnail(target,style,shape);
     target.width = 200;
     target.height = 200;
     const ctx = target.getContext('2d');
+    if(shape){
+      const aspect=shape.width/shape.height;
+      ctx.translate(100,100);
+      ctx.scale(Math.min(aspect,1),Math.min(1/aspect,1));
+      ctx.translate(-100,-100);
+    }
     ctx.scale(.215,.215);
     ctx.translate(-233,-194);
     ctx.drawImage(parts.hairBack,-355,-90,2100,2800);
     ctx.drawImage(parts.head,0,0);
-    ctx.drawImage(face.paint(express(rest,style)),380,490);
+    // Keep the live texture intact while regenerating the gallery.
+    previewFace??=makeFace(parts);
+    ctx.drawImage(previewFace.paint(express(rest,style),false,shape),380,490);
     ctx.drawImage(parts.earL,373,820,90,195);
     ctx.drawImage(parts.earR,932,820,90,195);
   }
@@ -573,11 +591,13 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     const head=frame?.head??rig.head.bind(rig);
     // The eyes, brows, lips and tracking markers sit on the skull.
     // Only the illustrated head layer should inherit the fringe motion.
-    rig.trackedHead=(u,v)=>head(u,v,false);
+    const shape=sharedShape=proportions(rig.settings);
+    const fit=sharedFit=fitRig(rig,shape);
+    rig.trackedHead=fit?(u,v)=>fit.marker(head,u,v):(u,v)=>head(u,v,false);
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
-    if(active)dog.paint(pose,rig);
-    else face.paint(pose,!!budget&&!budget.gpu);
+    if(active)dog.paint(pose,rig,undefined,shape);
+    else face.paint(pose,!!budget&&!budget.gpu,shape);
     sharedHead=head;
     sharedRig=rig;
     // Both windows share a single face paint and Cubism update. The
@@ -590,6 +610,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     }
   }
   function paint(canvas,view,rig,head,begin,draw){
+    draw=fitLayers(draw,sharedFit);
     const w = canvas.width, h = canvas.height;
     const {x,y,scale}=view.viewport??projection(w,h,view,rig.settings);
     const crop=!!view.viewport||((view.broadcast||view.desktop)&&Number.isFinite(rig.settings.placeSize));
@@ -603,7 +624,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       });
     };
 
-    if(active)drawMaltese(draw,rig,head,false);
+    if(active)drawMaltese(draw,rig,head,false,null,sharedShape);
     else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
@@ -632,11 +653,12 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       else if(opacity>0)arm.draw((key,cols,rows,project,alpha=1)=>
         costume(key,cols,rows,project,alpha*Math.sqrt(opacity)));
     }
-    for (const arm of rig.arms){
+    const arms=sharedFit?.arms??rig.arms;
+    for (const arm of arms){
       arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw));
+    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw),sharedShape);
     else {
       draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
       garment(rig,draw);
@@ -645,7 +667,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
         draw(i?'lockR':'lockL',7,36,(u,v)=>rig.lock(i,u,v));
       }
       draw('head',44,40,(u,v)=>head(u*1378,v*1142));
-      draw('face',32,26,(u,v)=>rig.trackedHead(380+u*644,490+v*544));
+      draw('face',32,26,(u,v)=>head(380+u*644,490+v*544,false));
       let previousEnd;
       for (let i=0;i<2&&rig.settings.accessory!==0;i++) {
         const point = rig.pins[i];
@@ -664,8 +686,8 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
         draw(i?'earR':'earL',4,22,(u,v)=>rig.earring(i,u,v));
       }
     }
-    const [left,right]=rig.arms;
-    if(rig.nearest===left){drawArm(right,false);drawArm(left,false);}
+    const [left,right]=arms;
+    if(rig.nearest===rig.arms[0]){drawArm(right,false);drawArm(left,false);}
     else {drawArm(left,false);drawArm(right,false);}
   }
   function activate(){

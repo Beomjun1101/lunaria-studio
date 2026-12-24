@@ -56,6 +56,7 @@ export function driveParameters(model,rig,lunaria=false){
   put('ParamMouthForm',smile-frown-.45*round);
   put('ParamMouthRound',round,'unit');
   put('ParamTongueOut',finite(p.tongue),'unit');
+  put('ParamCheekPuff',finite(p.puff),'unit');
   put('ParamBreath',.5+finite(rig.breath)/14.6,'unit',clamp((rig.settings?.breath??60)/60,0,1));
   const sway=(rig.settings?.sway??60)/60;
   put('ParamHairExtension',angleOf(rig.extension)*sway*2);

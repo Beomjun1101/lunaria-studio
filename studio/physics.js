@@ -125,6 +125,32 @@ class Fade {
   }
 }
 
+const details=['closedL','closedR','puff','tongue'];
+const strength=x=>Number.isFinite(x)?clamp(x):0;
+
+// These controls add to a live expression without inheriting a whole
+// preset's tilt, gaze, brows or eyelids. The face preview uses the same mix.
+function combineFace(result,amount){
+  for(const k of ['closedL','closedR']){
+    result[k]=lerp(result[k],1,amount[k]);
+  }
+  const puff=Math.max(strength(result.puff),amount.puff);
+  const tongue=Math.max(strength(result.tongue),amount.tongue);
+  if(puff){
+    result.puff=puff;
+    // Seal a relaxed mouth, but retain intentional open vowels.
+    const seal=puff*(1-tongue)*(1-ease((result.jaw-.14)/.31));
+    result.jaw*=1-seal;
+    result.round=lerp(result.round,.35,seal);
+  }
+  if(tongue){
+    result.tongue=tongue;
+    result.jaw=lerp(result.jaw,.12,tongue);
+    result.round*=1-tongue;
+  }
+  return result;
+}
+
 // Ease only the preset weights. Re-evaluate every preset on the current
 // camera pose so a transition never holds back a blink or syllable.
 export class ExpressionMixer {
@@ -132,6 +158,29 @@ export class ExpressionMixer {
     style,fade:new Fade(.46),brow:new Fade(.46),lip:new Fade(.46)
   }));
   tongueFade=new Fade(.30);
+  accents=Object.fromEntries(details.map(k=>[k,{x:0,v:0}]));
+  preview(selected,amounts){
+    const levels=Object.fromEntries(details.map(k=>[k,strength(amounts?.[k])]));
+    return combineFace({...express(rest,selected)},levels);
+  }
+
+  accentLevels(target,dt){
+    const levels={};
+    for(const k of details){
+      const state=this.accents[k],value=strength(target?.[k]);
+      // Critically damped. Keep velocity when a key is released mid-fade.
+      const rate=k.startsWith('closed')?29:k==='puff'?17:21;
+      const decay=Math.exp(-rate*dt),error=state.x-value;
+      const tangent=state.v+rate*error;
+      state.x=clamp(value+(error+tangent*dt)*decay);
+      state.v=(state.v-rate*tangent*dt)*decay;
+      if(Math.abs(state.x-value)<.001&&Math.abs(state.v)<.025){
+        state.x=value;state.v=0;
+      }
+      levels[k]=state.x;
+    }
+    return levels;
+  }
   laughEyes=new Fade(.50);
   laughSmile=new Fade(.59);
   laughBody=new Fade(.62);
@@ -195,7 +244,7 @@ export class ExpressionMixer {
     return pose;
   }
 
-  sample(pose,selected,dt,action='',wave=0,shortcut=false){
+  sample(pose,selected,dt,action='',wave=0,shortcut=false,accents){
     const seconds=Number.isFinite(dt)?clamp(dt,0,1):0;
     // Ease only the contribution of the keyed pose. Within each region
     // every layer uses the same clock, preserving normalized sums even
@@ -235,13 +284,16 @@ export class ExpressionMixer {
 
     // Part the lips first and keep the tongue attached to the top lip.
     // Fade the entire mouth as a unit so live vowels never show through.
+    const levels=this.accentLevels(accents,seconds);
+    if(levels.puff||levels.tongue||levels.closedL||levels.closedR||result.puff||result.tongue)
+      combineFace(result,levels);
     const tongue=this.tongueFade.sample(selected==='tongue',tongueTime);
     if(tongue){
       const styled=express(result,'tongue');
       for(const key of channels)if(styled[key]!==result[key]){
         result[key]=lerp(result[key],styled[key],tongue);
       }
-      result.tongue=tongue;
+      result.tongue=Math.max(result.tongue||0,tongue);
     }
     // Give even a tap time to read as a smile. Eyes reopen first, the
     // cheeks and lip corners relax next, and the shoulders settle last.
@@ -269,6 +321,7 @@ export class ExpressionMixer {
     const bounce=.5+.5*Math.sin(phase-.69)*Math.exp(-.56*Math.max(0,t-1));
     const blend=(key,value,w)=>{result[key]=w===1?value:lerp(result[key]??0,value,w);};
     if(result.tongue)result.tongue*=1-smile;
+    if(result.puff)result.puff*=1-smile;
     blend('joy',1,smile);
     blend('smile',1,smile);
     blend('round',0,smile);
@@ -670,7 +723,9 @@ export class Rig {
     const previous=pose.blush||0;
     pose.blush=lerp(previous,heat,1-Math.exp(-dt*(heat>previous?4:1.95)));
     pose.joy=lerp(pose.joy??0,clamp(goal.joy||0),1-Math.exp(-dt*24));
-    pose.tongue=lerp(pose.tongue??0,clamp(goal.tongue||0),1-Math.exp(-dt*30));
+    pose.tongue=lerp(pose.tongue??0,strength(goal.tongue),1-Math.exp(-dt*30));
+    const puff=pose.puff??0;
+    pose.puff=lerp(puff,strength(goal.puff),1-Math.exp(-dt*(goal.puff>puff?23:16)));
     const turn = settings.turn / 70;
     for(const key of channels){
       if(key==='closedL'||key==='closedR')continue;

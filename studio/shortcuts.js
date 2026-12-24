@@ -13,7 +13,14 @@ const defaults=[
   {code:'KeyC',pose:'wave',hold:true}
 ];
 const codes=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',c=>(c>='A'?'Key':'Digit')+c);
-const motion=pose=>pose==='laugh'||pose==='wave';
+const mixes=new Map([
+  ['mixLeft',['closedL','왼눈 윙크']],
+  ['mixRight',['closedR','오른눈 윙크']],
+  ['mixPuff',['puff','볼 빵빵']],
+  ['mixTongue',['tongue','혀 내밀기']]
+]);
+export function mixIds(){return [...mixes.keys()];}
+const motion=pose=>pose==='laugh'||pose==='wave'||mixes.has(pose);
 
 export function validBindings(list,allowed){
   if(!Array.isArray(list)||list.length>codes.length||
@@ -34,6 +41,7 @@ export function savedBindings(saved){
 export function expressionKeys(onSelect,poseIds=['happy']){
   const allowed=new Set([...poseIds,'laugh','wave']);
   const pressed=new Set();
+  const tapped=new Set();
   let held=[],composing=false,pending='',bindings;
   function bind(list){
     if(!validBindings(list,allowed))return false;
@@ -44,6 +52,7 @@ export function expressionKeys(onSelect,poseIds=['happy']){
   bind(defaults);
   function clear(){
     held=[];
+    tapped.clear();
     pending='';
     pressed.clear();
   }
@@ -66,9 +75,13 @@ export function expressionKeys(onSelect,poseIds=['happy']){
     e.preventDefault();
     if(pressed.has(code))return;
     pressed.add(code);
-    if(!binding.hold){
+    if(mixes.has(binding.pose)){
+      tapped.add(binding.pose);
+    }else if(!binding.hold){
       held=[];
       pending='';
+      tapped.clear();
+      for(const key of pressed)if(mixes.has(bindings.get(key)?.pose))pressed.delete(key);
       onSelect(binding.pose);
     }else{
       held.push(code);
@@ -87,6 +100,22 @@ export function expressionKeys(onSelect,poseIds=['happy']){
   window.addEventListener('pagehide',leave);
   return {
     bind,
+    enableMixes(enabled){
+      clear();
+      for(const id of mixes.keys())if(enabled)allowed.add(id);else allowed.delete(id);
+    },
+    // Multiple independent hold keys may be down alongside a preset or
+    // greeting. Never send key codes, labels or shortcuts to the output.
+    sampleMixes(){
+      const levels={};
+      for(const code of pressed){
+        const id=bindings.get(code)?.pose;
+        if(mixes.has(id))tapped.add(id);
+      }
+      for(const id of tapped)levels[mixes.get(id)[0]]=1;
+      tapped.clear();
+      return levels;
+    },
     get active(){return bindings.get(held.at(-1))?.pose??'';},
     // A quick tap can begin and end between two 32 fps frames.
     sample(){
@@ -174,7 +203,9 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
       else button.removeAttribute('aria-keyshortcuts');
     }
   }
-  function restore(){
+  function restore(enableMixes=false){
+    keys.enableMixes(enableMixes);
+    for(const [id,[,name]] of mixes)if(enableMixes)labels.set(id,'조합 · '+name.replace(' 윙크',''));else labels.delete(id);
     const saved=readJSON('lunaria.keys');
     const normalized=savedBindings(saved);
     apply(normalized,saved!=null&&normalized!==saved);
@@ -188,14 +219,15 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
     list.lastElementChild?.firstElementChild?.focus();
   };
   $('resetShortcuts').onclick=reset;
-  function show(selected,temporary){
+  function show(selected,temporary,held={}){
     const active=temporary||selected;
-    const state=(temporary?'hold:':'select:')+active;
+    const state=(temporary?'hold:':'select:')+active+Object.keys(held).join(',');
     if(last===state)return;
     last=state;
     strip.dataset.active=active;
     chips.forEach((chip,i)=>{
-      chip.dataset.active=String(rows[i].pose===active&&rows[i].hold===!!temporary);
+      const mix=mixes.get(rows[i].pose);
+      chip.dataset.active=String(mix?!!held[mix[0]]:rows[i].pose===active&&rows[i].hold===!!temporary);
     });
     $('shortcutStatus').textContent=!rows.length?'단축키를 추가해 표정을 지정하세요.':
       temporary==='laugh'?'웃는 중이에요.':temporary==='wave'?'오른손으로 인사하는 중이에요.':

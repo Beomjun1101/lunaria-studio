@@ -17,6 +17,8 @@ export function collectFaceNodes(points,eyes,pose){
     return visible(p)?{x:p.x,y:p.y}:null;
   };
   const mouth=pose?.mouthCovered?{}:{lips:lips.map(at),opening:opening.map(at),
+    ...(Number.isFinite(pose?.puff)?{puff:level(pose.puff)}:{}),
+    ...(Number.isFinite(pose?.tongue)?{tongue:level(pose.tongue)}:{}),
     jaw:level(pose?.jaw),smile:level(pose?.smile),round:level(pose?.round)};
   return {
     outline:outline.map(at),...mouth,
@@ -33,6 +35,7 @@ export function nodeStatus(nodes){
     closed>=.8?'감음':closed>.32?'반쯤':'뜸';
   const d=nodes?.detail;
   const mouth=!tracked||!visible(nodes.features?.mouth)||!Number.isFinite(d?.jaw)?'미인식':
+    d.tongue>.42?'메롱':d.puff>.45?'볼 빵빵':
     d.round>.38?'오므림':d.jaw>.34?'크게 벌림':d.jaw>.10?'벌림':d.smile>.34?'미소':'다묾';
   return {tracked,left:eye(0,nodes?.blink?.closedL),right:eye(1,nodes?.blink?.closedR),mouth};
 }

@@ -59,6 +59,36 @@ function harness(local=false){
   return {camera,video,streams,workers,detectors,frame};
 }
 
+test('Only confirmed tongue motion leaves capture, and switching off discards an in-flight signal',async()=>{
+  const {camera,workers,frame}=harness();
+  camera.setCalibrationAvatar('maltese');
+  await camera.start();
+  const [worker]=workers;
+  worker.reply({type:'ready'});
+  assert.equal(worker.messages.at(-1).enabled,true);
+  camera.cancelGuide();
+  const pose={...sample('front'),jaw:.16,tongueSignal:.92,nodes:{detail:{jaw:.16}}};
+  for(let i=1;i<=9;i++){
+    await frame(32*i);
+    worker.reply({type:'pose',time:32*i,pose});
+    const result=camera.read(32*i);
+    assert.ok(!('tongueSignal' in result));
+    assert.ok(!JSON.stringify(camera.nodes(32*i)).includes('tongueSignal'));
+    if(i===1)assert.equal(result.tongue,0);
+    if(i===9){
+      assert.ok(result.tongue>.9);
+      assert.ok(camera.nodes(32*i).detail.tongue>.9);
+    }
+  }
+  await frame(320);
+  camera.setTongueEnabled(false);
+  assert.equal(worker.messages.at(-1).enabled,false);
+  worker.reply({type:'pose',time:320,pose});
+  assert.equal(camera.read(320).tongue,0);
+  assert.equal(camera.tongueState,undefined);
+  camera.stop();
+});
+
 test('Switching a live camera drops the old pose and in-flight result without reopening the device',async()=>{
   const {camera,video,streams,workers,frame}=harness();
   await camera.start();

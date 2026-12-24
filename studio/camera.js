@@ -19,6 +19,7 @@ function angles(raw,center,mount){
 
 export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
+  const gesture=key=>!raw.mouthCovered&&Number.isFinite(raw[key])?clamp(raw[key]):0;
   const blink=key=>{
     if(!raw.eyeMeasured)return ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
     const range=profile?.lids?.[key];
@@ -35,6 +36,7 @@ export function normalize(raw, center, mount='front', profile) {
     x:relative('x',3.55*scale), y:relative('y',3.2*scale),
     gazeX:relative('gazeX',1.8), gazeY:relative('gazeY',1.35),
     closedL:blink('closedL'), closedR:blink('closedR'),
+    puff:gesture('puff'),tongue:gesture('tongue'),
     jaw:clamp((raw.jaw-(profile?.closed??(Math.min(center.jaw,.065)+.012)))*(profile?.jawGain??2.15)),
     round:clamp((raw.round-.07)*1.55),
     smile:clamp((raw.smile-(profile?.neutral??.05))*(profile?.smileGain??1.45)),
@@ -530,6 +532,10 @@ export class TrackingFilter {
         if(yaw&&!turning)this.velocity[key]*=Math.min(.4,.011/seconds)*movement;
       }
     }
+    // These optional channels already use the detector's capture clock.
+    // Do not include them in required channels or exported calibration.
+    this.pose.puff=fresh?target.puff:0;
+    this.pose.tongue=fresh?target.tongue:0;
     this.yawDelta=yawDelta;
     this.lastFace=time;
     this.faceReceived=this.received;
@@ -553,6 +559,9 @@ export class TrackingFilter {
       const prediction=speed?speed*leadMs(faceAge,this.facePeriod,Math.abs(speed)):0;
       result[key]=time<this.blinkUntil[key]?1:lerp(clamp(this.pose[key]+prediction,-1,1),rest[key],fade);
     }
+    const gestureWeight=1-ease((age-this.jawHold)/95);
+    result.puff=(this.pose.puff??0)*gestureWeight;
+    result.tongue=(this.pose.tongue??0)*gestureWeight;
     if(this.shoulders && this.neutralShoulders){
       const weight=1-ease((time-this.lastShoulders-150)/330);
       const delta=key=>this.shoulders[key]-this.neutralShoulders[key];
@@ -587,8 +596,115 @@ export class TrackingFilter {
 const reconnectDelays=[500,1000,2000,4000,8000,12000];
 const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영체제에서 카메라를 허용한 뒤 다시 연결해 주세요.';
 
+// Only scalar evidence enters this session-local filter. Never carry
+// samples, colour measurements or calibration across cameras or avatars.
+export class TongueTracker {
+  on=.52;
+  off=.30;
+  full=.84;
+  last=-Infinity;
+  value=0;
+  pending=0;
+  lastSeen=-Infinity;
+  get state(){
+    return {step:this.step,progress:this.progress??0,hint:this.hint,
+      fitted:!!this.fitted,unavailable:!!this.unavailable,value:this.value,
+      weak:this.last-this.lastSeen>600};
+  }
+  resetHold(hint=''){
+    this.samples=[];
+    this.progress=0;
+    this.hint=hint;
+  }
+  begin(){
+    if(this.unavailable)return;
+    this.step=1;
+    this.value=this.pending=0;
+    this.resetHold();
+  }
+  cancel(){
+    this.step=0;
+    this.resetHold();
+  }
+  collect(pose,signal,time){
+    if(!Number.isFinite(signal))return this.resetHold('입 주변을 가리지 말고 조금 더 가까이 와 주세요.');
+    if(Math.abs(pose.yaw)>.28||Math.abs(pose.roll)>.30)
+      return this.resetHold('카메라를 향해 정면을 봐 주세요.');
+    if(this.step===1&&pose.jaw>.12)return this.resetHold('입술을 가볍게 다물어 주세요.');
+    if(this.step===2&&pose.jaw<this.closed+.13)return this.resetHold('혀를 보이지 않고 “아” 하듯 입을 열어 주세요.');
+    if(this.step===3&&signal<Math.max(.32,this.base+.20))
+      return this.resetHold('혀끝이 아랫입술을 살짝 넘게 해 주세요. 잘 안 잡히면 얼굴 쪽을 밝혀 주세요.');
+    if(!this.samples.length)this.since=time;
+    this.hint='';
+    this.samples.push({signal,jaw:pose.jaw});
+    this.progress=Math.min(1,(time-this.since)/450,this.samples.length/5);
+    if(this.progress<1)return;
+    const sample=medians(this.samples,['signal','jaw']);
+    if(this.step===1){
+      this.closed=sample.jaw;
+      this.base=sample.signal;
+    }else if(this.step===2){
+      this.base=Math.max(this.base,sample.signal);
+      if(this.base>.72){
+        this.step=1;
+        return this.resetHold('입술과 혀의 구분이 어려워요. 조명을 바꾼 뒤 다시 시작해 주세요.');
+      }
+    }else{
+      // Commit only after all three holds, preserving the last good fit
+      // if the user cancels or the signal is too weak to distinguish.
+      const span=sample.signal-this.base;
+      this.on=Math.max(.21,this.base+.58*span);
+      this.off=Math.max(.115,this.base+.32*span);
+      this.full=this.base+.94*span;
+      this.fitted=true;
+      return this.cancel();
+    }
+    this.step++;
+    this.resetHold();
+  }
+  sample(pose,signal,time){
+    if(time<=this.last)return this.value;
+    const elapsed=time-this.last;
+    this.last=time;
+    if(elapsed>220){
+      this.pending=this.value=0;
+      if(this.step)this.resetHold();
+    }
+    if(!pose||pose.mouthCovered||pose.occluded||!Number.isFinite(pose.jaw)||
+       !Number.isFinite(signal)||signal<0||signal>1)signal=undefined;
+    if(signal!==undefined)this.lastSeen=time;
+    if(this.step){
+      this.collect(pose,signal,time);
+      return 0;
+    }
+    if(signal===undefined||this.unavailable){
+      this.pending=0;
+      return this.value=0;
+    }
+    // Confirm onset on separate camera frames. Once active allow a
+    // smaller protrusion without rapidly alternating between two mouths.
+    const active=this.pending>=2;
+    this.pending=signal>=(active?this.off:this.on)?Math.min(this.pending+1,2):0;
+    const target=this.pending===2?ease((signal-this.off)/(this.full-this.off)):0;
+    const tau=target>this.value?56:68;
+    this.value=lerp(this.value,target,1-Math.exp(-Math.min(elapsed,100)/tau));
+    return this.value=this.value<.007?0:this.value;
+  }
+}
+
 export function createCamera(video, update) {
   let current = null,mount='front',avatar='lunaria';
+  let tongueEnabled=true;
+  function updateTongue(session){
+    if(!session)return;
+    const enabled=tongueEnabled&&avatar==='maltese';
+    const previous=session.tongue;
+    session.tongue=enabled?new TongueTracker():null;
+    if(!previous&&!enabled)return;
+    session.tongueAfter=session.lastSent;
+    session.detector?.setTongueEnabled?.(enabled);
+    if(session.ready)session.worker?.postMessage({type:'tongue',enabled});
+  }
   function setMount(value){
     const next=value==='lap'?'lap':'front';
     if(next===mount)return;
@@ -618,12 +734,14 @@ export function createCamera(video, update) {
     if(!saved || !current?.ready)return false;
     current.pending=null;
     current.ignoreBefore=current.lastSent;
+    current.tongue?.cancel();
     current.filter.beginGuide(saved);
     return true;
   }
   function clearCalibration(){
     const session=current;
     if(!session)return;
+    updateTongue(session);
     session.filter=new TrackingFilter(mount);
     session.filter.beginGuide();
     session.nodes=null;
@@ -702,6 +820,7 @@ export function createCamera(video, update) {
       detector.setMount(mount);
       session.detector = detector;
       session.ready = true;
+      updateTongue(session);
     } catch (error) {
       console.error(error);
       if (session === current) stop('추적 모델을 열지 못했어요. 최신 Chrome에서 다시 연결해 주세요.');
@@ -719,7 +838,7 @@ export function createCamera(video, update) {
     if(session.pressure===6)session.reduce=true;
     if(!session.pressure)session.reduce=false;
     // These are local panel coordinates, separate from the avatar data.
-    const {nodes,...measurement}=pose??{};
+    const {nodes,tongueSignal,tongueUnavailable,...measurement}=pose??{};
     if(time>(session.ignoreBefore??-Infinity)&&arrival-time<520){
       session.processingMs=lerp(session.processingMs??lag,lag,.18);
       session.processedAt=arrival;
@@ -732,6 +851,15 @@ export function createCamera(video, update) {
       }
       session.nodes=nodes;
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
+      if(session.tongue&&time>session.tongueAfter){
+        const tracker=session.tongue;
+        if(tongueUnavailable){tracker.unavailable=true;tracker.cancel();}
+        const fresh=arrival-time<300&&channels.every(k=>Number.isFinite(measurement[k]));
+        const amount=tracker.sample(fresh?measurement:null,tongueSignal,time);
+        measurement.tongue=Math.max(measurement.tongue||0,amount);
+        if(nodes?.detail&&!measurement.mouthCovered&&amount)
+          session.nodes={...nodes,detail:{...nodes.detail,tongue:measurement.tongue}};
+      }
       session.filter.push(pose?measurement:null,time,arrival);
       if(session.filter.lastFace===time){
         const times=session.faceTimes;
@@ -806,6 +934,7 @@ export function createCamera(video, update) {
           if (session !== current || session.worker !== worker || !data) return;
           if (data.type === 'ready' && !session.ready) {
             session.ready = true;
+            updateTongue(session);
             // On supported browsers start inference as soon as a fresh frame
             // arrives, without waiting for the next 32 Hz render deadline.
             if (video.requestVideoFrameCallback) {
@@ -903,7 +1032,19 @@ export function createCamera(video, update) {
   return {
     start,stop,read,calibrate,nodes,setMount,
     setCalibrationAvatar,captureCalibration,restoreCalibration,clearCalibration,
-    beginGuide(){current?.filter.beginGuide();},
+    beginGuide(){current?.tongue?.cancel();current?.filter.beginGuide();},
+    setTongueEnabled(on){
+      if(tongueEnabled===!!on)return;
+      tongueEnabled=!!on;
+      updateTongue(current);
+    },
+    get tongueState(){return current?.tongue?.state;},
+    toggleTongueFit(){
+      if(!current?.tongue)return;
+      if(current.tongue.step)return current.tongue.cancel();
+      if(current.filter.guide?.step==='done')current.filter.cancelGuide();
+      if(!current.filter.guide)current.tongue.begin();
+    },
     skipEyes(){return current?.filter.skipEyes();},
     cancelGuide(){current?.filter.cancelGuide();},
     get faceRate(){return current && performance.now()-current.filter.faceReceived<1000 ? current.rate??0 : 0;},

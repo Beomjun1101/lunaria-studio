@@ -56,6 +56,31 @@ test('Portable snapshot transfers both avatars, manual joints, expressions, keym
   assert.deepEqual(sample(target),preset);
 });
 
+test('Portable ratios and committed face levels are scoped, bounded and backward compatible',()=>{
+  const src=memory([['lunaria.motion',JSON.stringify({headSize:113,faceWidth:91,eyeGap:130})]]);
+  const p=sample(src);
+  assert.equal(p.profiles.lunaria.motion.headSize,113);
+  assert.equal(p.profiles.lunaria.motion.faceWidth,91);
+  assert.equal(p.profiles.lunaria.motion.eyeGap,100);
+  assert.equal(p.profiles.maltese.motion.headSize,undefined);
+  p.profiles.maltese.shortcuts.push({code:'KeyA',pose:'mixTongue',hold:true});
+  p.mix={closedL:.7,closedR:0,puff:1,tongue:0};
+  const encoded=JSON.stringify(p);
+  assert.deepEqual(decodePreset(encoded),p);
+  for(const change of [
+    p=>p.profiles.lunaria.motion.eyeSize=111,
+    p=>p.profiles.lunaria.motion.headSize=79,
+    p=>p.profiles.lunaria.motion.faceWidth='101',
+    p=>p.profiles.maltese.shortcuts[2].hold=false,
+    p=>p.profiles.lunaria.shortcuts.push({code:'KeyA',pose:'mixLeft',hold:true}),
+    p=>p.mix.puff=1.01,p=>p.mix.tongueSignal=.6,p=>p.avatar='lunaria'
+  ]){
+    const bad=JSON.parse(encoded);
+    change(bad);
+    assert.throws(()=>decodePreset(JSON.stringify(bad)));
+  }
+});
+
 test('v1 voice settings preserve both noise reduction choices and accept older files without a flag',async()=>{
   for(const mode of ['local','vcclient','virtual']){
     for(const option of [{},{noiseReduction:true},{noiseReduction:false}]){

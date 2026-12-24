@@ -25,6 +25,7 @@ let avatar = $('avatar');
 let motion={Rig,ExpressionMixer,BlinkGate,HeadContinuity},project=projection;
 let blinks=new BlinkGate(),continuity=new HeadContinuity();
 const icons = {
+  avatar:'<circle cx="12" cy="7.5" r="4"/><path d="M4 21v-2a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v2M2 3v5m20-5v5"/>',
   trash:'<path d="M3 6h18m-12 0V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
   pip:'<rect x="2" y="4" width="20" height="16" rx="3"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/><path d="m5.5 7.5 4 4m0-3v3h-3"/>',
@@ -167,6 +168,7 @@ const camera = createCamera(decoder,(state,message)=>{
     updateJoints(null,false);
     lastFitState='';
     $('faceLibrary').hidden=$('performance').hidden=true;
+    showTongue(false);
   }
   if(!connected){
     check=null;
@@ -243,10 +245,47 @@ $('loadFace').onclick=()=>{
   if(!camera.restoreCalibration?.(readJSON(calibrationKey())))return toast('보정값을 불러올 수 없어요. 표정을 다시 맞춰 주세요.');
   check=null;blinks.reset();continuity=new motion.HeadContinuity();showGuide();
 };
+const tonguePrompts=['','입을 가볍게 다물어 주세요.','혀를 내밀지 않고 “아” 하듯 입을 열어 주세요.','혀끝을 아랫입술 밖으로 내밀어 주세요.'];
+function showTongue(loaded,guide){
+  const panel=$('tonguePanel');
+  panel.hidden=current!=='maltese';
+  if(panel.hidden)return;
+  const enabled=$('autoTongue').checked;
+  const state=loaded&&camera.tongueState;
+  const active=!!state?.step;
+  const fit=$('fitTongue');
+  fit.hidden=!enabled||!state||!!state.unavailable||!!(guide&&guide.step!=='done');
+  fit.disabled=!active&&tracking!=='live';
+  const label=active?'보정 취소':state?.fitted?'다시 맞추기':'메롱 맞추기';
+  if(fit.textContent!==label)fit.textContent=label;
+  const bar=$('tongueProgress');
+  bar.hidden=!active;
+  if(active&&bar.value!==state.progress)bar.value=state.progress;
+  const message=!enabled?'자동 인식을 껐어요. 표정 조합과 단축키는 계속 쓸 수 있어요.':
+    !state?'혀를 내밀면 메롱 표정을 따라 해요. 입 주변은 이 기기에서만 분석해요.':
+    state.unavailable?'이 환경에서는 혀를 분석할 수 없어요. 표정 조합이나 단축키를 사용하세요.':
+    active?state.step+' / 3 · '+(tracking!=='live'?'얼굴을 정면으로 보여 주세요.':state.hint||tonguePrompts[state.step]):
+    guide&&guide.step!=='done'?'표정 보정 후 메롱 인식을 따로 맞출 수 있어요.':
+    state.weak?'입 주변이 잘 보이도록 카메라에 조금 더 가까이 와 주세요.':
+    state.fitted?'메롱 보정 완료 · 이번 웹캠 연결에만 적용돼요.':
+    '자동 인식 중 · 말할 때 메롱이 섞이면 이곳에서 다시 맞춰 주세요.';
+  if($('tongueHint').textContent!==message)$('tongueHint').textContent=message;
+}
+$('autoTongue').onchange=()=>{
+  const enabled=$('autoTongue').checked;
+  writeSetting('lunaria.autoTongue',String(enabled));
+  camera.setTongueEnabled?.(enabled);
+  showTongue(camera.active,camera.guide);
+};
+$('fitTongue').onclick=()=>{
+  camera.toggleTongueFit?.();
+  showGuide();
+};
 function showGuide(now=null){
   if(!camera.active)return;
   const loaded=['looking','live','arms'].includes(tracking);
   const guide=loaded&&camera.guide;
+  showTongue(loaded,guide);
   updateFaceLibrary(loaded,guide?.step);
   $('faceGuide').hidden=!guide;
   $('status').hidden=!!guide;
@@ -370,23 +409,85 @@ async function verifySession() {
 setInterval(verifySession,30000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden) verifySession();});
 
-const inputs = [...document.querySelectorAll('input[type=range]:not([data-layout]):not(#pitch):not(#alignOpacity)')];
+const inputs = [...document.querySelectorAll('input[type=range]:not([data-layout]):not([data-mix]):not(#pitch):not(#alignOpacity)')];
+const shapeInputs=inputs.filter(input=>input.dataset.shape!==undefined);
+function shapeStatus(){
+  const count=shapeInputs.filter(input=>Number(input.value)!==100).length;
+  $('shapeCount').textContent=count?count+'개 조절 중':'기본값';
+  $('resetShape').disabled=!count;
+}
 function sync(input) {
   input.style.setProperty('--progress',((input.value-input.min)/(input.max-input.min)*100)+'%');
   const delay=input.id==='lipDelay';
   input.previousElementSibling.value=input.value+(delay?' ms':'%');
-  settings[input.id]=Number(input.value)/(delay?1000:1);
+  const shape=shapeInputs.includes(input);
+  settings[input.id]=Number(input.value)/(shape?100:delay?1000:1);
+  if(shape){
+    input.dataset.edited=String(Number(input.value)!==100);
+    shapeStatus();
+  }
 }
 for (const input of inputs) {
   sync(input);
   input.oninput=()=>{sync(input);saveMotion();};
 }
+// Repaint the expression gallery once a drag finishes. The main avatar
+// keeps receiving live settings on every input event during the drag.
+function redrawFaces(){
+  if(!model)return;
+  for(const b of poses)model.thumbnail(b.firstElementChild,b.dataset.pose,settings);
+  showMix();
+}
+for(const input of shapeInputs)input.onchange=redrawFaces;
+$('resetShape').onclick=()=>{
+  for(const input of shapeInputs){input.value='100';sync(input);}
+  saveMotion();
+  redrawFaces();
+  toast('얼굴과 몸 비율을 원래대로 되돌렸어요.');
+};
 
 const poses=[...$('expressions').querySelectorAll('button'),...$('extraPoses').querySelectorAll('button')];
+// Keep the rehearsal separate from the active expression. Only committed
+// values and currently held keys enter the mixer or the output window.
+const mixControls={closedL:$('mixLeft'),closedR:$('mixRight'),puff:$('mixPuff'),tongue:$('mixTongue')};
+const mixPanel=$('faceMix');
+let appliedMix;
+function mixDraft(){
+  return Object.fromEntries(Object.entries(mixControls).map(([key,el])=>[key,clamp(Number(el.value)||0,0,100)/100]));
+}
+function showMix(){
+  if(mixPanel.hidden)return;
+  const draft=mixDraft();
+  const dirty=Object.keys(draft).some(k=>draft[k]!== (appliedMix?.[k]??0));
+  for(const [key,input] of Object.entries(mixControls)){
+    const percent=Math.round(draft[key]*100)+'%';
+    input.style.setProperty('--progress',percent);
+    const label=input.previousElementSibling.querySelector?.('output');
+    if(label)label.value=percent;
+  }
+  if(mixPanel.open&&model)model.thumbnail($('mixPreview'),mixer.preview(selected,draft),settings);
+  mixPanel.dataset.active=String(!!appliedMix);
+  $('mixBadge').textContent=dirty?'미적용 변경':appliedMix?'적용 중':'미리보기';
+  $('mixMessage').textContent=dirty?'미리보기만 바뀌었어요. 적용하면 아바타에도 반영돼요.':
+    appliedMix?'선택한 표정에 조합을 더했어요.':'조합을 적용하기 전까지는 미리보기에만 보여요.';
+  $('mixApply').disabled=!dirty;
+  $('mixClear').disabled=!dirty&&!appliedMix;
+}
+function setMix(levels){
+  for(const [key,input] of Object.entries(mixControls))input.value=String(Math.round((levels?.[key]??0)*100));
+  const draft=mixDraft();
+  appliedMix=Object.values(draft).some(Boolean)?draft:undefined;
+  showMix();
+}
+for(const input of Object.values(mixControls))input.oninput=showMix;
+mixPanel.ontoggle=showMix;
+$('mixApply').onclick=()=>setMix(mixDraft());
+$('mixClear').onclick=()=>setMix();
 let shortcutBlend=false;
 function selectPose(name,fromShortcut=false) {
   shortcutBlend=fromShortcut;
   selected=name;
+  setMix();
   if(poses.slice(4).some(b=>b.dataset.pose===name))$('extra').open=true;
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
@@ -503,7 +604,12 @@ function restoreProfile(id){
   const dog=profile.id==='maltese';
   if(profile.id!==current)diagnostics.clear();
   current=profile.id;
+  mixPanel.hidden=$('mixKeyHelp').hidden=!dog;
+  if(!dog)mixPanel.open=false;
   camera.setCalibrationAvatar?.(current);
+  $('autoTongue').checked=readSetting('lunaria.autoTongue')!=='false';
+  camera.setTongueEnabled?.($('autoTongue').checked);
+  showTongue(camera.active,camera.guide);
   lastFitState='';
   vts.select(current);
   settings.avatar=profile.index;
@@ -528,8 +634,8 @@ function restoreProfile(id){
   layout({...placement,...readJSON(layoutKey)},false);
   useDefault(readSetting(preference()));
   // Warm up only the new avatar. Later expression changes still crossfade.
-  Object.assign(rig.pose,{tongue:0},mixer.sample(rest,selected,1));
-  keymap.restore();
+  Object.assign(rig.pose,{tongue:0,puff:0},mixer.sample(rest,selected,1));
+  keymap.restore(dog);
   resize();
 }
 $('reset').onclick = ()=>{
@@ -538,6 +644,8 @@ $('reset').onclick = ()=>{
   useDefault('happy',true);
   $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
   $('eyeCorrection').checked=true;blinks.reset();
+  redrawFaces();
+  if(current==='maltese'){$('autoTongue').checked=true;$('autoTongue').onchange();}
   looks();keymap.reset();resize();
   greeting.reset();
   selectMount('front');
@@ -830,6 +938,8 @@ function drawFrame(now) {
   const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
   const base=trackingInput?{...(stable||rest)}:lostInput?{...rest}:demo(time);
   if(paused)Object.assign(base,rest);
+  const dog=current==='maltese';
+  if(paused||!dog){delete base.puff;delete base.tongue;}
   const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');
   const expression = settings.emotion/80;
   const eyes=$('eyeStatus');
@@ -837,6 +947,7 @@ function drawFrame(now) {
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
     const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR)+
+      (dog&&live.puff>.45?' · 볼 빵빵':'')+(dog&&live.tongue>.42?' · 메롱':'')+
       (now-lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;
   }
@@ -862,8 +973,10 @@ function drawFrame(now) {
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
   const reacting=!!live && trackingFace && (!!external || !camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
-  keymap.show(selected,temporary||(greeting.weight>0?'wave':''));
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend);
+  const held=dog?keys.sampleMixes():{};
+  keymap.show(selected,temporary||(greeting.weight>0?'wave':''),held);
+  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend,
+    dog?{...appliedMix,...held}:undefined);
   delete goal.hands;
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
@@ -948,7 +1061,7 @@ try {
       release=version;
       drag=null;
       previous.dispose();
-      for(const b of poses)model.thumbnail(b.firstElementChild,b.dataset.pose);
+      redrawFaces();
       await output.refresh?.(release);
       toast($('edition').hidden?'최신 아바타를 적용했어요.':'아바타 적용 완료 · 추적과 음성은 전체 업데이트 후 바뀝니다.');
     }catch{
@@ -993,7 +1106,7 @@ try {
       $('onair').disabled=false;
       popout.update(false);
     }
-    for(const button of poses)model.thumbnail(button.firstElementChild,button.dataset.pose);
+    redrawFaces();
   }
   await choose(avatarFor(saved).id,true);
   picker.onchange=()=>{
@@ -1006,7 +1119,7 @@ try {
   };
   setupPresets($,{
     capture:()=>({
-      avatar:current,pose:selected,scene:backgrounds.selection(),mount,
+      avatar:current,pose:selected,scene:backgrounds.selection(),mount,mix:appliedMix,
       attention:settings.attention,closeup:$('studioCloseup').checked,
       voice:voice?.getSettings()??{mode:'local',pitch:0,robot:false,noiseReduction:false},
       profile:{
@@ -1025,6 +1138,7 @@ try {
         await choose(preset.avatar,false,true);
         blinks.reset();greeting.reset();
         selectPose(preset.pose);
+        setMix(preset.mix);
         const backgroundNote=await backgrounds.restore(preset.scene);
         setAttention(preset.attention);
         $('studioCloseup').checked=preset.closeup;

@@ -488,6 +488,50 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   assert.equal(again.state.packet.settings.avatar,1);
 });
 
+test('Maltese rehearsal is private until apply, and simultaneous keys release independently',async()=>{
+  const storage=new Map([['lunaria.avatar','maltese']]);
+  const {ui,state,tick,key}=await studio([],storage);
+  const advance=()=>{for(let i=0;i<32;i++)tick();return state.packet.goal;};
+  ui.webcam.onclick();
+  state.live={jaw:.01};
+  ui.faceMix.open=true;
+  ui.mixLeft.value='100';ui.mixLeft.oninput();
+  ui.mixPuff.value='80';ui.mixPuff.oninput();
+  assert.equal(advance().closedL,0);
+  assert.ok(!state.packet.goal.puff);
+  assert.equal(ui.mixBadge.textContent,'미적용 변경');
+  ui.mixApply.onclick();
+  assert.equal(advance().closedL,1);
+  assert.equal(state.packet.goal.closedR,0);
+  assert.equal(state.packet.goal.puff,.8);
+  ui.mixClear.onclick();
+  assert.equal(advance().closedL,0);
+  assert.ok(!state.packet.goal.puff);
+  for(const [i,name] of ['mixRight','mixTongue','mixPuff'].entries()){
+    ui.addShortcut.onclick();edit(ui,3+i,1,name);
+    assert.equal(field(ui,3+i,2).disabled,true);
+  }
+  const codes=[3,4,5].map(i=>field(ui,i).value);
+  for(const code of codes)key('keydown',code);
+  assert.equal(advance().closedR,1);
+  assert.equal(state.packet.goal.closedL,0);
+  assert.equal(state.packet.goal.tongue,1);
+  assert.equal(state.packet.goal.puff,1);
+  assert.doesNotMatch(JSON.stringify(state.packet),/mixRight|mixPuff|mixTongue|tongueSignal/);
+  key('keyup',codes[1]);
+  assert.ok(!advance().tongue);
+  assert.equal(state.packet.goal.closedR,1);
+  assert.equal(state.packet.goal.puff,1);
+  key('keyup',codes[0]);key('keyup',codes[2]);
+  assert.equal(advance().closedR,0);
+  assert.ok(!state.packet.goal.puff);
+  ui.avatarPicker.value='lunaria';
+  await ui.avatarPicker.onchange();
+  assert.equal(ui.faceMix.hidden,true);
+  assert.equal(ui.tonguePanel.hidden,true);
+  assert.ok(!field(ui,0,1).children.some(o=>o.value==='mixPuff'));
+});
+
 test('V is unbound, the tongue is a selectable pose, and X returns to a smile',async()=>{
   const {ui,tick,state,key}=await studio();
   const advance=()=>{for(let i=0;i<24;i++)tick();};

@@ -1,4 +1,5 @@
 import {clamp, ease, lerp, eyes} from './physics.js';
+import {paintFeature} from './proportions.js';
 
 // Skin tint follows the cheekbone. The broad peach wash has no hard
 // boundary and fades before the rim of the face. Its centre is warmer.
@@ -351,13 +352,20 @@ export function makeFace(parts) {
   m.putImageData(pixels,0,0);
   m.globalCompositeOperation='source-in';
   m.drawImage(parts.head,-380,-490);
-  function paint(pose,software=false) {
+  function paint(pose,software=false,shape=null) {
     ctx.clearRect(0,0,canvas.width,canvas.height);
     ctx.save();
     ctx.translate(-380,-490);
-    drawEye(ctx,parts.irisL,-1,pose);
-    drawEye(ctx,parts.irisR,1,pose);
-    drawMouth(ctx,parts,pose);
+    if(shape){
+      const offset=(eyes.right-eyes.left)*.5*(shape.gap-1);
+      paintFeature(ctx,eyes.left,eyes.y,shape.eyeX,shape.eyeY,-offset,()=>drawEye(ctx,parts.irisL,-1,pose));
+      paintFeature(ctx,eyes.right,eyes.y,shape.eyeX,shape.eyeY,offset,()=>drawEye(ctx,parts.irisR,1,pose));
+      paintFeature(ctx,703,941,shape.mouthX,shape.mouthY,0,()=>drawMouth(ctx,parts,pose));
+    }else{
+      drawEye(ctx,parts.irisL,-1,pose);
+      drawEye(ctx,parts.irisR,1,pose);
+      drawMouth(ctx,parts,pose);
+    }
     ctx.restore();
     ctx.globalCompositeOperation='destination-in';
     ctx.drawImage(mask,0,0);

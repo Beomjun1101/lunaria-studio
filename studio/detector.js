@@ -1,8 +1,9 @@
 import {measureHand} from './hands.js';
 import {HandTracker} from './hand-tracker.js';
 import {Eyelids} from './eyelids.js';
-import {faceAxes,mouthShape} from './face-nodes.js';
+import {faceAxes,mouthShape,MouthGestures} from './face-nodes.js';
 import {collectFaceNodes} from './node-view.js';
+import {TongueSensor} from './tongue-sensor.js';
 
 const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
 
@@ -198,6 +199,10 @@ export async function prepare({body=true}={}) {
 export class Detector {
   tracker = new HandTracker();
   eyelids = new Eyelids();
+  mouthGestures = new MouthGestures();
+  setTongueEnabled(enabled){
+    this.tongueSensor=enabled?new TongueSensor():null;
+  }
   lastFace = -Infinity;
   lastPose = -Infinity;
   lastBody = -Infinity;
@@ -432,7 +437,10 @@ export class Detector {
     const mouth=validXY(points[13])&&validXY(points[14])?mean(points[13],points[14]):null;
     const mouthCovered=mouth&&hands?.landmarks?.some(h=>masksPoint(h,mouth,reference.width,aspect));
     const scores=Object.fromEntries((categories??[]).filter(item=>Number.isFinite(item?.score)).map(item=>[item.categoryName,item.score]));
-    const pose=measurePose(reference,guided,rotation,scores,eyes);
+    const blink=this.eyelids.measure(points,aspect,{
+      closedL:scores.eyeBlinkLeft,closedR:scores.eyeBlinkRight,yaw:rotation.yaw
+    },timestamp,covered);
+    const pose=measurePose(reference,guided,rotation,scores,eyes,blink);
     if(mouthCovered){
       pose.mouthCovered=true;
       // Keep a brief hand crossing from cutting off a syllable. Do not
@@ -445,7 +453,12 @@ export class Detector {
       if(shape)Object.assign(pose,shape);
       this.lastMouth={time:timestamp,jaw:pose.jaw,round:pose.round,smile:pose.smile,frown:pose.frown};
     }
-    const blink=this.eyelids.measure(points,aspect,pose,timestamp,covered);
+    Object.assign(pose,this.mouthGestures.sample(pose,scores,timestamp));
+    if(this.tongueSensor){
+      const signal=this.tongueSensor.sample(frame,points,pose);
+      if(Number.isFinite(signal))pose.tongueSignal=signal;
+      if(this.tongueSensor.unavailable)pose.tongueUnavailable=true;
+    }
     for(const [i,key] of ['closedL','closedR'].entries()){
       const brow=i?'browR':'browL';
       if(eyes[i])this[key]={value:blink[key],brow:pose[brow],time:timestamp};
@@ -471,6 +484,7 @@ export class Detector {
   }
 
   release() {
+    this.setTongueEnabled(false);
     this.faceModel.close();
     this.handModel.close();
     this.poseModel?.close();
@@ -500,21 +514,25 @@ function faceRotation(axes,m,last,time){
   return {yaw,pitch,roll};
 }
 
-function measurePose(reference,pair,rotation,scores,eyes) {
+function measurePose(reference,pair,rotation,scores,eyes,blink) {
   const b=new Proxy(scores,{get:(target,key)=>target[key]??0});
-  const l=eyes[0]?(eyes[1]?1:2):0,r=2-l;
+  // A winking eye can report a large fictitious look direction. Transfer
+  // its weight continuously to the visible eye as the eyelid comes down.
+  const left=eyes[0]?clamp01((.88-blink.closedL)/.58):0;
+  const right=eyes[1]?clamp01((.88-blink.closedR)/.58):0;
+  const scale=2/Math.max(.5,left+right);
+  const l=left*scale,r=right*scale;
   // MediaPipe uses camera coordinates. Mirror horizontally for the performer's view.
   return {
     hands:pair,
     ...rotation,x:.5-reference.x, y:reference.y-.42,
     gazeX:l*(b.eyeLookInLeft-b.eyeLookOutLeft)+r*(b.eyeLookOutRight-b.eyeLookInRight),
     gazeY:l*(b.eyeLookDownLeft-b.eyeLookUpLeft)+r*(b.eyeLookDownRight-b.eyeLookUpRight),
-    closedL:scores.eyeBlinkLeft, closedR:scores.eyeBlinkRight,
     smile:(b.mouthSmileLeft+b.mouthSmileRight)*.5,
     frown:(b.mouthFrownLeft+b.mouthFrownRight)*.5,
     jaw:b.jawOpen, round: Math.max(b.mouthFunnel,b.mouthPucker),
     browL:b.browInnerUp*.52+b.browOuterUpLeft-b.browDownLeft,
     browR:b.browInnerUp*.52+b.browOuterUpRight-b.browDownRight,
-    wide:Math.max(l?b.eyeWideLeft:0,r?b.eyeWideRight:0)
+    wide:Math.max(left*b.eyeWideLeft,right*b.eyeWideRight)
   };
 }

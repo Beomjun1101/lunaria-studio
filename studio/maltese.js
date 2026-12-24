@@ -1,5 +1,6 @@
 import {clamp,ease,express,rest} from './physics.js';
 import {puppyEye,puppyMouth,socketX,socketY} from './puppy-face.js';
+import {paintFeature,proportions} from './proportions.js';
 
 // Horizontal distance from the face centre to the inner ear edge.
 const earInset=150,earWidth=208;
@@ -166,8 +167,9 @@ export function makeMaltese(parts,software=false){
   const face=document.createElement('canvas');
   face.width=500;
   face.height=540;
-  const ctx=face.getContext('2d',context);
-  function paint(p,rig){
+  const live=face.getContext('2d',context);
+  let preview;
+  function paint(p,rig,ctx=live,shape=proportions(rig?.settings)){
     ctx.clearRect(0,0,500,540);
     ctx.drawImage(parts.litSkin,35,20);
     // All face paint, including blush and the tips of the lashes, stays on
@@ -191,19 +193,48 @@ export function makeMaltese(parts,software=false){
     for(const side of [-1,1]){
       glow(ctx,250+side*93-18*yaw,342-9*nod,58,29,'255,249,235',.24-.14*side*yaw);
     }
-    puppyEye(ctx,parts,p,0);
-    puppyEye(ctx,parts,p,1);
-    puppyMouth(ctx,parts,p);
+    if(shape){
+      const offset=socketX*(shape.gap-1);
+      paintFeature(ctx,250-socketX,socketY,shape.eyeX,shape.eyeY,-offset,()=>puppyEye(ctx,parts,p,0));
+      paintFeature(ctx,250+socketX,socketY,shape.eyeX,shape.eyeY,offset,()=>puppyEye(ctx,parts,p,1));
+    }else{
+      puppyEye(ctx,parts,p,0);
+      puppyEye(ctx,parts,p,1);
+    }
+    // The inflated lower cheek catches a small highlight above a diffuse
+    // reflected shadow. Paint both on the skin before the face mesh bends.
+    const puff=ease(p.puff||0);
+    if(puff)for(const side of [-1,1]){
+      const x=250+side*(110+8*puff)-9*yaw;
+      glow(ctx,x+side*12,426,58,32,'189,79,71',.13*puff);
+      glow(ctx,x,378-5*nod,39,16,'255,246,222',(.52-.12*side*yaw)*puff);
+    }
+    if(shape)paintFeature(ctx,250,429,shape.mouthX,shape.mouthY,0,()=>puppyMouth(ctx,parts,p));
+    else puppyMouth(ctx,parts,p);
     ctx.restore();
   }
-  function thumbnail(target,style){
+  function thumbnail(target,style,shape=null){
     target.width=target.height=200;
     const c=target.getContext('2d');
-    paint(express(rest,style));
+    // Previewing a pose must never replace the texture already in use by
+    // the studio, a shared canvas or a paused broadcast.
+    if(!preview){
+      const scratch=document.createElement('canvas');
+      scratch.width=face.width;scratch.height=face.height;
+      preview=scratch.getContext('2d',context);
+    }
+    const pose=style&&typeof style==='object'?{...rest,...style}:express(rest,style);
+    paint(pose,null,preview,shape);
+    if(shape){
+      const aspect=shape.width/shape.height;
+      c.translate(100,100);
+      c.scale(Math.min(aspect,1),Math.min(1/aspect,1));
+      c.translate(-100,-100);
+    }
     c.scale(.31,.31);
     c.translate(322,85);
     c.drawImage(parts.nape,-260,207);
-    c.drawImage(face,-250,0);
+    c.drawImage(preview.canvas,-250,0);
     c.drawImage(shadow,-280,-73,560,598);
     c.drawImage(parts.fringe,-280,-79,560,598);
     c.drawImage(parts.left,earX(0),-33,earWidth,295);
@@ -229,7 +260,7 @@ export function knitPoint(rig,u,v){
     535+1330*v+22*rib+drape*10*across**2+drop);
 }
 
-export function drawMaltese(draw,rig,head,front,garment){
+export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.settings)){
   if(!front){
     // Use skull space here. The nose's positive parallax and the jaw's
     // speech motion must never reach the back of the head.
@@ -265,19 +296,25 @@ export function drawMaltese(draw,rig,head,front,garment){
   // head's local horizontal direction. A turn foreshortens the far side.
   // Keep the iris round by scaling both axes together. The lid corners
   // and lashes follow the curved surface, including pitch and roll.
+  const eyeX=socketX*(shape?.gap??1);
   const sockets=[-1,1].map(side=>{
-    const x=side*socketX;
+    const x=side*eyeX;
     const center=project(x,socketY);
     const temple=project(x+side*64,socketY);
     const span=side*((temple.x-center.x)*rig.cos+(temple.y-center.y)*rig.sin)/64;
     return {...center,scale:clamp(1+(span-1)*.62,.82,1.025)};
   });
+  const puff=ease(rig.pose.puff||0);
   draw('dogFace',40,40,(u,v)=>{
     const x=500*u-250,y=540*v;
     const cheek=ease((y-291)/68)*ease((465-y)/54)*ease(Math.abs(x)/124);
     const smile=rig.pose.smile+rig.pose.joy*.45;
-    const pt=project(x+cheek*smile*x*.018,y-cheek*smile*6);
-    const dx=x-(x<0?-socketX:socketX),dy=y-socketY;
+    // Inflate only the lower cheek, fading before the chin, the eye
+    // sockets and the lips. Both software and Cubism project this surface.
+    const pressure=puff*ease((Math.abs(x)-46)/95)*ease((y-314)/105)*ease((519-y)/84);
+    const pt=project(x+cheek*smile*x*.018+Math.sign(x)*18*pressure,
+      y-cheek*smile*6+6*pressure);
+    const dx=x-(x<0?-eyeX:eyeX),dy=y-socketY;
     // The nasal side must taper to zero before the bridge. On the
     // outside spread the transition across the lid and the temple.
     const radial=x<0?-dx:dx;
@@ -294,13 +331,17 @@ export function drawMaltese(draw,rig,head,front,garment){
     return pt;
   });
   const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
+  // Preserve the lash clearance when a wider gap or larger eyes extend
+  // toward the temples. Taper the shift before the parting and jaw.
+  const clearance=shape?Math.max(0,eyeX-socketX+82*(shape.eyeX-1)):0;
   function fringe(u,v){
     const x=560*u-280,y=598*v-79;
     // Curl the existing side tips toward the jaw. Leave the bangs,
     // parting, coloured lock and ear roots in their original positions.
     const tip=ease((v-.64)/.35);
     const tuck=tip*(1-ease((Math.abs(x)-114)/153));
-    const sideX=x*(1-.46*tuck-.059*tip);
+    const room=clearance*ease((Math.abs(x)-94)/78)*ease((145-Math.abs(y-socketY))/70);
+    const sideX=x*(1-.46*tuck-.059*tip)+Math.sign(x)*room;
     const sideY=y+tip*(11-24*ease((Math.abs(x)-156)/113))-12*ease((v-.92)/.08);
     // Speech moves the jaw beneath the bob, never the cut or its shadow.
     const base=project(sideX,sideY,false);

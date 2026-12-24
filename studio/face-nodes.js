@@ -65,3 +65,55 @@ export function mouthShape(points,aspect,faceWidth,scores){
   const round=Math.max(scores.mouthFunnel??0,scores.mouthPucker??0,oval*.74);
   return {jaw,round:clamp(round)};
 }
+
+// Cheek inflation is a sustained gesture. Require two separate camera
+// observations before moving the cheeks, then use elapsed capture time
+// so a slow camera does not need a long hold. Learn only quiet, relaxed
+// cheeks. A held puff must never become the new resting expression.
+export class MouthGestures {
+  last=-Infinity;
+  puff=0;
+  tongue=0;
+  sample(pose,scores,time){
+    const elapsed=time-this.last;
+    this.last=time;
+    if(elapsed>1500||elapsed<0)this.floor=undefined;
+    if(elapsed>240||elapsed<0||pose.mouthCovered){
+      this.puff=this.tongue=0;
+      this.pendingPuff=this.pendingTongue=false;
+    }
+    if(pose.mouthCovered)return {puff:0,tongue:0};
+    const dt=Math.min(125,Math.max(0,elapsed));
+    const hasPuff=Number.isFinite(scores.cheekPuff);
+    const score=hasPuff?clamp(scores.cheekPuff):0;
+    if(hasPuff&&score<.18&&pose.jaw<.07&&pose.round<.20&&pose.smile<.25&&Math.abs(pose.yaw)<.45){
+      this.floor??=Math.min(score,.12);
+      if(score<this.floor+.04){
+        const tau=score<this.floor?250:2500;
+        this.floor+=(Math.min(score,.12)-this.floor)*(1-Math.exp(-dt/tau));
+      }
+    }
+    const floor=this.floor??.055;
+    const speech=clamp((pose.jaw-.065)/.14);
+    // A rounded vowel, broad smile or profile can raise weak cheek scores.
+    // Keep strong independent evidence during a wink or a slight head turn.
+    const effort=Math.max(pose.round,pose.smile,clamp((Math.abs(pose.yaw)-.48)/.38));
+    const threshold=floor+.088+.13*effort;
+    const puff=clamp((score-threshold)/(.62-threshold))*(1-speech);
+    // The bundled model has no tongueOut category. A microphone, open
+    // mouth and lip shape cannot establish that the tongue is showing.
+    const hasTongue=Number.isFinite(scores.tongueOut);
+    const tongue=hasTongue?clamp((scores.tongueOut-.20)/.60):0;
+    const follow=(value,target,confirmed)=>{
+      if(!confirmed&&!value)return 0;
+      const tau=target>value?64:54;
+      const next=value+(target-value)*(1-Math.exp(-dt/tau));
+      return next<.01?0:next;
+    };
+    this.puff=hasPuff?follow(this.puff,puff,this.pendingPuff):0;
+    this.tongue=hasTongue?follow(this.tongue,tongue,this.pendingTongue):0;
+    this.pendingPuff=puff>.04;
+    this.pendingTongue=tongue>.04;
+    return {puff:this.puff,tongue:this.tongue};
+  }
+}
