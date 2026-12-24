@@ -26,6 +26,7 @@ let blinks=new BlinkGate(),continuity=new HeadContinuity();
 const icons = {
   trash:'<path d="M3 6h18m-12 0V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
   solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
+  pip:'<rect x="2" y="4" width="20" height="16" rx="3"/><rect x="12" y="11" width="7" height="6" rx="1" fill="currentColor" stroke="none"/><path d="m5.5 7.5 4 4m0-3v3h-3"/>',
   broadcast:'<rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3m-2-13 5 3-5 3Z"/>',
   mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/>',
   hand:'<path d="M7 13V5a1.5 1.5 0 0 1 3 0v5-7a1.5 1.5 0 0 1 3 0v7-5a1.5 1.5 0 0 1 3 0v6-4a1.5 1.5 0 0 1 3 0v8a7 7 0 0 1-12 5l-5-7q0-3 3-2l2 2"/>',
@@ -904,6 +905,7 @@ try {
   refresh.onclick=async()=>{
     if(picker.disabled||refresh.disabled||!rig.settings)return;
     picker.disabled=refresh.disabled=true;
+    popout.update(false);
     refresh.textContent='확인 중';
     let next;
     try{
@@ -934,12 +936,14 @@ try {
         '업데이트에 실패해 기존 아바타를 유지합니다.');
     }finally{
       picker.disabled=refresh.disabled=false;
+      popout.update(false);
       refresh.textContent='업데이트';refresh.blur?.();
     }
   };
   async function choose(id,initial=false,restoring=false){
     picker.disabled=refresh.disabled=true;
     $('onair').disabled=true;
+    popout.update(false);
     try{
       if(!restoring||id!==current)await model.select(id);
       if(id!==current){
@@ -966,6 +970,7 @@ try {
       picker.value=current;
       picker.disabled=refresh.disabled=false;
       $('onair').disabled=false;
+      popout.update(false);
     }
     for(const button of poses)model.thumbnail(button.firstElementChild,button.dataset.pose);
   }

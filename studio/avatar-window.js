@@ -10,6 +10,9 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   const hosted=window.location?.origin===studioOrigin&&typeof window.fetch==='function'&&
     !/Android|iPhone|iPad|iPod/i.test(window.navigator?.userAgent||'');
   const top=$('topAvatar'),separate=$('separateAvatar');
+  const quick=$('quickWindow');
+  quick.hidden=!floats&&!popup;
+  let retryPopup=false;
   const game=$('gameStart'),status=$('gameStatus');
   top.hidden=!floats;
   separate.hidden=!popup;
@@ -79,6 +82,11 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     game.textContent=bridge.active?'투명 창 닫기':opening?'연결 중…':'게임 위에 투명 창 띄우기';
     game.disabled=opening;
     top.disabled=separate.disabled=opening||bridge.active||local?.desktopActive===true;
+    quick.disabled=top.disabled||(!output&&$('avatarPicker').disabled===true);
+    quick.setAttribute('aria-pressed',String(!!output));
+    $('quickWindowLabel').textContent=output?'아바타 창 닫기':'화면에 띄우기';
+    quick.title=output?'아바타 창 닫기':floats&&!retryPopup?
+      '설치 없이 아바타를 항상 위에 띄우기':'설치 없이 아바타를 별도 브라우저 창에 띄우기';
   }
   function close(){
     attempt++;
@@ -114,7 +122,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       if(!$('broadcast').open)toast(status.textContent);
     }finally{if(token===attempt){opening=false;update();}}
   }
-  async function open(floating){
+  async function open(floating,shortcut=false){
     if(opening||bridge.active||local?.desktopActive)return;
     if(output?.floating===floating&&!output.win.closed){
       output.win.focus();$('broadcast').close();return;
@@ -125,9 +133,24 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     try{
       // Must run directly in the user gesture, before any network request.
       const {width,height,left,top}=bounds(framing().layout);
-      win=floating?await pip.requestWindow({width,height,preferInitialWindowPlacement:true}):
-        window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
-      if(!win||win.closed)throw Error('Blocked');
+      if(floating){
+        try{
+          win=await pip.requestWindow({width,height,preferInitialWindowPlacement:true});
+        }catch(error){
+          if(token!==attempt)return;
+          if(!shortcut||!popup)throw error;
+          // A denied PiP request may consume this click. In that case the
+          // next click opens the popup directly, without requesting PiP again.
+          retryPopup=true;
+          if(window.navigator?.userActivation?.isActive===false){
+            toast('항상 위 창이 제한돼요. 한 번 더 누르면 별도 창으로 열립니다.');
+            return;
+          }
+          floating=false;
+        }
+      }
+      if(!floating)win=window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
+      if(!win||win===window||win.closed)throw Error('Blocked');
       if(token!==attempt){win.close();return;}
       if(!floating)win.opener=null;
       const doc=win.document;
@@ -142,6 +165,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       doc.body.replaceChildren(canvas);
       const prior=output;
       output={win,canvas,floating};
+      retryPopup=false;
       if(floating){
         measurePiP(output);
         win.addEventListener('resize',()=>{
@@ -161,16 +185,23 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       },{once:true});
       win.addEventListener('keydown',e=>{if(e.key==='Escape'&&output?.win===win)close();});
       prior?.win.close();
-      $('broadcast').close();
+      if(!shortcut)$('broadcast').close();
       onChange();
+      if(shortcut&&!floating)toast('아바타를 별도 창에 띄웠어요. 이 창은 항상 위에 고정되지 않아요.');
     }catch{
-      if(win&&win!==output?.win)win.close();
-      $('broadcast').close();
-      toast(floating?'항상 위 창을 열 수 없어요. 방송 출력에서 별도 창을 선택하세요.':
-        '이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
+      if(win&&win!==window&&win!==output?.win)win.close();
+      if(!shortcut)$('broadcast').close();
+      if(!floating)toast('이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
+      else toast(popup?'항상 위 창을 열 수 없어요. 방송 출력에서 별도 창을 선택하세요.':
+        '이 브라우저에서는 아바타 창을 열 수 없어요. Chrome에서 시도해 주세요.');
     }finally{if(token===attempt){opening=false;update();}}
   }
   game.onclick=transparent;
+  quick.onclick=()=>{
+    if(quick.disabled)return;
+    if(output)return close();
+    return open(floats&&!retryPopup,true);
+  };
   top.onclick=()=>open(true);
   separate.onclick=()=>open(false);
   $('closeAvatarWindow').onclick=close;

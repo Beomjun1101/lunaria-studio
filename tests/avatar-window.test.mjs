@@ -5,11 +5,13 @@ import {runInNewContext} from 'node:vm';
 import {connectOutput} from '../studio/output-control.js';
 import {avatarWindow} from '../studio/avatar-window.js';
 
-test('Window and broadcast controls live in a single dialog',()=>{
+test('The stage has a single browser shortcut and retains the full broadcast dialog',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const dialog=html.match(/<dialog id="broadcast"[^>]*>[\s\S]*?<\/dialog>/)[0];
   const outside=html.replace(dialog,'');
   assert.equal(outside.split('id="onair"').length,2);
+  assert.equal(outside.split('id="quickWindow"').length,2);
+  assert.match(outside,/id="quickOnly"[\s\S]*id="quickWindow"[\s\S]*화면에 띄우기[\s\S]*id="panel"/);
   assert.doesNotMatch(outside,/다른 화면에 띄우기|id="popAvatar"/);
   assert.match(dialog,/id="obsGuide"[\s\S]*OBS로 방송하는 방법/);
   assert.match(dialog,/id="webOutput"[\s\S]*창 캡처[\s\S]*크로마 키/);
@@ -39,8 +41,68 @@ function setup(floats,blocked=false){
     log.push('float');win.requested=options;return win;
   }};
   const view=avatarWindow($,text=>log.push(text),()=>{},host,null,()=>({settings}));
-  return {ui,view,win,log,nodes,slider,settings,events};
+  return {ui,view,win,log,nodes,slider,settings,events,host};
 }
+
+for(const pip of [true,false])test('Stage shortcut toggles a browser-only mirror with PiP '+pip,async()=>{
+  const {ui,view,win,log,nodes,settings}=setup(pip);
+  const layout={...settings};
+  const button=ui.quickWindow;
+  assert.equal(button.hidden,false);
+  assert.equal(button['aria-pressed'],'false');
+  await button.onclick();
+  assert.equal(log[0],pip?'float':'popup');
+  assert.equal(button['aria-pressed'],'true');
+  assert.equal(ui.quickWindowLabel.textContent,'아바타 창 닫기');
+  assert.equal(view.target({}),nodes[0]);
+  assert.deepEqual(nodes.map(n=>n.tag),['canvas']);
+  assert.equal(ui.closeAvatarWindow.hidden,false);
+  await button.onclick();
+  assert.ok(win.closed&&!view.active);
+  assert.equal(button['aria-pressed'],'false');
+  assert.equal(ui.quickWindowLabel.textContent,'화면에 띄우기');
+  assert.deepEqual(settings,layout);
+});
+
+test('Closing the browser window outside the studio releases the shortcut',async()=>{
+  const {ui,view,win}=setup(true);
+  ui.avatarPicker.disabled=true;
+  view.update(false);
+  assert.equal(ui.quickWindow.disabled,true);
+  ui.avatarPicker.disabled=false;
+  view.update(false);
+  await ui.quickWindow.onclick();
+  win.close();
+  assert.equal(view.active,false);
+  assert.equal(ui.quickWindow['aria-pressed'],'false');
+  assert.equal(ui.quickWindow.disabled,false);
+});
+
+for(const activation of [true,false])test('Denied PiP falls back to a popup with remaining activation '+activation,async()=>{
+  const {ui,view,log,host}=setup(true);
+  let requests=0;
+  host.documentPictureInPicture.requestWindow=async()=>{requests++;throw Error('denied');};
+  host.navigator={userActivation:{isActive:activation}};
+  await ui.quickWindow.onclick();
+  if(!activation){
+    assert.equal(view.active,false);
+    assert.match(log[0],/한 번 더/);
+    await ui.quickWindow.onclick();
+  }
+  assert.equal(requests,1);
+  assert.equal(log.filter(x=>x==='popup').length,1);
+  assert.ok(view.active);
+  view.close();
+});
+
+test('Hosted shortcut never contacts the companion even if popups are blocked',async()=>{
+  const {ui,view,calls,notes}=companion();
+  await ui.quickWindow.onclick();
+  assert.equal(view.active,false);
+  assert.deepEqual(calls,[]);
+  assert.match(notes.at(-1),/팝업/);
+  assert.equal(ui.quickWindow.disabled,false);
+});
 
 for(const floating of [false,true])test('The broadcast dialog opens an avatar-only '+(floating?'floating window':'popup')+' and exposes its close button',async()=>{
   const {ui,view,win,log,nodes}=setup(floating);
@@ -219,6 +281,9 @@ test('The production button sends only a separate alpha mirror, bounds pending w
   assert.equal(ui.gameStart.textContent,'투명 창 닫기');
   assert.equal(ui.closeAvatarWindow.hidden,true);
   assert.equal(ui.separateAvatar.disabled,true);
+  assert.equal(ui.quickWindow.disabled,true);
+  await ui.quickWindow.onclick();
+  assert.deepEqual(calls,['open']);
   const model={},first=view.target(model);
   assert.ok(first.width>0&&first.height>0&&first.width*first.height<=1048576);
   assert.equal(view.target(model),first);
@@ -236,6 +301,7 @@ test('The production button sends only a separate alpha mirror, bounds pending w
   assert.equal(ui.onair['data-window'],'off');
   assert.equal(ui.gameStart.textContent,'게임 위에 투명 창 띄우기');
   assert.equal(ui.separateAvatar.disabled,false);
+  assert.equal(ui.quickWindow.disabled,false);
 });
 
 test('A stopped session cannot be reopened by a late native start response',async()=>{

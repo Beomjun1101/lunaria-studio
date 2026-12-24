@@ -24,8 +24,9 @@ body.only #alignedPreview,body.clean #alignedPreview{display:none}
 .tools>*{pointer-events:auto}
 .upper-rail{top:24px}
 .lower-rail{bottom:23px;justify-content:flex-start;gap:10px;flex-wrap:wrap}
-#sizeShortcut,#quickOnly{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
-#sizeShortcut svg,#quickOnly svg{width:17px;height:17px}
+#sizeShortcut,#quickOnly,#quickWindow{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
+#sizeShortcut svg,#quickOnly svg,#quickWindow svg{width:17px;height:17px}
+#quickWindow[aria-pressed=true]{color:#7cfcce;background:#0e2e39df}
 #speechStatus{display:flex;justify-content:center;align-items:center;gap:6px;margin-top:9px;color:var(--secondary);font-size:12px}
 #speechStatus::before{content:"";width:6px;height:6px;background:#9494ae;border-radius:50%}
 #speechStatus[data-active=true]{color:#80f1cf}
@@ -295,8 +296,15 @@ body.only #stage{height:100dvh}
 .lower-rail{container-type:inline-size}
 @container(max-width:535px){
   .lower-rail .glass{height:36px}
-  #sizeShortcut,#quickOnly{font-size:12px;gap:5px;padding:0 9px}
+  #sizeShortcut,#quickOnly,#quickWindow{font-size:12px;gap:5px;padding:0 9px}
   #panel{width:36px}
+}
+@container(max-width:412px){
+  .lower-rail:has(#quickWindow:not([hidden])) #quickOnly{width:36px;font-size:0;gap:0;padding:0}
+}
+@container(max-width:345px){
+  #quickWindow svg{display:none}
+  .lower-rail:has(#quickWindow:not([hidden])) #sizeShortcut svg{display:none}
 }
 @container(max-width:312px){
   #quickOnly{width:36px;font-size:0;gap:0;padding:0}
