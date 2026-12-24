@@ -1,7 +1,6 @@
 import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
-import {fileURLToPath} from 'node:url';
-import {accessSync,constants,statSync} from 'node:fs';
+import {desktopCommand,desktopAvailable} from './desktop/runtime.mjs';
 import {readFile} from 'node:fs/promises';
 import {pathsFor} from './studio/render.js';
 import {avatars} from './studio/avatars.js';
@@ -16,28 +15,7 @@ const allowed=new Map(Object.values(avatars).map(({id,moc})=>[id,new Set([
 ])]));
 const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png',moc3:'application/octet-stream'};
 
-export function desktopCommand(platform) {
-  const absolute=path=>fileURLToPath(new URL(path,import.meta.url));
-  if(platform==='darwin')return [absolute('./.local/LunariaOverlay'),[]];
-  if(!['win32','linux'].includes(platform))return null;
-  const exe=platform==='win32'?'electron.exe':'electron';
-  return [absolute('./desktop/node_modules/electron/dist/'+exe),[absolute('./desktop/overlay.cjs')]];
-}
-
-// A bare npm start may serve OBS without a native window runtime installed.
-export function desktopAvailable(command=desktopCommand(process.platform)){
-  if(!command)return false;
-  const [executable,args]=command;
-  try{
-    if(!statSync(executable).isFile())return false;
-    accessSync(executable,constants.X_OK);
-    for(const file of args){
-      if(!statSync(file).isFile())return false;
-      accessSync(file,constants.R_OK);
-    }
-    return true;
-  }catch{return false;}
-}
+export {desktopCommand,desktopAvailable};
 
 export function outputService(origin){
   let live;
@@ -68,23 +46,45 @@ export function outputService(origin){
         live={owner,id,avatar:body.avatar==='maltese'?'maltese':'lunaria',model,clients:new Set(),last:Date.now()};
       }
       const url=origin+'/output/'+live.id+'/';
+      // The desktop and OBS may share a stream. Revoke the URL with the
+      // window only if the owner has not requested an OBS output as well.
+      if(!body.desktop)live.obs=true;
       if(command){
         const started=live;
         const child=spawn(...command,
           {stdio:['pipe','ignore','ignore']});
-        child.once('exit',()=>{if(live?.child===child)live.child=null;});
+        child.once('exit',()=>{
+          if(live?.child!==child)return;
+          live.child=null;
+          if(!live.obs)end();
+        });
         child.stdin.on('error',()=>{});
         const ok=await new Promise(resolve=>{
           child.once('error',()=>resolve(false));
           child.once('spawn',()=>resolve(true));
         });
-        if(!ok||live!==started||live.child){child.kill();return new Response(null,{status:503});}
+        if(!ok||live!==started||live.child){
+          child.kill();
+          if(live===started&&!live.obs&&!live.child)end();
+          return new Response(null,{status:503});
+        }
+        live.ready=false;
         live.child=child;
         child.stdin.end(url+'\n');
       }
       return Response.json({url},{headers:{'Cache-Control':'no-store'}});
     }
     if(!live || live.owner!==owner) return new Response(null,{status:410});
+    if(action==='/broadcast/close-desktop'){
+      const keepOBS=!!live.obs;
+      if(!keepOBS)end();
+      else if(live.child){
+        const child=live.child;
+        live.child=null;
+        child.kill();
+      }
+      return new Response(null,{status:204,headers:{'X-OBS-Active':keepOBS?'1':'0'}});
+    }
     if(action==='/broadcast/stop'){end();return new Response(null,{status:204});}
     if(action==='/broadcast/refresh'){
       if(typeof body?.release!=='string'||!(/^[0-9a-f]{32}$/).test(body.release))
@@ -98,7 +98,9 @@ export function outputService(origin){
     live.last=Date.now();
     live.frame='data: '+JSON.stringify(body)+'\n\n';
     for(const c of live.clients)if(!c.writableNeedDrain)c.write(live.frame);
-    return new Response(null,{status:204,headers:{"X-Overlay-Ready":live.ready?"1":"0"}});
+    return new Response(null,{status:204,headers:{
+      'X-Overlay-Ready':live.ready?'1':'0','X-Desktop-Active':live.child?'1':'0'
+    }});
   }
   async function output(req,res){
     const headers={'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff',

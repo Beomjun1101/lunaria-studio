@@ -19,12 +19,13 @@ test('OBS anchors the portrait to the bottom right at every 16:9 resolution',()=
 });
 
 test('The native transparent window is already positioned and sized',()=>{
-  const w=1920,h=1080;
-  const expected=projection(w,h,scene,{});
-  const local=projection(w*.138,h*.353,{desktop:true},{});
-  near(local.scale,expected.scale);
-  near(local.x+552*local.scale,w*.138/2);
-  near(local.y+1440*local.scale,h*.353);
+  for(const [w,h] of [[337,475],[500,704],[620,880],[180,255],[260,330]]){
+    const local=projection(w,h,{desktop:true},{});
+    near(local.x+552*local.scale,w/2);
+    near(local.y+1200*local.scale,h);
+    assert.ok(local.y-110*local.scale>=0);
+    assert.ok(770*local.scale>w*.70&&770*local.scale<w*.85);
+  }
 });
 
 test('Wide reach leaves room for hands on either side without shifting the anchor',()=>{
@@ -52,7 +53,7 @@ test('Manual pan and zoom use canvas coordinates, position uses avatar height',(
 test('Zooming out and dragging up cannot expose the lower edge of the torso',()=>{
   for(const mode of [{},{desktop:true},{broadcast:true}]){
     const {y,scale}=projection(1920,1080,{...mode,zoom:.75,x:0,y:-.4},{position:7});
-    near(y+1440*scale,1080);
+    near(y+(mode.desktop?1200:1440)*scale,1080);
     assert.ok(y>=0);
   }
 });

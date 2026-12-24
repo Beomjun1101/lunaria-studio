@@ -1,0 +1,157 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {EventEmitter,once} from 'node:events';
+import {PassThrough} from 'node:stream';
+import {request} from 'node:http';
+import {crc32,deflateSync} from 'node:zlib';
+import {createBridge} from '../desktop/bridge.mjs';
+
+const site='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
+const chunk=(type,data)=>{
+  const bytes=Buffer.alloc(data.length+12);
+  bytes.writeUInt32BE(data.length);
+  bytes.write(type,4);
+  data.copy(bytes,8);
+  bytes.writeUInt32BE(crc32(bytes.subarray(4,-4)),bytes.length-4);
+  return bytes;
+};
+const png=(red=0,width=1,height=1)=>{
+  const header=Buffer.alloc(13);
+  header.writeUInt32BE(width);header.writeUInt32BE(height,4);
+  header[8]=8;header[9]=6;
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),chunk('IHDR',header),
+    chunk('IDAT',deflateSync(Buffer.from([0,red,32,100,192]))),chunk('IEND',Buffer.alloc(0))]);
+};
+
+async function fixture(t,options={}){
+  const children=[];
+  const bridge=createBridge({port:0,command:[process.execPath,[]],
+    spawn(){
+      const child=new EventEmitter();
+      child.stdin=new PassThrough();
+      child.kill=()=>{child.killed=true;child.emit('exit');};
+      children.push(child);
+      process.nextTick(()=>child.emit('spawn'));
+      return child;
+    },...options});
+  bridge.listen();
+  await once(bridge.server,'listening');
+  t.after(()=>{
+    bridge.end();
+    bridge.server.close();
+    bridge.server.closeAllConnections();
+  });
+  const address=bridge.server.address();
+  assert.equal(address.address,'127.0.0.1');
+  const base='http://127.0.0.1:'+address.port;
+  const post=(action,token='start',body,headers={})=>fetch(base+'/overlay/'+action,{
+    method:'POST',headers:{origin:site,'X-Lunaria-Overlay':token,'Content-Type':'image/png',...headers},body});
+  async function open(){
+    const res=await post('open');
+    assert.equal(res.status,200);
+    const {token}=await res.json();
+    const child=children.at(-1);
+    const url=child.stdin.read().toString().trim();
+    assert.match(token,/^[0-9a-f]{64}$/);
+    assert.match(url.slice(base.length),/^\/output\/[0-9a-f]{64}\/$/);
+    assert.ok(url.startsWith(base)&&!url.includes(token));
+    return {token,url,child};
+  }
+  return {base,post,open,children};
+}
+
+test('Only the exact hosted origin can preflight or open an overlay on loopback',async t=>{
+  const {base,post,children}=await fixture(t);
+  const preflight=(extra={})=>fetch(base+'/overlay/open',{method:'OPTIONS',headers:{
+    origin:site,'Access-Control-Request-Private-Network':'true','Access-Control-Request-Method':'POST',
+    'Access-Control-Request-Headers':'content-type, x-lunaria-overlay',...extra}});
+  const res=await preflight();
+  assert.equal(res.status,204);
+  assert.equal(res.headers.get('access-control-allow-origin'),site);
+  assert.equal(res.headers.get('access-control-allow-private-network'),'true');
+  assert.equal(res.headers.get('access-control-allow-credentials'),null);
+  assert.equal((await preflight({'Access-Control-Request-Headers':'Authorization'})).status,403);
+  assert.equal((await preflight({'Access-Control-Request-Method':'GET'})).status,403);
+  for(const origin of [site+'.example.org','null','http://localhost']){
+    const denied=await preflight({origin});
+    assert.equal(denied.status,403);
+    assert.equal(denied.headers.get('access-control-allow-origin'),null);
+    assert.equal((await post('open','start',null,{origin})).status,403);
+  }
+  const badHost=request(base+'/overlay/open',{method:'POST',headers:{
+    origin:site,host:'localhost','X-Lunaria-Overlay':'start'}});
+  badHost.end();
+  const [bad]=await once(badHost,'response');
+  bad.resume();
+  assert.equal(bad.statusCode,403);
+  assert.equal((await post('open','')).status,403);
+  assert.equal((await post('open','start',null,{cookie:'a=b'})).status,403);
+  assert.equal((await post('open','start','data')).status,400);
+  assert.equal(children.length,0);
+});
+
+test('The receiver can read only its own latest PNG, never a model, camera or control token',async t=>{
+  const {post,open}=await fixture(t);
+  const {url,token,child}=await open();
+  assert.equal((await post('open')).status,409);
+  const page=await fetch(url);
+  assert.equal(page.status,200);
+  assert.match(page.headers.get('content-security-policy'),/frame-ancestors 'none'/);
+  assert.match(page.headers.get('permissions-policy'),/camera=\(\)/);
+  assert.match(page.headers.get('cache-control'),/no-store/);
+  assert.ok(!(await page.text()).includes(token));
+  for(const path of ['receiver.css','receiver.js'])assert.equal((await fetch(url+path)).status,200);
+  assert.equal((await fetch(url,{headers:{origin:site}})).status,404);
+  assert.equal((await fetch(url+'parts/maltese.moc3')).status,404);
+  assert.equal((await fetch(url.replace(/[a-f0-9]{64}/,token))).status,404);
+  const image=png(32);
+  assert.equal((await post('frame',token,png(12))).status,204);
+  assert.equal((await post('frame',token,image)).status,204);
+  const latest=await fetch(url+'frame');
+  assert.equal(latest.headers.get('content-type'),'image/png');
+  assert.deepEqual(Buffer.from(await latest.arrayBuffer()),image);
+  const next=fetch(url+'frame');
+  assert.equal((await post('frame',token,png(97))).status,204);
+  assert.deepEqual(Buffer.from(await (await next).arrayBuffer()),png(97));
+  assert.equal((await post('stop',token)).status,204);
+  assert.equal(child.killed,true);
+  assert.equal((await fetch(url)).status,404);
+  assert.equal((await post('frame',token,image)).status,410);
+});
+
+test('Invalid formats, stale sessions and oversize frames cannot replace a good image',async t=>{
+  const {post,open}=await fixture(t);
+  const first=await open();
+  first.child.emit('exit');
+  const {url,token}=await open();
+  assert.notEqual(first.token,token);
+  assert.equal((await fetch(first.url)).status,404);
+  assert.equal((await post('stop',first.token)).status,410);
+  assert.equal((await post('frame',first.token,png())).status,410);
+  assert.equal((await post('frame',token,png())).status,204);
+  assert.equal((await post('frame',token,png(),{'Content-Type':'text/html'})).status,415);
+  assert.equal((await post('frame',token,Buffer.alloc(3*1024*1024+1))).status,413);
+  const broken=png();broken[29]^=1;
+  for(const body of [broken,png(0,0),png(0,621),png(0,1,881),png().subarray(0,-1),'<svg/>'])
+    assert.equal((await post('frame',token,body)).status,400);
+  assert.deepEqual(Buffer.from(await (await fetch(url+'frame')).arrayBuffer()),png());
+});
+
+test('A missing or failed desktop runtime never returns a writer token',async t=>{
+  const unavailable=await fixture(t,{command:null});
+  assert.equal((await unavailable.post('open')).status,503);
+  const failed=await fixture(t,{spawn:()=>{
+    const child=Object.assign(new EventEmitter(),{stdin:new PassThrough(),kill(){}});
+    process.nextTick(()=>child.emit('error',Error('cannot spawn')));
+    return child;
+  }});
+  for(let i=0;i<2;i++)assert.equal((await failed.post('open')).status,503);
+});
+
+test('Idle timeout releases both the waiting reader and native process',async t=>{
+  const {open,post}=await fixture(t,{idleMs:250});
+  const {url,child,token}=await open();
+  assert.equal((await fetch(url+'frame')).status,410);
+  assert.equal(child.killed,true);
+  assert.equal((await post('frame',token,png())).status,410);
+});

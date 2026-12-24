@@ -277,6 +277,12 @@ body.only #stage{height:100dvh}
 #refreshAvatar{min-height:34px;padding:4px 10px;font-size:12px;border-radius:9px;background:#363053;color:#e1d6ff;white-space:nowrap}
 #refreshAvatar[data-new=true]{color:#21193c;background:#cebbff}
 #popAvatar[aria-pressed=true]{color:#21193c;background:#cebbff}
+#gameSetup{padding:15px;background:#24263b;border:1px solid #aea2fa35;border-radius:16px;margin:0 0 16px}
+#gameSetup h3{font-size:15px;margin:0}
+#gameSetup ol{margin:0;padding-left:18px;font-size:13px;line-height:1.65;color:#e2e1f9;word-break:keep-all}
+#gameSetup li+li{margin-top:4px}
+#gameSetup #gameStatus{color:#ffccc1}
+#gameStart{width:100%;margin:0}
 #avatarScreens button{width:100%;margin-bottom:8px}
 #avatarScreens .hint{margin:0 0 14px}
 #broadcast{max-height:86dvh;overflow-y:auto}

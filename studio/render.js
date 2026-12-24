@@ -295,6 +295,13 @@ export function projection(w,h,view,settings){
       scale
     };
   }
+  // Portrait windows are positioned by the operating system. Reserve
+  // headroom for turns and crop at the lower torso, flush to the bottom.
+  // Wide-arm mode still needs the full span of both hands.
+  if(view.desktop&&!settings.wideArms){
+    const scale=Math.min(w/942,h/1320);
+    return {x:w*.5-552*scale,y:h-1200*scale,scale};
+  }
   if(view.broadcast || view.desktop){
     // The native window is already placed and sized by the OS. The OBS
     // browser source instead covers the entire scene, including transparent

@@ -1,5 +1,6 @@
 export function connectOutput($,toast,onChange=()=>{}){
   let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
+  let desktopActive=false,obsActive=false;
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
   const post=(action,data,keepalive=false)=>fetch('/broadcast/'+action,{
@@ -18,8 +19,11 @@ export function connectOutput($,toast,onChange=()=>{}){
       if(request===check)showDesktop(available);
     }catch{} // OBS and avatar-only mode can still be used without the native runtime.
   };
-  function change(active){
-    if(active!==broadcasting){
+  function change(desktop,obs=false){
+    const active=desktop||obs;
+    // A frame sent before a desktop launch can report the old window
+    // state after launch succeeds. Discard that reply even if OBS stayed on.
+    if(active!==broadcasting||desktop!==desktopActive){
       epoch++;
       waiting=0;
       pending=false;
@@ -27,21 +31,23 @@ export function connectOutput($,toast,onChange=()=>{}){
       failures=0;
     }
     broadcasting=active;
+    desktopActive=desktop;
+    obsActive=obs;
     onChange();
     $('onair').classList.toggle('live',active);
     $('endOutput').hidden=!active;
     if(!active){$('obsURL').value='';$('obsURL').hidden=true;}
   }
-  async function start(desktop){
-    if(starting)return;
+  async function start(desktop,quiet=false){
+    if(!local||starting)return false;
     const attempt=starting={};
     try{
       const response=await post('start',{desktop,avatar:$('avatarPicker')?.value});
       if(desktop && (response.status===501 || response.status===503))showDesktop(false);
       if(!response.ok)throw Error();
       const {url}=await response.json();
-      if(starting!==attempt)return;
-      change(true);
+      if(starting!==attempt)return false;
+      change(desktop||desktopActive,!desktop||obsActive);
       if(desktop){
         $('broadcast').close();
         waiting=performance.now();
@@ -49,23 +55,39 @@ export function connectOutput($,toast,onChange=()=>{}){
       }else{
         try{
           await navigator.clipboard.writeText(url);
-          if(starting!==attempt)return;
+          if(starting!==attempt)return false;
           $('obs').textContent='복사 완료 · OBS에 붙여 넣으세요';
           setTimeout(()=>$('obs').textContent='OBS 브라우저 주소 복사',3000);
         }catch{
-          if(starting!==attempt)return;
+          if(starting!==attempt)return false;
           $('obsURL').value=url;
           $('obsURL').hidden=false;
           $('obsURL').select();
         }
       }
+      return true;
     }catch{
-      if(starting!==attempt)return;
+      if(starting!==attempt||quiet)return false;
       $('broadcast').close();
       toast(desktop?'운영체제에 맞는 실행 파일로 열어 주세요.':'출력 연결을 확인해 주세요.');
+      return false;
     }finally{
       if(starting===attempt)starting=null;
     }
+  }
+  async function toggleDesktop(){
+    if(!local||starting)return false;
+    if(!desktopActive)return start(true,true);
+    const attempt=starting={};
+    try{
+      const response=await post('close-desktop',{});
+      if(starting!==attempt||(!response.ok&&response.status!==410))return false;
+      const obs=response.headers.get('X-OBS-Active');
+      starting=null;
+      change(false,response.ok&&(obs===null?obsActive:obs==='1'));
+      return true;
+    }catch{return false;}
+    finally{if(starting===attempt)starting=null;}
   }
   function stop(){
     if(!broadcasting&&!starting)return;
@@ -88,6 +110,12 @@ export function connectOutput($,toast,onChange=()=>{}){
     pending=true;
     post('frame',update).then(r=>{
       if(generation!==epoch)return;
+      // A manual native close ends a desktop-only session (410) or
+      // leaves its existing OBS stream and address intact.
+      if(desktopActive&&!starting&&(r.status===410||(r.ok&&r.headers.get('X-Desktop-Active')==='0'))){
+        change(false,r.ok&&obsActive);
+        return;
+      }
       if(!r.ok)throw Error();
       if(waiting && r.headers.get('X-Overlay-Ready')==='1'){
         toast('투명 창을 드래그해서 옮기세요.');
@@ -144,5 +172,7 @@ export function connectOutput($,toast,onChange=()=>{}){
   async function refresh(release){
     if(broadcasting&&!(await post('refresh',{release})).ok)throw Error('Output unavailable');
   }
-  return {stop,send,refresh,get active(){return broadcasting||!!starting;}};
+  return {stop,send,refresh,native:local,toggleDesktop,
+    get desktopActive(){return desktopActive;},
+    get active(){return broadcasting||!!starting;}};
 }

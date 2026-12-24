@@ -6,8 +6,9 @@ import WebKit
 private enum OverlayLayout {
     static let aspect: CGFloat = 0.71
     static func initial(in bounds: NSRect) -> NSRect {
-        let margin = (bounds.width * 0.01).rounded()
-        let h = min(bounds.height * 0.353, (bounds.width - margin) / aspect).rounded()
+        // At 16:9 the portrait is centred near 89% of the display width.
+        let margin = (bounds.width * 0.026).rounded()
+        let h = min(bounds.height * 0.44, (bounds.width - margin) / aspect).rounded()
         let w = min(bounds.width - margin, (h * aspect).rounded())
         return NSRect(x:bounds.maxX-margin-w, y:bounds.minY, width:w, height:h)
     }
@@ -59,10 +60,11 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         panel.backgroundColor = .clear
         panel.isOpaque=false
         panel.hasShadow=false
-        panel.level = .floating
-        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary]
-        // Do not restore a pre-portrait window's saved landscape rectangle.
-        panel.setFrameAutosaveName("LunariaOverlayPortrait")
+        // Stay above the game's floating panels without covering system menus.
+        panel.level = .modalPanel
+        panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
+        // Start from the new framing once, then remember manual placement.
+        panel.setFrameAutosaveName("LunariaOverlayGamePortrait")
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let container=panel.contentView!

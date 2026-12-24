@@ -92,11 +92,11 @@ $('onair').hidden=typeof $('broadcast').showModal!=='function';
 $('alignOpen').hidden=!canCamera || typeof $('alignDialog').showModal!=='function';
 if(!canRecord)$('monitorHint').textContent='울림을 막으려면 이어폰을 착용하세요.';
 const voice=canVoice?setupVoice($,toast,canRecord):null;
-const output=connectOutput($,toast,syncClock);
+const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
   if(!popout.active)model?.releaseMirror?.();
   syncClock();
-},window);
+},window,output);
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -716,7 +716,10 @@ function renderFrame(now) {
     if(view.broadcast!==mode)showZoom();
     view.broadcast=mode;
     if(popout.active){
-      try{model.render(rig,preview?view:null,popout.target(model));}
+      try{
+        model.render(rig,preview?view:null,popout.target(model));
+        popout.present();
+      }
       catch{
         popout.close();
         if(preview)model.render(rig,view);
