@@ -54,16 +54,21 @@ export function mouthShape(points,aspect,faceWidth,scores){
   if(gaps.length<2||gaps.length===2&&Math.abs(gaps[0]-gaps[1])>.04)return null;
   const gap=median(gaps);
   const measured=clamp((gap-.009)*2.65);
+  const paired=gaps.filter(value=>Math.abs(value-gap)<=.021).length>=2;
   // These are detector units. Guided jaw gain and the avatar's opening
   // limit remain downstream. Never amplify one noisy score at closed lips.
   const model=Number.isFinite(scores.jawOpen)?clamp(scores.jawOpen):measured;
   const trust=clamp(gap/.026)*(1-.74*clamp((Math.abs(model-measured)-.06)/.22));
-  const jaw=measured+(model-measured)*trust;
+  // A weak jawOpen can be zero throughout a quiet syllable. Two or
+  // three agreeing lip pairs are evidence even when the model is silent.
+  const jaw=Math.max(measured*.86,measured+(model-measured)*trust);
   // A tall opening alone is not evidence of pursing. Require narrow
   // corners as well. Retain the model for a closed-lip pucker.
   const oval=clamp((.315-width)/.094)*clamp((gap/width-.18)/.28);
   const round=Math.max(scores.mouthFunnel??0,scores.mouthPucker??0,oval*.74);
-  return {jaw,round:clamp(round)};
+  // Retain the independent measurement for this camera session. A
+  // blendshape bias at rest must not cancel a later visible lip gap.
+  return {jaw,round:clamp(round),...(paired?{lipGap:gap}:{})};
 }
 
 // The bundled cheekPuff score can stay near zero even when both lower
@@ -88,21 +93,33 @@ function cheekWidths(points,aspect){
 }
 
 function cheekLift(state,pose,score,points,aspect,time,dt){
-  if(pose.mouthCovered||pose.jaw>.065||pose.smile>.35||pose.round>.7||
-     Math.abs(pose.yaw)>.36||Math.abs(pose.pitch)>.55)return 0;
+  if(pose.mouthCovered||pose.jaw>.10||pose.smile>.35||
+     Math.abs(pose.yaw)>.36||Math.abs(pose.pitch)>.72)return 0;
   const widths=cheekWidths(points,aspect);
   if(!widths)return 0;
-  const quiet=score<.14&&pose.smile<.22&&pose.round<.24;
+  // Some faces report a high mouthPucker even with relaxed, closed lips.
+  // Learn that resting score only while the visible lip gap is small.
   const base=state.neutral;
+  const quiet=score<.14&&pose.smile<.22&&pose.jaw<=.065&&pose.round<=.86;
   if(!base||Math.abs(pose.pitch-base.pitch)>.16||Math.abs(pose.yaw-base.yaw)>.21){
-    if(quiet)state.neutral={...widths,since:time,pitch:pose.pitch,yaw:pose.yaw,count:1};
+    // Do not relearn a turned face during a glance, then a puff as the
+    // new resting face on return. A sustained change can still re-centre.
+    if(base?.ready){
+      base.turned??=time;
+      if(time-base.turned<360)return 0;
+    }
+    if(quiet)state.neutral={...widths,since:time,pitch:pose.pitch,yaw:pose.yaw,
+      round:pose.round,count:1,noise:0};
     return 0;
   }
+  base.turned=undefined;
+  const rounding=Math.max(0,pose.round-base.round);
+  if(pose.round>.70&&rounding>.16)return 0;
   const change=side=>median(widths[side].map((value,i)=>value-base[side][i]));
   const l=change('left'),r=change('right');
   // A noisy first frame must not make a neutral expression look inflated.
   if(!base.ready){
-    if(!quiet||Math.max(Math.abs(l),Math.abs(r))>.035){
+    if(!quiet||Math.abs(pose.round-base.round)>.24||Math.max(Math.abs(l),Math.abs(r))>.035){
       state.neutral=undefined;
       return 0;
     }
@@ -111,17 +128,23 @@ function cheekLift(state,pose,score,points,aspect,time,dt){
   }
   // Allow a downward correction after a session starts on inflated cheeks.
   // Never absorb a held expansion into the idle reference.
-  if(!base.ready||quiet&&Math.max(l,r)<.018&&Math.abs(l-r)<.055){
-    const alpha=base.ready?1-Math.exp(-dt/(Math.max(l,r)<-.015?170:1700)):1/base.count;
+  const low=Math.min(l,r),high=Math.max(l,r),spread=high-low;
+  if(!base.ready||quiet&&rounding<.24&&high<.012&&spread<.055){
+    const alpha=base.ready?1-Math.exp(-dt/(high<-.015?170:1700)):1/base.count;
     for(const side of ['left','right'])for(let i=0;i<3;i++)
       base[side][i]+=(widths[side][i]-base[side][i])*alpha;
     base.mouth+=(widths.mouth-base.mouth)*alpha;
+    base.round+=(pose.round-base.round)*alpha;
+    base.noise+=(Math.min(.010,Math.abs((l+r)/2))-base.noise)*alpha;
     return 0;
   }
   if(widths.mouth<base.mouth*.76||widths.mouth>base.mouth*1.10||
-     Math.abs(l-r)>.07||Math.max(l,r)>.18)return 0;
-  const threshold=.022+.02*Math.max(pose.round,pose.smile);
-  return clamp((Math.min(l,r)-threshold)/.044);
+     spread>.07||high>.18||low<.012||low<high*.33)return 0;
+  // Widths are doubled radii. Check both sides, then use the bilateral
+  // change to cancel small opposite shifts from yaw. Require more movement
+  // on a noisy feed and still reject isolated or asymmetrical shifts.
+  const threshold=Math.max(.013,3*base.noise)+.004*Math.max(rounding,pose.smile);
+  return clamp(((l+r)/2-.12*spread-threshold)/.020);
 }
 
 // Cheek inflation is a sustained gesture. Require two separate camera

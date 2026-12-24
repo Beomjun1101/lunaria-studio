@@ -6,6 +6,19 @@ import {projection} from '../studio/render.js';
 const near=(actual,expected,epsilon)=>assert.ok(Math.abs(actual-expected)<=epsilon,
   'expected '+expected+' ± '+epsilon+', received '+actual);
 
+test('Rightmost placement is anchored to the physical monitor, independent of sidebar and Dock',()=>{
+  const settings={avatar:1,placeX:1,placeY:1.062,placeSize:.94};
+  const screen={width:1440,height:900,availWidth:1440,availHeight:782};
+  const a=mirrorFrame(1080,812,screen,settings,projection);
+  const b=mirrorFrame(1440,812,screen,settings,projection);
+  assert.deepEqual(a,b);
+  const {viewport:v,width,layout:l}=a;
+  near(l.x+(v.x+552*v.scale)*l.w/width,1-.353*.94*502/1440/1.6,.001);
+  near(l.x+l.w,1,1e-7);
+  near(l.y+l.h,1,1e-7);
+  near(l.aspect,1.6,1e-7);
+});
+
 test('Crop and viewport preserve the studio anchor, scale and waist to within one source pixel',()=>{
   const screens=[[1920,1080],[1440,875],[1080,1920],[3440,1440]];
   const stages=[[1920,1080],[824,760],[390,620]];

@@ -17,6 +17,26 @@ function angles(raw,center,mount){
   return {yaw,roll};
 }
 
+// Compare the inner-lip separation (in face widths) with the user's
+// own resting gap, independently of the jaw blendshape score.
+function partedLips(raw,center,profile){
+  if(raw.mouthCovered||!Number.isFinite(raw.lipGap))return 0;
+  const restGap=profile?.lipRest??clamp(center.lipGap??.006,0,.018);
+  return Math.max(0,raw.lipGap-restGap);
+}
+
+function visibleJaw(raw,center,profile){
+  const floor=profile?.closed??(Math.min(center.jaw,.065)+.012);
+  const model=clamp((raw.jaw-floor)*(profile?.jawGain??2.15));
+  const delta=partedLips(raw,center,profile);
+  const span=profile?.lipSpan??.17;
+  const t=clamp((delta-.005)/(span-.005));
+  // Preserve a small dead zone for landmark jitter, lift the first few
+  // signs of speech and rejoin the existing cap at full opening.
+  const visible=.95*(t+.97*t*(1-t)**2)*ease((delta-.005)/.009);
+  return Math.max(model,visible);
+}
+
 export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
   const gesture=key=>!raw.mouthCovered&&Number.isFinite(raw[key])?clamp(raw[key]):0;
@@ -37,7 +57,7 @@ export function normalize(raw, center, mount='front', profile) {
     gazeX:relative('gazeX',1.8), gazeY:relative('gazeY',1.35),
     closedL:blink('closedL'), closedR:blink('closedR'),
     puff:gesture('puff'),tongue:gesture('tongue'),
-    jaw:clamp((raw.jaw-(profile?.closed??(Math.min(center.jaw,.065)+.012)))*(profile?.jawGain??2.15)),
+    jaw:visibleJaw(raw,center,profile),
     round:clamp((raw.round-(profile?.roundFloor??.07))*1.55),
     smile:clamp((raw.smile-(profile?.neutral??.05))*(profile?.smileGain??1.45)),
     frown:clamp(raw.frown*1.5), wide:clamp(raw.wide*2.2),
@@ -107,30 +127,66 @@ function calibrationData(data,avatar,mount){
     Object.keys(result).every(key=>Object.hasOwn(data,key)) ? result : null;
 }
 
+// Two independent, device-local references. The smaller absolute radius
+// can switch sides during a tiny turn. Compare the *changes* instead.
+function cheekPair(value){
+  if(Number.isFinite(value))value={left:value,right:value};
+  if(value?.left>.25&&value.left<.65&&value.right>.25&&value.right<.65&&
+     Number.isFinite(value.left)&&Number.isFinite(value.right))return value;
+}
+function cheekReference(pairs){
+  const valid=pairs.filter(Boolean);
+  if(valid.length<3)return;
+  const left=middle(valid.map(p=>p.left)),right=middle(valid.map(p=>p.right));
+  const noise=middle(valid.map(p=>Math.abs((p.left-left+p.right-right)/2)));
+  if(noise>.006)return;
+  return {left,right,min:Math.max(.008,3*noise)};
+}
+function cheekChange(pair,base){
+  if(!pair||!base)return;
+  const a=pair.left-base.left,b=pair.right-base.right;
+  const mean=(a+b)/2;
+  // A turn tends to widen one side while narrowing the other.
+  if(mean>.11||Math.min(a,b)<Math.max(.0025,.16*mean))return 0;
+  return mean;
+}
+
 class Guide {
   state={step:'front',progress:0};
   order=steps;
   samples=[];
-  setCheekBase(samples){
-    const radii=samples.filter(Number.isFinite);
-    if(radii.length<3)return false;
-    const rest=middle(radii);
-    const noise=middle(radii.map(x=>Math.abs(x-rest)));
-    if(noise>.006)return false;
-    this.cheekBase=radii;
-    this.cheekRest=rest;
-    this.cheekMin=Math.max(.012,4*noise);
-    return true;
-  }
   retryCheeks(){
     if(this.state.step!=='puff')return;
     this.cheekBase=null;
+    this.meshOnly=false;
     this.baseline=[];
     this.reset();
+  }
+  get needCheeks(){return !this.cheekBase&&!this.meshOnly;}
+  measureRest(raw,cheek,time){
+    if(raw.puff>.12||raw.tongue>.15||raw.smile>.32)
+      return this.reset('입을 가볍게 다물고 볼에 힘을 빼 주세요.');
+    if(time-this.baselineTime>360)this.baseline=[];
+    this.baselineTime=time;
+    const baseline=this.baseline??=[];
+    baseline.push(cheek);
+    if(baseline.length>9)baseline.shift();
+    if(baseline.length>=5){
+      this.cheekBase=baseline.filter(Boolean).length>=5?cheekReference(baseline):undefined;
+      // Some webcams cannot measure the outer contour. After a stable
+      // rest invite the puff itself, still requiring measured expansion.
+      this.meshOnly=!this.cheekBase&&baseline.length>=9;
+      if(!this.needCheeks){
+        this.baseline=[];
+        return this.reset();
+      }
+    }
+    return this.reset('입을 다물고 양 볼의 힘을 잠시 빼 주세요.',true);
   }
   reset(hint,keepBaseline=false){
     if(!keepBaseline&&this.baseline?.length)this.baseline=[];
     this.samples=[];
+    this.misses=0;
     this.state={step:this.state.step,progress:0,hint};
   }
   skipEyes(){
@@ -180,33 +236,30 @@ class Guide {
         return this.reset(raw[open]>.62?'반대쪽 눈을 조금 더 떠 주세요.':'한쪽 눈만 편하게 감아 주세요.');
     }
     if(step==='puff'){
-      if(raw.jaw>this.closed+.08||raw.smile>.40)
-        return this.reset('입술을 다물고 양 볼에 바람을 넣어 주세요.');
-      if(!(raw.puff>=.45)){
-        if(!Number.isFinite(cheek)&&Math.abs(raw.pitch)>.55)
-          return this.reset('카메라가 얼굴 높이에 오도록 노트북 화면 각도를 조절해 주세요.');
-        if(!this.cheekBase){
-          if(!Number.isFinite(cheek)||raw.puff>.12||raw.tongue>.15){
-            this.baseline=[];
-            return this.reset('입을 가볍게 다물고 양 볼을 카메라에 보여 주세요.');
-          }
-          if(time-this.baselineTime>360)this.baseline=[];
-          this.baselineTime=time;
-          const baseline=this.baseline??=[];
-          baseline.push(cheek);
-          if(baseline.length>6)baseline.shift();
-          if(baseline.length>=5&&this.setCheekBase(baseline)){
-            this.baseline=[];
-            return this.reset();
-          }
-          return this.reset('볼의 힘을 빼고 얼굴을 잠시 움직이지 말아 주세요.',true);
+      if(raw.jaw>(cheek ? .18 : .10)||raw.smile>.40||raw.tongue>.25)
+        return this.reset('입술을 다물고 웃지 않은 상태로 다시 해 주세요.');
+      const measured=raw.puff>=this.puffMin;
+      if(!measured&&this.needCheeks)return this.measureRest(raw,cheek,time);
+      const span=cheekChange(cheek,this.cheekBase);
+      const threshold=this.cheekBase?.min;
+      if(!measured&&!(span>=threshold)){
+        // Never award progress for an occluded or uncertain frame. A
+        // brief missing edge must not erase all preceding valid frames.
+        if(this.samples.length&&time-this.last<=340&&this.misses<2&&
+          (span===undefined||span>=threshold*.55)){
+          this.misses++;
+          this.paused=true;
+          this.state={step,progress:this.state.progress,hint:'잠시 놓쳤어요. 볼을 그대로 유지해 주세요.'};
+          return;
         }
-        if(!Number.isFinite(cheek))
-          return this.reset('두 볼의 윤곽이 잘 보이도록 정면을 향하고 빛을 비춰 주세요.');
-        const span=cheek-this.cheekRest;
-        if(span<this.cheekMin||span>.11)
-          return this.reset('아직 양 볼의 변화가 작아요. 입을 다물고 양쪽에 바람을 넣어 주세요.');
+        if(Math.abs(raw.pitch)>.60&&!cheek)
+          return this.reset('카메라가 정면을 향하도록 노트북 화면 각도를 조절해 주세요.');
+        if(!cheek&&!this.meshOnly)
+          return this.reset('양 볼이 모두 보이도록 얼굴을 조금 가까이 해 주세요.');
+        return this.reset(this.meshOnly?'입을 다물고 양 볼에 공기를 넣어 주세요. 안 잡히면 아래에서 평소 볼 너비를 다시 맞춰 주세요.':
+          '입술을 다문 채 양 볼에 공기를 조금 더 넣어 주세요.');
       }
+      this.misses=0;
     }
     if(step==='closed'&&this.order===malteseSteps&&
       (Math.max(raw.closedL,raw.closedR)>.55||raw.puff>.3||raw.tongue>.25))
@@ -214,7 +267,8 @@ class Guide {
     if((front||step==='closed') && (raw.jaw>(front ? .20 : .14)||raw.smile>.40)){
       return this.reset('입을 가볍게 다물고 편한 표정을 지어 주세요.');
     }
-    if(step==='open' && raw.jaw<this.closed+.20)return this.reset('“아” 하듯 입을 조금 더 벌려 주세요.');
+    if(step==='open' && raw.jaw<this.closed+.20 && !(raw.lipGap-this.lipRest>=.072))
+      return this.reset('“아” 하듯 입을 조금 더 벌려 주세요.');
     if(step==='smile' && raw.smile<Math.max(.32,this.neutral+.22))return this.reset('입꼬리를 올려 활짝 웃어 주세요.');
 
     // Require both elapsed time and multiple samples. A dropped camera feed,
@@ -222,7 +276,7 @@ class Guide {
     // At 6–9 camera samples per second one missed frame can take 330 ms.
     // Still require five distinct valid samples and the same stable pose.
     if(time-this.last>360)this.reset();
-    if(this.paused&&this.samples.length)this.since+=time-this.last;
+    if(this.paused&&this.samples.length)this.since+=time-this.last-(step==='puff'?Math.min(80,time-this.last):0);
     this.paused=false;
     this.last=time;
     const unstable=this.samples.some(s=>Math.abs(s.yaw-yaw)>.11 || Math.abs(s.roll-roll)>.14 ||
@@ -232,15 +286,17 @@ class Guide {
     if(!this.samples.length)this.since=time;
     const {hands,...face}=raw;
     this.samples.push({...face,yaw,roll,cheek});
-    const progress=Math.min(1,(time-this.since)/(turn?300:wink?330:460),
+    const progress=Math.min(1,(time-this.since)/(turn?300:wink||step==='puff'?330:460),
       this.samples.length/(turn||wink?4:5));
     if(progress<1){
       this.state=turn?{step,progress,holding:true}:{step,progress};
       return;
     }
-    const sample=medians(this.samples,[...channels,'faceWidth']);
+    const sample=medians(this.samples,[...channels,'faceWidth','lipGap']);
     if(front){
       this.center=sample;
+      if(this.order===malteseSteps)
+        this.frontCheeks=cheekReference(this.samples.filter(s=>s.jaw<=.10&&!(s.puff>.12)&&s.smile<.28).map(s=>s.cheek));
       const shoulders=medians(this.samples.map(s=>s.shoulders),['height','shift','roll']);
       if(Object.keys(shoulders).length===3)this.shoulders=shoulders;
     }else if(turn){
@@ -254,16 +310,23 @@ class Guide {
       this.winks[shut]={peak:sample[shut],other:sample[open]};
     }else if(step==='closed'){
       this.closed=sample.jaw+.012;
+      if(Number.isFinite(sample.lipGap))this.lipRest=clamp(sample.lipGap,0,.027);
       this.neutral=sample.smile+.015;
       this.roundFloor=Math.min(sample.round,this.center.round);
-      if(this.order===malteseSteps)this.setCheekBase(this.samples.map(s=>s.cheek));
+      if(this.order===malteseSteps){
+        this.cheekBase=cheekReference(this.samples.map(s=>s.cheek))??this.frontCheeks;
+        this.puffMin=Math.max(.30,(medians(this.samples,['puff']).puff??0)+.20);
+      }
     }else if(step==='puff'){
-      const puff=this.samples.map(s=>s.cheek).filter(Number.isFinite);
-      this.cheeks=fitCheeks(this.cheekBase,puff);
-      if(!this.cheeks&&!(medians(this.samples,['puff']).puff>=.45))
+      const high=medians(this.samples,['puff']).puff;
+      this.cheeks=fitCheeks(this.cheekBase,this.samples);
+      if(!this.cheeks&&!(high>=this.puffMin))
         return this.reset('양 볼에 바람을 고르게 넣은 채로 잠깐 유지해 주세요.');
+      if(high>=this.puffMin)this.puffPeak=high;
     }else if(step==='open'){
-      this.jawGain=clamp(.95/(sample.jaw-this.closed),.9,4.8);
+      const span=sample.lipGap-this.lipRest;
+      if(span>=.07)this.lipSpan=clamp(span,.090,.255);
+      this.jawGain=clamp(.95/Math.max(.20,sample.jaw-this.closed),.9,4.8);
       this.roundFloor=Math.min(this.roundFloor,sample.round);
     }
     this.samples=[];
@@ -282,8 +345,10 @@ class Guide {
     }
     if(step==='right'&&!raw.eyeMeasured)this.state.step='closed';
     if(done)return {
+      ...(this.lipSpan?{lipRest:this.lipRest,lipSpan:this.lipSpan}:{}),
       ...(this.order===malteseSteps&&this.roundFloor>.35?{roundFloor:Math.min(.85,this.roundFloor)}:{}),
       ...(this.winks?{winks:this.winks}:{}),...(this.cheeks?{cheeks:this.cheeks}:{}),
+      ...(this.puffPeak?{puffPeak:this.puffPeak}:{}),
       lids:this.lids,
       left:this.left,right:this.right,closed:this.closed,jawGain:this.jawGain,
       neutral:this.neutral,smileGain:clamp(.95/(sample.smile-this.neutral),.9,4.4)
@@ -292,12 +357,12 @@ class Guide {
 }
 
 const middle=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
-function fitCheeks(idle,held){
-  if(!idle||idle.length<3||held.length<3)return;
-  const base=middle(idle),high=middle(held),span=high-base;
-  const jitter=Math.max(middle(idle.map(x=>Math.abs(x-base))),middle(held.map(x=>Math.abs(x-high))));
-  if(span<Math.max(.012,4*jitter)||span>.11)return;
-  return {base,span};
+function fitCheeks(base,held){
+  const widths=held.map(s=>cheekChange(s.cheek,base)).filter(Number.isFinite);
+  if(widths.length<3)return;
+  const span=middle(widths),jitter=middle(widths.map(x=>Math.abs(x-span)));
+  if(span<Math.max(base.min,2.5*jitter))return;
+  return {...base,span};
 }
 
 function correctWink(target,profile){
@@ -385,7 +450,7 @@ export class TrackingFilter {
   #guide=null;
   get guide(){
     const state=this.#guide?.state;
-    if(state?.step==='puff'&&!this.#guide.cheekBase)return {...state,retryCheeks:true};
+    if(state?.step==='puff'&&this.#guide.needCheeks&&!this.#guide.samples.length)return {...state,retryCheeks:true};
     if(this.#guide?.saved)return {...state,restoring:true};
     if(state?.step==='left'||state?.step==='right')
       return {...state,position:this.#guide.position};
@@ -395,7 +460,7 @@ export class TrackingFilter {
   // velocities, raw poses and old wrist predictions belong to the old feed.
   resumeCalibration(){
     const next=new TrackingFilter(this.mount);
-    if(this.center)next.center=medians([this.center],[...channels,'faceWidth']);
+    if(this.center)next.center=medians([this.center],[...channels,'faceWidth','lipGap']);
     next.profile=this.profile;
     next.neutralShoulders=this.neutralShoulders;
     if(!this.seating)next.seating=null;
@@ -510,6 +575,7 @@ export class TrackingFilter {
     const valid=raw && !raw.occluded && channels.every(k=>Number.isFinite(raw[k]));
     const fresh=valid && arrival-time<300;
     const initialFront=this.#guide?.startup && this.#guide.state.step==='front';
+    cheek=cheekPair(cheek);
     const profile=this.#guide?.collect(fresh ? raw : null,time,this.mount,cheek);
     if (!valid) return;
 
@@ -529,14 +595,26 @@ export class TrackingFilter {
     }
     const target=normalize(raw,this.center??raw,this.mount,this.profile);
     if(raw.eyeMeasured&&!raw.eyeCovered)correctWink(target,this.profile);
-    const fit=this.profile?.cheeks;
-    if(fresh&&fit&&Number.isFinite(cheek)&&!raw.mouthCovered&&raw.jaw<=.10&&raw.smile<=.40&&
-      Math.abs(target.yaw)<.52&&Math.abs(target.pitch)<.52&&time-this.lastFace<450){
-      const amount=(cheek-fit.base)/fit.span;
-      const lift=amount<2.6?ease((amount-.33)/.62):0;
-      if(this.lastLift>0)target.puff=Math.max(target.puff,Math.min(lift,this.lastLift));
+    const fitting=this.#guide?.state.step==='puff';
+    const fit=fitting?this.#guide.cheekBase:this.profile?.cheeks;
+    const parted=partedLips(raw,this.center??raw,this.profile);
+    const visible=fresh&&!raw.mouthCovered&&!raw.eyeCovered&&raw.smile<=.40&&parted<.018&&
+      Math.abs(target.yaw)<.52&&Math.abs(target.pitch)<.52&&time-this.lastFace<450;
+    if(visible&&this.profile?.puffPeak&&raw.jaw<=.10&&target.puff>.12)
+      target.puff=Math.max(target.puff,clamp((target.puff-.12)/(this.profile.puffPeak-.12)));
+    if(visible&&fit&&cheek&&raw.jaw<=.18){
+      const amount=cheekChange(cheek,fit)/(fit.span??fit.min*1.35);
+      const lift=fitting||amount<2.6?ease((amount-.33)/.62):0;
+      this.heldLift=Math.min(lift,this.lastLift||0);
       this.lastLift=lift;
-    }else this.lastLift=0;
+      this.liftAt=time;
+    }else if(!visible||!fit||cheek||raw.jaw>.10||time-this.liftAt>155){
+      this.lastLift=this.heldLift=0;
+    }
+    if(this.heldLift)target.puff=Math.max(target.puff,this.heldLift);
+    // Spreading the mouth can also widen the cheek contour. A verified
+    // vowel must not be sealed shut by the simultaneous optical puff.
+    target.puff*=1-ease((parted-.009)/.009);
     // Keep an observed closure visible through at least one render tick,
     // even when the next camera sample reopens before the next paint.
     const elapsed=time-this.lastFace;
@@ -714,9 +792,13 @@ const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영
 // keep a clear tip crossing the lip. Fit and playback use the same scale.
 function tongueEvidence(pose,optical){
   if(!Number.isFinite(optical)||optical<0||optical>1||pose.mouthCovered||pose.occluded)return;
-  const vowel=ease(((pose.round??0)-.52)/.31);
+  // Lips can round around a short tongue tip. A rounded, genuinely open
+  // vowel is the ambiguous case, not pursing by itself.
+  const vowel=ease(((pose.round??0)-.52)/.31)*ease((pose.jaw-.055)/.15);
   const clearTip=ease((optical-.79)/.16);
-  return optical*(1-.69*vowel*(1-clearTip));
+  // A sustained "oo" must also fall below the lowest fitted release
+  // threshold, even when it immediately follows a confirmed tongue.
+  return optical*(1-.88*vowel*(1-clearTip));
 }
 const maxOpenEvidence=.42;
 
@@ -730,6 +812,7 @@ export class TongueTracker {
   value=0;
   pending=0;
   lastSeen=-Infinity;
+  lastTip=-Infinity;
   resume(){
     // Only completed references cross a same-device restart. No live
     // expression value or partially completed hold is evidence afterward.
@@ -816,7 +899,8 @@ export class TongueTracker {
     if(this.step===1&&(pose.jaw>.12||signal>maxOpenEvidence))
       return this.resetHold('입술을 가볍게 다물어 주세요.');
     if(this.step===2){
-      if(pose.jaw<this.closed+.13)return this.resetHold('혀를 입안에 두고 “아” 하듯 입을 열어 주세요.');
+      if(pose.jaw<this.closed+.13&&!(pose.lipGap>=.078))
+        return this.resetHold('혀를 입안에 두고 “아” 하듯 입을 열어 주세요.');
       if(signal>maxOpenEvidence)return this.resetHold('혀가 함께 보여요. 혀끝을 아랫니 뒤에 두고 입을 조금만 벌려 주세요.');
     }
     if(this.step===3&&signal<Math.max(.32,this.base+.20))
@@ -853,23 +937,31 @@ export class TongueTracker {
       this.pending=this.value=0;
       if(this.step)this.resetHold();
     }
-    if(!pose||pose.mouthCovered||pose.occluded||!Number.isFinite(pose.jaw)||
-       !Number.isFinite(signal)||signal<0||signal>1)signal=undefined;
+    const visible=pose&&!pose.mouthCovered&&!pose.occluded&&Number.isFinite(pose.jaw)&&!this.unavailable;
+    if(!visible||!Number.isFinite(signal)||signal<0||signal>1)signal=undefined;
     if(signal!==undefined)this.lastSeen=time;
     if(this.step){
       this.collect(pose,signal,time);
       return 0;
     }
-    if(signal===undefined||this.unavailable){
+    if(!visible){
       this.pending=0;
       return this.value=0;
     }
-    // Confirm onset on separate camera frames. Once active allow a
-    // smaller protrusion without rapidly alternating between two mouths.
-    const active=this.pending>=2;
-    this.pending=signal>=(active?this.off:this.on)?Math.min(this.pending+1,2):0;
-    const target=this.pending===2?ease((signal-this.off)/(this.full-this.off)):0;
-    const tau=target>this.value?56:68;
+    // Two distinct samples must confirm onset. A lip landmark can then
+    // jump to the tip for one capture. Bridge that gap on the capture
+    // clock, never renewing the hold on missing or negative evidence.
+    const active=this.pending===2;
+    if(signal>=(active?this.off:this.on)){
+      this.pending=Math.min(this.pending+1,2);
+      if(this.pending===2)this.lastTip=time;
+    }else if(active&&time-this.lastTip<=(signal===undefined?150:130)){
+      return this.value;
+    }else this.pending=0;
+    // The off threshold gates presence, not extension length. Keep a
+    // confirmed shallow tip visible instead of reducing it to a smile.
+    const target=this.pending===2 ? .62+.38*ease((signal-this.off)/(this.full-this.off)) : 0;
+    const tau=target>this.value?56:this.pending===2?110:44;
     this.value=lerp(this.value,target,1-Math.exp(-Math.min(elapsed,100)/tau));
     return this.value=this.value<.007?0:this.value;
   }
@@ -882,7 +974,7 @@ export function createCamera(video, update) {
     if(!session?.ready)return;
     const step=session.filter.guide?.step;
     const enabled=avatar==='maltese'&&
-      (step==='closed'||step==='puff'||!!session.filter.profile?.cheeks);
+      (step==='front'||step==='closed'||step==='puff'||!!session.filter.profile?.cheeks);
     if(enabled===!!session.cheekActive)return;
     session.cheekActive=enabled;
     session.detector?.setCheekEnabled?.(enabled);
@@ -1059,8 +1151,12 @@ export function createCamera(video, update) {
       }
       const before=session.tongue&&session.filter.guide;
       session.filter.push(pose?measurement:null,time,arrival,cheekSignal);
-      if(nodes?.detail&&session.filter.lastFace===time&&session.filter.pose.puff)
-        session.nodes={...session.nodes,detail:{...session.nodes.detail,puff:session.filter.pose.puff}};
+      if(nodes?.detail&&session.filter.lastFace===time&&!measurement.mouthCovered){
+        const {jaw,puff}=session.filter.pose;
+        const detail={...session.nodes.detail,puff};
+        if(Number.isFinite(detail.jaw))detail.jaw=jaw;
+        session.nodes={...session.nodes,detail};
+      }
       if(before)session.tongue.followGuide(before,session.filter.guide,tongueSignal);
       updateCheeks(session);
       if(session.filter.lastFace===time){

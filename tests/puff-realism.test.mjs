@@ -98,3 +98,42 @@ test('A brief processing stall clears the active puff without mistaking it for a
   assert.equal(sample(tracker,1430,{left:.04}),0);
   assert.ok(sample(tracker,1555,{left:.04})>.7);
 });
+
+test('A small sustained bilateral expansion clears the guide despite slight yaw, asymmetry and weak scores',()=>{
+  for(const fps of [7,12,32]){
+    const tracker=baseline(fps);
+    for(let i=fps;i<fps*3;i++){
+      const wobble=.001*Math.sin(i);
+      const value=sample(tracker,1000*i/fps,{left:.015+wobble,right:.011-wobble,
+        pose:{round:.33,smile:.06},yaw:.07,roll:.18,mouth:.32});
+      if(i===fps)assert.equal(value,0);
+      if(i>=2*fps)assert.ok(value>.45);
+    }
+    for(let i=3*fps;i<=4*fps;i++)sample(tracker,1000*i/fps);
+    assert.equal(tracker.puff,0);
+  }
+});
+
+test('A naturally rounded resting mouth at laptop height still learns a closed-lip reference',()=>{
+  const tracker=new MouthGestures();
+  const rest={pose:{round:.78,smile:.08,jaw:.016},pitch:.58};
+  for(let i=0;i<16;i++)assert.equal(sample(tracker,100*i,rest),0);
+  for(let i=16;i<26;i++)sample(tracker,100*i,{...rest,left:.018,
+    pose:{round:.86,smile:.06,jaw:.08},pitch:.55,mouth:.32});
+  assert.ok(tracker.puff>.75);
+});
+
+test('Sealed lips, scale noise and slight one-sided changes alone do not inflate the cheeks',()=>{
+  for(const input of [{left:.024,right:.003},{left:.006},{left:.016,mouth:.40},
+    {left:.02,gap:.029},{left:.018,pose:{round:.83}},{left:.016,pose:{smile:.48}}]){
+    const tracker=baseline();
+    for(let i=0;i<32;i++)assert.equal(sample(tracker,1000+i*32,input),0);
+  }
+});
+
+test('A brief glance does not replace the resting reference before a puff',()=>{
+  const tracker=baseline(10);
+  for(let i=0;i<3;i++)assert.equal(sample(tracker,1000+i*100,{yaw:.31}),0);
+  for(let i=0;i<7;i++)sample(tracker,1300+i*100,{left:.016});
+  assert.ok(tracker.puff>.75);
+});

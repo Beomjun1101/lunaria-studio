@@ -334,10 +334,10 @@ function showGuide(now=null){
   const retry=step==='tongue'&&!guide.retryOpen||step==='puff'&&!guide.retryCheeks;
   $('retryReference').hidden=!retry;
   if(retry)set('retryReference',step==='puff'?'평소 볼 너비 다시 맞추기':'입 벌림 다시 맞추기');
-  const onTarget=turning&&holding&&tracking==='live'&&now-camera.lastFace<210;
+  const onTarget=(turning&&holding||step==='puff'&&progress>0&&!hint)&&tracking==='live'&&now-camera.lastFace<210;
   set('guideTitle',onTarget?'좋아요, 그대로 유지하세요':title);
   set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 정면에서 다시 시작해 주세요.':
-    onTarget?'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.':hint||
+    onTarget?(step==='puff'?'양 볼의 변화가 잡혔어요. 잠깐만 유지해 주세요.':'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.'):hint||
       (step==='open'&&guide.withTongue?'혀를 입안에 두고 “아” 하듯 입을 열어 주세요.':help));
   if($('guideProgress').value!==progress)$('guideProgress').value=progress;
 }
@@ -904,27 +904,32 @@ function showTracking(pose,now){
 let frameCount=0,statsSince;
 function showPerformance(now){
   if(statsSince==null||now-statsSince>3000){
+    popout.sampleRate(now);
     statsSince=now;frameCount=0;slowWindows=fastWindows=0;return;
   }
   frameCount++;
   const elapsed=now-statsSince;
   if(elapsed<1000)return;
   const rate=Math.round(frameCount*1000/elapsed);
+  const accepted=popout.sampleRate(now);
   // Keep physical size and the underlying camera resolution independent
   // of encoding quality. Slow encoders get fewer pixels, never stale poses.
   if(popout.active){
-    slowWindows=rate<26?slowWindows+1:0;
-    fastWindows=rate>=31?fastWindows+1:0;
+    const effective=Math.min(rate,accepted??rate);
+    slowWindows=effective<26?slowWindows+1:0;
+    fastWindows=effective>=31?fastWindows+1:0;
     if(slowWindows>=2){mirrorQuality=Math.max(.65,mirrorQuality-.175);slowWindows=0;}
     if(fastWindows>=9){mirrorQuality=Math.min(1,mirrorQuality+.175);fastWindows=0;}
   }else{slowWindows=fastWindows=0;mirrorQuality=1;}
   $('renderRate').textContent=rate+' FPS';
   const stats=$('performance'), lag=camera.processingMs;
-  stats.hidden=!camera.active;
-  if(camera.active){
+  stats.hidden=!camera.active&&accepted===null;
+  if(!stats.hidden){
     const reduced=model.budget?.scale<.98||camera.reduced||mirrorQuality<1;
-    stats.textContent='얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · 처리 '+
-      (Number.isFinite(lag)?Math.round(lag)+' ms':'대기 중')+(reduced?' · 부하 자동 조절 중':'');
+    const trackingRate=camera.active?'얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · 처리 '+
+      (Number.isFinite(lag)?Math.round(lag)+' ms':'대기 중'):'';
+    stats.textContent=[trackingRate,accepted!==null?'투명 창 전송 '+accepted+' FPS':'',
+      reduced?'부하 자동 조절 중':''].filter(Boolean).join(' · ');
   }
   frameCount=0;statsSince=now;
   updateNotice();

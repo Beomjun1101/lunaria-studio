@@ -6,7 +6,7 @@ import {CheekSensor} from '../studio/cheek-sensor.js';
 // and puffed cheeks, as can occur with webcam face landmark regression.
 function fixture({angle=0,span=160,width=640,height=480,x=width/2,y=height*.42,
   left=0,right=left,skin=[212,162,130],room=[68,79,95],exposure=1,
-  gap=.005,video=false,flat=false,missing=false}={}){
+  gap=.005,video=false,flat=false,missing=false,blur=0,grain=0,shadow=false}={}){
   const points=[],c=Math.cos(angle),s=Math.sin(angle);
   for(const [id,u,v] of [[127,-.5,-.05],[356,.5,-.05],[234,-.5,.05],[454,.5,.05],[13,0,.36],[14,0,.36+gap]]){
     points[id]={x:(x+span*(c*u-s*v))/width,y:(y+span*(s*u+c*v))/height};
@@ -14,9 +14,11 @@ function fixture({angle=0,span=160,width=640,height=480,x=width/2,y=height*.42,
   const pixel=(i,j)=>{
     const u=((i-x)*c+(j-y)*s)/span,v=((j-y)*c-(i-x)*s)/span;
     const edge=.45-.34*(v-.33)+(u<0?left:right);
-    const mix=flat||missing&&u>0?0:Math.min(1,Math.max(0,(Math.abs(u)-edge)*span*.66+.5));
+    const t=Math.min(1,Math.max(0,(Math.abs(u)-edge)*span*(blur?1/blur:.66)+.5));
+    const mix=flat||missing&&u>0||shadow&&v>.375 ? 0 : blur ? t*t*(3-2*t) : t;
     const shade=1-.34*(Math.abs(u)-.25);
-    return [...skin.map((ch,n)=>((1-mix)*ch*shade+mix*room[n])*exposure),255];
+    const noise=grain*Math.sin(i*4.3+j*2.6);
+    return [...skin.map((ch,n)=>((1-mix)*ch*shade+mix*room[n])*exposure+noise),255];
   };
   return {points,frame:video?{videoWidth:width,videoHeight:height,pixel}:{width,height,pixel}};
 }
@@ -84,6 +86,45 @@ test('One-sided changes, unobservable contours, speech, turn and smile cannot su
   }
   for(const pose of [{jaw:.3},{smile:.6},{mouthCovered:true},{eyeCovered:true},
     {occluded:true},{yaw:.42},{pitch:-.65}])assert.equal(sample(sensor,{left:.04},pose),undefined);
+});
+
+test('A subtle puff is measurable against a dim soft background on both sides of a slightly turned face',t=>{
+  mockCanvas(t);
+  const sensor=new CheekSensor();
+  for(const [span,angle,exposure] of [[96,-.13,.28],[123,.09,.7],[186,.28,.85]]){
+    const capture=(lift,jaw)=>{
+      const {frame,points}=fixture({span,angle,exposure,blur:6,grain:1.2,skin:[107,78,58],
+        room:[79,63,48],left:.012+lift,right:-.007+lift});
+      return sensor.samplePair(frame,points,{yaw:.12,pitch:.15,smile:.03,jaw,round:.82});
+    };
+    const rest=capture(0,.04),held=capture(.014,.13);
+    assert.ok(rest&&held,`span ${span}, exposure ${exposure}`);
+    assert.ok(rest.left-rest.right>.012&&rest.left-rest.right<.026);
+    for(const side of ['left','right']){
+      const change=held[side]-rest[side];
+      assert.ok(change>.008&&change<.021,`${side} shift ${change}`);
+    }
+  }
+  assert.equal(sample(sensor,{gap:.024},{jaw:.13}),undefined);
+  assert.equal(sample(sensor,{flat:true,grain:1.2},{jaw:.13}),undefined);
+});
+
+test('Partially obscured scan rows still give the same centred width',t=>{
+  mockCanvas(t);
+  const sensor=new CheekSensor(),base=sample(sensor,{});
+  assert.ok(Math.abs(sample(sensor,{shadow:true})-base)<.004);
+  assert.ok(Math.abs(sample(sensor,{shadow:true,left:.019})-base-.019)<.004);
+});
+
+test('The lower laptop mount still measures both cheeks through the tongue sensor pitch range',t=>{
+  mockCanvas(t);
+  const sensor=new CheekSensor();
+  for(const pitch of [-.56,.56,.60]){
+    const rest=sample(sensor,{angle:.16},{pitch});
+    const puff=sample(sensor,{angle:.16,left:.017},{pitch,jaw:.13});
+    assert.ok(puff-rest>.011&&puff-rest<.023);
+  }
+  assert.equal(sample(sensor,{left:.02},{pitch:.61}),undefined);
 });
 
 test('Transient cheek strips are small, cleared on both sides and released when disabled',t=>{

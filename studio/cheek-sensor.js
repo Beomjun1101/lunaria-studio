@@ -1,13 +1,13 @@
 // Two short scans along the sides of the face. Nothing is written to a
-// visible canvas. Only a width in units of the upper face leaves sample().
+// visible canvas. Only widths in units of the upper face leave the sensor.
 const span=128,width=48,height=24,inner=32,top=30;
 const visible=p=>p?.x>0&&p.x<1&&p.y>0&&p.y<1&&(p.presence??1)>=.4;
 
 // Find the skin boundary on a three-row strip, from cheek towards background.
 // Relative brightness and chromaticity differences use the same frame for
 // both samples. The reference is local, with no assumed skin or room colour.
-function boundary(pixels,y){
-  let best=.071,position;
+function boundary(pixels,y,scores){
+  let best=.052,position;
   let red=0,blue=0,light=0;
   const start=y*width*4,stride=width*4;
   for(let i=start;i<start+6*4;i+=4){
@@ -15,38 +15,52 @@ function boundary(pixels,y){
     blue+=pixels[i+2];
     light+=pixels[i]+pixels[i+1]+pixels[i+2];
   }
-  if(light<6*72||light>6*744)return;
+  if(light<6*54||light>6*744)return;
   const r0=red/light,b0=blue/light;
-  // Two columns on either side of a candidate edge, averaged vertically.
-  for(let x=10;x<=42;x++){
+  // Use two 2×3 boxes. A second, wider spacing can distinguish a blurred
+  // cheek contour from a gradual change of light across the face.
+  function contrast(x,pad){
     let r=0,g=0,b=0,R=0,G=0,B=0;
     const mid=start+4*x;
     for(let row=mid-stride;row<=mid+stride;row+=stride){
-      r+=pixels[row-8]+pixels[row-4];
-      g+=pixels[row-7]+pixels[row-3];
-      b+=pixels[row-6]+pixels[row-2];
-      R+=pixels[row]+pixels[row+4];
-      G+=pixels[row+1]+pixels[row+5];
-      B+=pixels[row+2]+pixels[row+6];
+      const i=row-pad,j=row+pad;
+      r+=pixels[i-8]+pixels[i-4];
+      g+=pixels[i-7]+pixels[i-3];
+      b+=pixels[i-6]+pixels[i-2];
+      R+=pixels[j]+pixels[j+4];
+      G+=pixels[j+1]+pixels[j+5];
+      B+=pixels[j+2]+pixels[j+6];
     }
     const a=r+g+b,c=R+G+B;
-    if(a<.34*light||a>1.65*light)continue;
+    if(a<.34*light||a>1.65*light)return 0;
     const deviation=Math.abs(r/a-r0)+Math.abs(b/a-b0);
-    if(deviation>.095)continue;
+    if(deviation>.095)return 0;
     const intensity=Math.abs(a-c)/(a+c);
     const chroma=c>180?Math.abs(r/a-R/c)+Math.abs(b/a-B/c):0;
-    const contrast=(intensity+1.65*chroma)*(1-5*deviation);
-    if(contrast>best){best=contrast;position=x;}
+    return (intensity+1.65*chroma)*(1-5*deviation);
   }
-  return position;
+  for(let x=10;x<=42;x++){
+    const score=scores[x]=.4*contrast(x,0)+.6*contrast(x,8);
+    if(score>best){best=score;position=x;}
+  }
+  if(position===undefined)return;
+  // Weight the peak and its neighbours to resolve small movements without
+  // jumping a full pixel when a softened edge crosses a column boundary.
+  let centroid=0,total=0;
+  for(let x=Math.max(10,position-2);x<=Math.min(42,position+2);x++){
+    const weight=Math.max(0,scores[x]-.4*best);
+    centroid+=x*weight;
+    total+=weight;
+  }
+  return centroid/total;
 }
 
 function radius(pixels){
   // Require consistent edges both above and below the cheek centre. Using
   // opposing rows avoids reporting a wider cheek if its lower edge is lost.
-  const rows=[];
+  const rows=[],scores=new Float32Array(width);
   for(let y=1;y<height/2;y+=2){
-    const a=boundary(pixels,y),b=boundary(pixels,height-1-y);
+    const a=boundary(pixels,y,scores),b=boundary(pixels,height-1-y,scores);
     if(a!==undefined&&b!==undefined)rows.push((a+b)/2);
   }
   if(rows.length<4)return;
@@ -66,12 +80,16 @@ export class CheekSensor {
     }catch{this.unavailable=true;}
   }
 
-  // Radius is typically around .44 with a relaxed mouth. A 3% outward
-  // shift on each side adds .03. Calibrate against the user's neutral and
-  // held puff, rejecting separation below ~.012 (1.5 sampled pixels).
+  // Scalar compatibility for callers without independent rest widths.
   sample(frame,points,pose){
+    const pair=this.samplePair(frame,points,pose);
+    if(pair)return Math.min(pair.left,pair.right);
+  }
+  // Preserve the two sides independently, in unmirrored image order. The
+  // narrower side can switch as the user turns even a few degrees.
+  samplePair(frame,points,pose){
     if(this.unavailable||pose.mouthCovered||pose.eyeCovered||pose.occluded||
-      Math.abs(pose.yaw)>.30||Math.abs(pose.pitch)>.55||pose.jaw>.10||pose.smile>.40)return;
+      Math.abs(pose.yaw)>.30||Math.abs(pose.pitch)>.60||pose.jaw>.18||pose.smile>.40)return;
     const [a,b,c,d,u,v]=[127,356,234,454,13,14].map(i=>points?.[i]);
     if(![a,b,c,d,u,v].every(visible))return;
     const w=frame.videoWidth||frame.width,h=frame.videoHeight||frame.height;
@@ -80,7 +98,10 @@ export class CheekSensor {
     if(!(length>=80&&dx>.82*length))return;
     const cos=dx/length,sin=dy/length,k=span/length;
     const gap=((v.y-u.y)*h*cos-(v.x-u.x)*w*sin)/length;
-    if(Math.abs(gap)>.029)return;
+    // Pursing sealed lips while holding air can elevate the jaw score.
+    // Keep the looser jaw limit only for a tight measured lip seal.
+    const maxGap=pose.jaw>.10 ? .016 : .029;
+    if(Math.abs(gap)>maxGap)return;
     const cx=(a.x+b.x+c.x+d.x)*w/4,cy=(a.y+b.y+c.y+d.y)*h/4;
     const halfW=(width*cos+height*Math.abs(sin))/(2*k);
     const halfH=(height*cos+width*Math.abs(sin))/(2*k);
@@ -111,8 +132,7 @@ export class CheekSensor {
     if(left===undefined||this.unavailable)return;
     const right=measure(1);
     if(right===undefined||this.unavailable||Math.abs(left-right)>.065)return;
-    // A one-sided contour change (a hand, hair or a turn) is insufficient.
-    return Math.min(left,right);
+    return {left,right};
   }
   dispose(){
     this.#ctx=null;

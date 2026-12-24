@@ -43,7 +43,8 @@ function clear(){
   cancelAnimationFrame(pending);
   stream.clear();
   clock.next=null;
-  rig=new Rig();
+  // A staged avatar refresh can replace the original physics module.
+  rig=new rig.constructor();
   canvas.hidden=true;
   canvas.style.visibility='hidden';
 }

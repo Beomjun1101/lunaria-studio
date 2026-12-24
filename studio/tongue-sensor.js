@@ -20,24 +20,31 @@ function score(data,inner,rim){
   const reference=pink/count,minimum=Math.max(84,.40*light/count);
   // A protrusion crosses the lower lip. A red band on that lip, teeth,
   // or a tongue visible only inside the mouth must not be enough.
-  let start,rows=0,quality=0,best=0;
+  let start,rows=0,quality=0,best=0,band,run=0;
   for(let y=top;y<height;y++){
-    let ink=0,centre=0;
-    for(let x=9;x<31;x++){
+    let ink=0,centre=0,left=0,right=0;
+    for(let x=6;x<34;x++){
       const i=(y*width+x)*4;
       const r=data[i],g=data[i+1],b=data[i+2],sum=r+g+b;
       if(sum<minimum||!data[i+3]||r-g<sum*.045)continue;
       const weight=unit(((r+b-2*g)/sum-reference-.038)/.083);
-      ink+=weight;
+      if(x>=9&&x<31)ink+=weight;
       if(x>=16&&x<24)centre+=weight;
+      if(x<10)left+=weight;
+      if(x>=30)right+=weight;
     }
     if(ink<4||centre<2.5){
       // Tolerate a single row of specular highlights at the lip.
-      if(rows&&y-start>rows){rows=quality=0;}
+      if(rows&&y-start>rows){
+        best=Math.max(best,run);
+        rows=quality=run=0;
+        band=undefined;
+      }
       continue;
     }
     if(!rows)start=y;
     rows++;
+    if(Math.min(left,right)>=1.5)band=y;
     quality+=unit(ink/10)*unit(centre/5);
     if(start>inner+1||rows<5)continue;
     const extent=y+1-rim;
@@ -53,9 +60,23 @@ function score(data,inner,rim){
     // be able to cross the normal onset threshold even without calibration.
     const covered=.78*unit((extent+2.5)/2)*unit(depth/3)*unit((rows-6)/5);
     const shape=unit((rows-3)/5)*Math.sqrt(quality/rows);
-    best=Math.max(best,Math.max(reach,covered)*shape);
+    // The coloured lower lip spans both flanks. Even if landmark 17
+    // slipped upwards, a tongue inside the mouth ends at that band. Allow
+    // for the curved bottom of the lip before counting a narrower tip.
+    // At the sampled flanks (about 11/16 of the lip radius), the arc of
+    // an elliptical lip leaves ~17% of its height and one or two rows.
+    const overhang=band===undefined?0:y-band-(1.5+.17*(band-top));
+    // When the lower-lip landmark settles on the moving tongue, the
+    // narrow tip still extends beyond the two visible sides of the lip.
+    // Require a connected, deep patch before trusting those sides.
+    const flankTip=.80*unit((overhang-1.5)/3)*unit((rows-6)/4)*unit(depth/2)*unit((extent+6)/2);
+    const tip=Math.max(flankTip,unit((overhang-1)/3)*unit((extent-1)/4));
+    const evidence=band===undefined?
+      1-.85*unit((start-top-3)/2)*unit((5-extent)/2):unit(overhang);
+    // Judge a connected patch at its bottom, after both flanks are known.
+    run=Math.max(reach,covered,tip)*shape*evidence;
   }
-  return best;
+  return Math.max(best,run);
 }
 
 export class TongueSensor {

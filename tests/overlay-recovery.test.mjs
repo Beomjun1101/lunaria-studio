@@ -81,6 +81,44 @@ function writer(...statuses){
   return {callbacks,frames,mirror,ended,retrying,tick:dt=>{time+=dt;}};
 }
 const png=new Blob(['test'],{type:'image/png'});
+test('Only the freshest encoded pose waits for a slow POST and only accepted uploads count',async()=>{
+  let now=0,finish;
+  const sent=[];
+  const canvas={toBlob:done=>done(png)};
+  const mirror=gameOverlay({performance:{now:()=>now},document:{createElement:()=>canvas},
+    async fetch(path,{headers}){
+      sent.push(JSON.parse(headers['X-Lunaria-Layout']).x);
+      if(sent.length===1)await new Promise(resolve=>{finish=resolve;});
+      return {ok:true,status:204};
+    }},()=>assert.fail('unexpected disconnect'));
+  mirror.syncLocal(true);
+  assert.equal(mirror.sampleRate(0),null);
+  mirror.present({x:.1});
+  for(const x of [.2,.3,.4]){now+=31;mirror.present({x});}
+  assert.deepEqual(sent,[.1]);
+  finish();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(sent,[.1,.4]);
+  assert.equal(mirror.sampleRate(1000),2);
+  assert.equal(mirror.sampleRate(2000),0);
+  mirror.close();
+  mirror.syncLocal(true);
+  assert.equal(mirror.sampleRate(3000),null);
+});
+test('Failed uploads do not count as transfers or flush stale queued images',async()=>{
+  const {callbacks,frames,mirror}=writer(503,204);
+  mirror.sampleRate(0);
+  mirror.present({x:.1});
+  const first=callbacks.shift()(png);
+  mirror.present({x:.2});
+  await callbacks.shift()(png);
+  await first;
+  assert.equal(mirror.sampleRate(1000),0);
+  assert.deepEqual(frames,[JSON.stringify({x:.1})]);
+  mirror.present({x:.3});
+  await callbacks.shift()(png);
+  assert.equal(mirror.sampleRate(2000),1);
+});
 test('Mirror uploads back off, recover without reopening and stop immediately on revocation',async()=>{
   for(const status of [401,403,404,410]){
     const {callbacks,frames,mirror,ended,retrying,tick}=writer(...Array(8).fill(503),204,status);

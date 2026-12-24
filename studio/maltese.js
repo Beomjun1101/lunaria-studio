@@ -48,25 +48,27 @@ function bobDepth(parts,context){
     'Q-110 131 -149 82 Q-137 104 -113 122 Q-168 108 -193 52 Q-188 74 -169 88 '+
     'C-251 42 -271 -96 -211 -211Z');
   const shade=c.createLinearGradient(-244,0,244,0);
-  for(const [t,color] of [[0,'#f6ede6'],[.08,'#ded0ce'],[.23,'#c1acb2'],[.5,'#a28996'],
-    [.77,'#c3aeb5'],[.93,'#e4d6d4'],[1,'#faf2ed']])shade.addColorStop(t,color);
+  // Continue the warm ivory of the painted fringe into the side panels.
+  // Only the interior under the jaw receives the deeper contact shadow.
+  for(const [t,color] of [[0,'#f8f4f1'],[.08,'#f2ebe7'],[.23,'#e4d7d2'],[.5,'#c6b2ad'],
+    [.77,'#e4d7d2'],[.92,'#f2ebe7'],[1,'#f8f4f1']])shade.addColorStop(t,color);
   c.fillStyle=shade;c.fill(cut);
   c.save();c.clip(cut);
   const rim=c.createLinearGradient(0,46,0,147);
-  rim.addColorStop(0,'rgba(104,70,91,.22)');
-  rim.addColorStop(.48,'rgba(208,175,177,.04)');
-  rim.addColorStop(1,'rgba(255,239,220,.54)');
+  rim.addColorStop(0,'rgba(111,78,74,.126)');
+  rim.addColorStop(.48,'rgba(228,211,203,.09)');
+  rim.addColorStop(1,'rgba(255,248,243,.68)');
   c.fillStyle=rim;c.fillRect(-260,-220,520,380);
   for(const side of [-1,1]){
     c.save();c.scale(side,1);
     const strand=(path,color)=>{c.fillStyle=color;c.fill(new Path2D(path));};
     strand('M234 -130 Q273 22 129 126 Q240 25 234 -130','#fff8f1aa');
     strand('M212 -81 Q232 56 139 105 Q201 49 212 -81','#fcf0e98f');
-    strand('M204 -48 Q203 73 102 133 Q178 78 204 -48','#8564726e');
+    strand('M204 -48 Q203 73 102 133 Q178 78 204 -48','#916f694c');
     strand('M176 9 Q161 100 77 143 Q144 92 176 9','#fff1e954');
-    strand('M119 33 Q109 110 64 145 Q97 105 119 33','#84667454');
+    strand('M119 33 Q109 110 64 145 Q97 105 119 33','#906e6840');
     strand('M151 17 Q150 101 77 140 Q126 97 151 17','#fcf0e963');
-    strand('M235 -46 Q231 36 164 90 Q222 36 235 -46','#79536275');
+    strand('M235 -46 Q231 36 164 90 Q222 36 235 -46','#87615c56');
     c.restore();
   }
   c.restore();
@@ -86,16 +88,46 @@ function bobDepth(parts,context){
   crown.addColorStop(1,'rgba(244,239,234,0)');
   hair.fillStyle=crown;
   hair.fill(new Path2D('M297 46 C318 10 373 23 422 140 C375 63 335 49 297 46Z'));
+  // Lift the ivory midtones just once, before the renderer caches the
+  // material. Keep the chestnut lock, outlines and specular glints intact.
+  const texture=hair.getImageData(0,0,560,398);
+  const pixels=texture.data;
+  for(let y=0;y<398;y++){
+    const vertical=ease((398-y)/96);
+    for(let x=63;x<497;x++){
+      const j=(y*560+x)*4;
+      if(!pixels[j+3])continue;
+      const r=pixels[j],g=pixels[j+1],b=pixels[j+2];
+      const weight=.58*vertical*ease((217-Math.abs(x-280))/96)
+        *ease((g-134)/66)*ease((47-Math.abs(r-b))/25);
+      pixels[j]+=weight*(255-r);
+      pixels[j+1]+=weight*Math.max(0,252-g);
+      pixels[j+2]+=weight*Math.max(0,246-b);
+    }
+  }
+  hair.putImageData(texture,0,0);
   contact.filter='blur(8px)';
   const shadeTop=earTop+79+14;
-  for(const [i,ear] of [parts.left,parts.right].entries()){
+  for(const [i,key] of ['left','right'].entries()){
+    const ear=parts[key];
     paintEar(contact,ear,i,280+(i?-9:9),shadeTop-earTop);
+    // This inner edge is on the ear's surface, so it travels with the fold.
+    const fur=layer(earWidth,earHeight);
+    fur.drawImage(ear,0,0,earWidth,earHeight);
+    const light=fur.createLinearGradient(i?0:earWidth,114,i?earWidth:0,42);
+    light.addColorStop(0,'rgba(132,89,79,.20)');
+    light.addColorStop(.37,'rgba(157,117,102,.05)');
+    light.addColorStop(.66,'rgba(255,252,234,.16)');
+    light.addColorStop(1,'rgba(255,252,234,0)');
+    fur.globalCompositeOperation='source-atop';
+    fur.fillStyle=light;fur.fillRect(0,0,earWidth,earHeight);
+    parts[key]=fur.canvas;
   }
   contact.filter='none';
   const shadow=contact.createLinearGradient(0,shadeTop,0,shadeTop+267);
-  shadow.addColorStop(0,'rgba(102,63,74,.28)');
-  shadow.addColorStop(.42,'rgba(107,65,81,.49)');
-  shadow.addColorStop(1,'rgba(108,72,96,0)');
+  shadow.addColorStop(0,'rgba(114,80,72,.16)');
+  shadow.addColorStop(.26,'rgba(114,80,72,.27)');
+  shadow.addColorStop(.72,'rgba(114,80,72,0)');
   contact.globalCompositeOperation='source-in';
   contact.fillStyle=shadow;contact.fillRect(0,0,560,598);
   hair.globalCompositeOperation='source-atop';
@@ -209,6 +241,14 @@ export function makeMaltese(parts,software=false){
       ctx.globalAlpha=turn;
       ctx.fillStyle=cast;ctx.fillRect(0,0,500,540);
       ctx.globalAlpha=1;
+      // As the bridge turns into profile, catch light at the tip and
+      // cast a narrow shadow back onto the cheek beneath the near eye.
+      const side=Math.sign(yaw);
+      glow(ctx,250-19*side,369+4*nod,29,18,'176,82,59',.18*turn);
+      glow(ctx,250+5*yaw,359+2*nod,11,15,'255,248,226',.57*turn);
+      glow(ctx,250+122*side,304,97,106,'152,64,63',.17*turn);
+      glow(ctx,250-120*side,374-7*nod,94,61,'255,241,215',.30*turn);
+      glow(ctx,250+57*side,467,123,50,'159,77,62',.15*turn);
     }
     // Give the bridge and both cheekbones a continuous light falloff.
     glow(ctx,251-13*yaw,346+nod*5,21,37,'172,68,52',.075+turn*.09);
@@ -218,11 +258,11 @@ export function makeMaltese(parts,software=false){
     }
     if(shape){
       const offset=socketX*(shape.gap-1);
-      paintFeature(ctx,250-socketX,socketY,shape.eyeX,shape.eyeY,-offset,()=>puppyEye(ctx,parts,p,0));
-      paintFeature(ctx,250+socketX,socketY,shape.eyeX,shape.eyeY,offset,()=>puppyEye(ctx,parts,p,1));
+      paintFeature(ctx,250-socketX,socketY,shape.eyeX,shape.eyeY,-offset,()=>puppyEye(ctx,parts,p,0,'',yaw));
+      paintFeature(ctx,250+socketX,socketY,shape.eyeX,shape.eyeY,offset,()=>puppyEye(ctx,parts,p,1,'',yaw));
     }else{
-      puppyEye(ctx,parts,p,0);
-      puppyEye(ctx,parts,p,1);
+      puppyEye(ctx,parts,p,0,'',yaw);
+      puppyEye(ctx,parts,p,1,'',yaw);
     }
     // The inflated lower cheek catches a small highlight above a diffuse
     // reflected shadow. Paint both on the skin before the face mesh bends.
@@ -392,24 +432,38 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
   draw('fringe',28,32,fringe);
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;
-    const ear=rig.ears[i]*rig.settings.earrings/75;
-    const swing=(rig.earSwing?.[i]??0)*rig.settings.earrings/75+ear*side*.68;
-    const drag=((rig.earTips?.[i]??0)-(rig.earSwing?.[i]??0))*rig.settings.earrings/75;
+    const amount=rig.settings.earrings/75;
+    const ear=.42*Math.tanh(rig.ears[i]*amount/.42);
+    const swing=rig.earSwing[i]*amount+ear*side*.48;
+    const drag=(rig.earTips[i]-rig.earSwing[i])*amount;
+    const fold=clamp((rig.earDepth?.[i]??0)*amount,-.48,.48);
     const far=ease(side*rig.yaw);
     const base=earFrames[i];
+    // Only sample the scalp at the hinge and along the hanging axis.
+    // Extending the facial grid across a loose tip can fold its triangles
+    // when the far temple recedes and the ear lifts at the same time.
+    const rootY=earTop+rootV*earHeight;
+    const hinge=project(side*rootX,rootY,false);
+    const end=project(side*(rootX+100),rootY+250,false);
+    const dx=end.x-hinge.x,dy=end.y-hinge.y;
+    const length=clamp((dy*rig.cos-dx*rig.sin)/250,.82,1.08);
+    const width=1-.06*rig.yaw**2-.17*far;
+    const sweep=clamp((dx*rig.cos+dy*rig.sin-side*(width+.17*far)*100)/250,-.14,.14);
     draw(key,10,16,(u,v)=>{
       const x=base.x+base.cos*earWidth*u-base.sin*earHeight*v;
       const y=base.y+base.sin*earWidth*u+base.cos*earHeight*v;
-      const pt=project(clamp(x,-340,340),y);
-      // The far ear turns behind the temple. Keep its root attached and
-      // reduce the projected width towards the outside edge.
-      const extra=x-clamp(x,-340,340)-far*(x-side*rootX)*.17;
+      const extra=width*(x-side*rootX)+sweep*(y-rootY);
       const bend=swing+drag*ease((v-.28)/.67)*.78;
       const free=clamp((v-rootV)/(1-rootV));
-      const drop=-15*(1-Math.cos(bend))*free-ear*90*free*free;
-      const across=extra+Math.sin(bend)*68*free*free;
-      return {x:pt.x+across*rig.cos-drop*rig.sin,
-        y:pt.y+across*rig.sin+drop*rig.cos};
+      // Bend around the ear's diagonal midline. Twist and shorten the
+      // tilted surface instead of sliding a flat cutout over the hair.
+      const radius=earWidth*((i?u:1-u)-rootV-.60*free);
+      const arc=95*Math.sin(bend)*free*(.55+.45*free);
+      const across=extra+arc+side*fold*free*(16-.16*radius);
+      const drop=(y-rootY)*length-.29*side*arc*free-21*(1-Math.cos(bend))*free
+        -(ear*78+fold*20+fold*fold*14)*free*(.62+.38*free)+radius*.11*fold*free;
+      return {x:hinge.x+across*rig.cos-drop*rig.sin,
+        y:hinge.y+across*rig.sin+drop*rig.cos};
     });
   }
 }

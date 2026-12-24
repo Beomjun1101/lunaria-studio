@@ -8,7 +8,7 @@ import {TongueTracker} from '../studio/camera.js';
 // No camera, video, image, browser or DOM is involved.
 function fixture({angle=0,width=640,height=480,size=72,cx=width/2,cy=height*.60,
   skin=[212,162,130],lip=[148,65,73],tint=[212,102,115],gap=8,thickness=4,
-  protrusion=0,teeth=false,inside=false,disconnected=false,dim=1}={}){
+  protrusion=0,teeth=false,inside=false,disconnected=false,dim=1,insideTop=.55}={}){
   const k=size/32,c=Math.cos(angle),s=Math.sin(angle),edge=gap+thickness;
   const point=(x,y)=>({x:(cx+k*(c*x-s*y))/width,y:(cy+k*(s*x+c*y))/height,z:0});
   const points=[];
@@ -22,7 +22,7 @@ function fixture({angle=0,width=640,height=480,size=72,cx=width/2,cy=height*.60,
     let rgb=skin;
     if(ellipse(16,-4,edge))rgb=lip;
     if(ellipse(14,0,gap))rgb=[39,16,17];
-    if(inside&&ellipse(9,gap*.55,gap))rgb=tint;
+    if(inside&&ellipse(9,gap*insideTop,gap))rgb=tint;
     if(teeth&&ellipse(11,0,gap*.56))rgb=[239,236,220];
     if(protrusion&&ellipse(8,2,edge+protrusion))rgb=tint;
     if(disconnected&&ellipse(8,edge+4,edge+14))rgb=tint;
@@ -139,6 +139,67 @@ test('A visible tongue can trigger the uncalibrated tracker when the lower lip f
       assert.equal(hold({angle,gap:18,inside:true,teeth:true},offset),0);
       assert.equal(hold({angle,gap:12,lip:[215,28,64],thickness:6},offset),0);
     }
+  }
+});
+
+test('A tip through barely parted lips reads even when a wide vowel exposes more pink',t=>{
+  canvas(t);
+  const sensor=new TongueSensor();
+  const read=({shift=0,...options})=>{
+    const {frame,points}=fixture(options);
+    const moved=fixture({...options,gap:options.gap+shift}).points;
+    for(const i of [14,17])points[i]=moved[i];
+    return sensor.sample(frame,points,{yaw:0,pitch:0});
+  };
+  for(const angle of [-.22,.1])for(const size of [28,80]){
+    const base={angle,size,dim:.77};
+    // The jaw estimate can move the lower-lip landmarks up while someone
+    // speaks or smiles, although the tongue stays completely behind the lip.
+    const speech=read({...base,gap:19,inside:true,teeth:true,shift:-7});
+    const smile=read({...base,gap:8,lip:[190,62,84],inside:true,shift:-3});
+    const behind=read({...base,gap:16,inside:true,insideTop:.26});
+    const faint=read({...base,gap:22,lip:[102,79,70],inside:true,insideTop:.26,shift:-7});
+    const out=read({...base,gap:2,protrusion:7});
+    const slight=read({...base,gap:4,protrusion:2});
+    for(const v of [speech,smile,behind,faint])assert.ok(v>=0&&v<.21,'interior '+v);
+    assert.ok(out>.8,'exposed tip '+out);
+    assert.ok(slight>.32&&slight<out,'shallow tip '+slight);
+    const pose={yaw:0,pitch:0,jaw:0},tracker=new TongueTracker();
+    let time=0;
+    const hold=score=>{
+      for(let i=0;i<9;i++)tracker.sample(pose,score,time+=65);
+      return tracker.value;
+    };
+    tracker.begin();hold(0);
+    pose.jaw=.3;hold(speech);hold(slight);
+    assert.ok(tracker.fitted);
+    assert.ok(hold(out)>.92);
+    assert.equal(hold(behind),0);
+    for(const v of [speech,smile,faint])assert.equal(hold(v),0);
+    assert.ok(hold(slight)>.85);
+  }
+});
+
+test('A stationary tongue stays visible while the lip landmarks drift past its tip',t=>{
+  canvas(t);
+  const sensor=new TongueSensor();
+  for(const protrusion of [4,6,8]){
+    const tracker=new TongueTracker(),pose={yaw:.1,pitch:0,jaw:.22};
+    const {frame,points}=fixture({gap:8,protrusion});
+    let time=0;
+    for(const offset of [0,protrusion+2]){
+      const moved=fixture({gap:8+offset});
+      for(const i of [14,17])points[i]=moved.points[i];
+      const signal=sensor.sample(frame,points,pose);
+      for(let i=0;i<32;i++){
+        const value=tracker.sample(pose,signal,time+=32);
+        if(offset)assert.ok(value>.60,'protrusion '+protrusion+' held at '+value);
+      }
+    }
+    const back=fixture({gap:12,inside:true,teeth:true});
+    const inside=sensor.sample(back.frame,back.points,pose);
+    for(let i=0;i<10;i++)tracker.sample(pose,inside,time+=32);
+    assert.ok(tracker.value<.02);
   }
 });
 

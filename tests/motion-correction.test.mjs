@@ -17,6 +17,23 @@ test('Only the second brief blink is suppressed, with an immediate opt-out',()=>
   assert.equal(gate.sample(eyes(1),620,true).closedR,1);
 });
 
+test('A slight squint eases out without changing deliberate eyelid closures or the opt-out',()=>{
+  let previous=0;
+  for(let i=0;i<=100;i++){
+    const input=eyes(i/100);
+    const v=new BlinkGate().sample(input,10).closedL;
+    assert.ok(v>=previous&&v<=input.closedL);
+    assert.ok(input.closedL-v<.08);
+    if(i===10)assert.ok(v<.05);
+    if(i>=30)assert.equal(v,input.closedL);
+    assert.equal(new BlinkGate().sample(input,10,false),input);
+    previous=v;
+  }
+  const wink=new BlinkGate().sample({...rest,closedL:.10,closedR:1},0);
+  assert.equal(wink.closedR,1);
+  assert.ok(wink.closedL<.05);
+});
+
 test('A wink and an intentional sustained closure remain available after a blink',()=>{
   for(const wink of [true,false]){
     const gate=new BlinkGate();

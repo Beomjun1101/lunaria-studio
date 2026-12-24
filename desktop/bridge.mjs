@@ -11,7 +11,7 @@ const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const random=()=>randomBytes(32).toString('hex');
 const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status']);
 
-export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{}}={}){
+export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview}={}){
   let active;
   function end(session=active){
     if(!session||session!==active)return;
@@ -19,6 +19,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     clearTimeout(session.startup);
     clearTimeout(session.timer);
     session.portrait?.close();
+    preview?.clear();
     session.child?.kill();
     if(session.portrait)onWindow(false);
   }
@@ -45,7 +46,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       // The browser may still be uploading textures to its second GPU
       // context. Start the shorter idle watchdog only after the first PNG.
       session.startup=setTimeout(()=>end(session),startupMs).unref();
-      session.portrait=createPortrait(origin,child);
+      session.portrait=createPortrait(origin,child,preview?.publish);
       onWindow(true);
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2,confirmPaint:true}));
     }catch{
@@ -60,6 +61,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(h.host!==host||h.authorization||h.cookie)return res.writeHead(403).end();
     const origin='http://'+host;
     if(!routes.has(req.url)){
+      if(preview&&req.url.startsWith(preview.path))return preview.receive(req,res,origin);
       if(!active?.portrait)return res.writeHead(404).end();
       return active.portrait.receive(req,res);
     }
@@ -104,7 +106,21 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const bridge=createBridge({onWindow:open=>{
+  let preview;
+  if(process.argv.includes('--obs')){
+    const {createObsPreview}=await import('./obs-preview.mjs');
+    const {readFileSync}=await import('node:fs');
+    preview=createObsPreview(readFileSync(new URL('../.local/obs.key',import.meta.url),'utf8').trim());
+    if(process.argv.includes('--stats')){
+      let before={...preview.stats},last=Date.now();
+      setInterval(()=>{
+        const now=Date.now(),dt=(now-last)/1000;
+        console.log('FPS',...Object.keys(before).map(k=>((preview.stats[k]-before[k])/dt).toFixed(1)));
+        before={...preview.stats};last=now;
+      },3000).unref();
+    }
+  }
+  const bridge=createBridge({preview,onWindow:open=>{
     if(process.env.LUNARIA_STANDBY==='1')console.log(open?'LUNARIA_OVERLAY_OPEN':'LUNARIA_OVERLAY_CLOSED');
   }});
   process.once('exit',()=>bridge.end());

@@ -59,11 +59,19 @@ const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 // even when the destination monitor is wider or narrower. Only the padded
 // avatar region is transmitted. Its transparent margins allow limb motion.
 export function mirrorFrame(width,height,screen,settings,project,quality=1){
+  // The desktop overlay spans the full monitor, including the Dock. Project
+  // against its real aspect so a narrow settings panel cannot push a
+  // right-aligned avatar towards the middle of a wider output.
+  if(screen?.width>0&&screen?.height>0){
+    width=screen.width;
+    height=screen.height;
+  }
   const stage=project(width,height,{broadcast:true},settings);
   const scale=stage.scale/height;
   const center=(stage.x+552*stage.scale)/width;
   const waist=(stage.y+1440*stage.scale)/height;
-  const aspect=clamp((screen?.availWidth||width)/(screen?.availHeight||height),.1,10);
+  const aspect=clamp(screen?.width>0&&screen?.height>0?width/height:
+    (screen?.availWidth||width)/(screen?.availHeight||height),.1,10);
   const half=1350*scale/aspect;
   const left=Math.max(0,center-half),right=Math.min(1,center+half);
   const top=Math.max(0,waist-(1790+headroom(settings))*scale),bottom=Math.min(1,waist);
@@ -103,13 +111,44 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     generation++;
     const previous=active;
     active=null;
+    previous?.encoder?.terminate();
     if(previous?.timer)clearTimeout(previous.timer);
     if(previous?.token)release(previous.token);
+  }
+  function retire(frame){
+    frame.encoder?.terminate();
+    frame.encoder=null;
+    frame.pending=null;
   }
   function attach(token){
     const canvas=host.document.createElement('canvas');
     if(typeof canvas.toBlob!=='function')throw Error('unsupported');
-    active={token,canvas,pending:null,failures:0,retryAt:0};
+    const frame=active={token,canvas,pending:null,uploading:false,queued:null,accepted:0,failures:0,retryAt:0,serial:0};
+    if(!host.Worker||!host.OffscreenCanvas||!host.createImageBitmap)return;
+    // A background tab may wait a full second for the main-thread PNG
+    // idle task. Encode the isolated portrait in a worker, even when the
+    // studio is visible, so changing tabs can't strand an in-flight paint.
+    try{
+      const worker=frame.encoder=new host.Worker(new URL('./overlay-encoder.js',import.meta.url));
+      worker.onerror=worker.onmessageerror=()=>{
+        if(frame===active&&worker===frame.encoder)retire(frame);
+      };
+      worker.onmessage=({data})=>{
+        if(frame!==active||worker!==frame.encoder||data.id!==frame.pending?.id)return;
+        if(data.blob?.type!=='image/png'){retire(frame);return;}
+        return encoded(frame,frame.pending,data.blob);
+      };
+    }catch{retire(frame);}
+  }
+  // Measure successful transfers on the render clock. Opening, reopening
+  // or resuming starts a fresh interval, never a partial low-FPS sample.
+  function sampleRate(now){
+    if(!active)return null;
+    const elapsed=now-active.since;
+    const rate=elapsed>=1000&&elapsed<=3000?Math.round(active.accepted*1000/elapsed):null;
+    active.since=now;
+    active.accepted=0;
+    return rate;
   }
   function syncLocal(enabled){
     if(enabled&&!active)attach(null);
@@ -141,34 +180,23 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   }
 
   function fail(frame){
+    frame.queued=null;
+    frame.pending=null;
     const now=clock();
     frame.outage??=now;
     if(now-frame.outage>=10000){close();disconnected(false);return;}
     if(++frame.failures===3)recovery(true);
     if(frame.failures>1)frame.retryAt=now+Math.min(800,32*2**(frame.failures-2));
   }
-  // Capture the layout with the pixels. A slow encoder can skip poses, but
-  // must never send an earlier pose with the next slider position.
-  function present(layout){
-    const frame=active;
-    if(!frame)return;
-    const now=clock();
-    if(now<frame.retryAt)return;
-    // A hidden canvas or a lost graphics context can strand a toBlob
-    // callback. Retire only an encoder, never overlap two uploads.
-    if(frame.pending){
-      if(frame.pending.uploading||now-frame.pending.time<1500)return;
-      frame.pending=null;
-      fail(frame);
-      if(frame!==active||now<frame.retryAt)return;
-    }
-    const bounds=JSON.stringify(layout);
-    const capture=frame.pending={time:now,uploading:false};
-    const upload=async blob=>{
-      if(frame!==active||capture!==frame.pending)return;
-      capture.uploading=true;
+  // Encode the next pose during the previous POST. Never run concurrent
+  // uploads or build a backlog. A newer PNG replaces a waiting one.
+  async function send(frame){
+    while(frame===active&&!frame.uploading&&frame.queued){
+      const {blob,bounds,time}=frame.queued;
+      frame.queued=null;
+      if(clock()-time>=250)return;
+      frame.uploading=true;
       try{
-        if(clock()-capture.time>=1500||!blob||blob.type!=='image/png')throw Error();
         const response=frame.token?await post('frame',frame.token,blob,bounds):
           await host.fetch('/broadcast/portrait',{method:'POST',credentials:'same-origin',
             redirect:'error',signal:AbortSignal.timeout(1200),body:blob,
@@ -178,6 +206,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
           close();disconnected(response.status===410);return;
         }
         if(!response.ok)throw Error();
+        frame.accepted++;
         if(frame.timer&&response.headers?.get('X-Overlay-Ready')==='1'){
           clearTimeout(frame.timer);
           frame.timer=null;
@@ -188,19 +217,60 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
         frame.failures=frame.retryAt=0;
       }catch{
         if(frame===active)fail(frame);
-      }finally{if(frame.pending===capture)frame.pending=null;}
-    };
-    try{frame.canvas.toBlob(upload,'image/png');}
-    catch{frame.pending=null;fail(frame);}
+      }finally{frame.uploading=false;}
+    }
+  }
+  function encoded(frame,capture,blob){
+    if(frame!==active||capture!==frame.pending)return;
+    frame.pending=null;
+    if(!blob||blob.type!=='image/png'){fail(frame);return;}
+    if(!frame.encoder&&clock()-capture.time>=250)frame.slowEncoder=true;
+    frame.queued={...capture,blob};
+    return send(frame);
+  }
+  function present(layout){
+    const frame=active;
+    if(!frame)return;
+    const now=clock();
+    if(now<frame.retryAt)return;
+    // A hidden canvas or a lost context can strand an encoder callback.
+    if(frame.pending){
+      if(now-frame.pending.time<1500)return;
+      retire(frame);
+      fail(frame);
+      if(frame!==active||now<frame.retryAt)return;
+    }
+    const capture=frame.pending={time:now,bounds:JSON.stringify(layout),id:++frame.serial};
+    try{
+      const worker=frame.encoder;
+      if(worker){
+        // Snapshot now, before WebGL discards the drawing buffer. Only
+        // the avatar surface is ever transferred, without keys or layout.
+        host.createImageBitmap(frame.canvas).then(bitmap=>{
+          if(frame!==active||capture!==frame.pending){bitmap.close();return;}
+          try{worker.postMessage({id:capture.id,bitmap},[bitmap]);}
+          catch{bitmap.close();retire(frame);}
+        },()=>{if(frame===active&&capture===frame.pending)retire(frame);});
+      }else if((host.document.hidden||frame.slowEncoder)&&frame.canvas.toDataURL){
+        // Compatibility path for browsers without a usable worker. Avoid
+        // scheduling another idle callback when idle time is unavailable.
+        const url=frame.canvas.toDataURL('image/png');
+        if(!url.startsWith('data:image/png;base64,'))throw Error('encoding');
+        const raw=atob(url.slice(22)),bytes=new Uint8Array(raw.length);
+        for(let i=0;i<raw.length;i++)bytes[i]=raw.charCodeAt(i);
+        encoded(frame,capture,new Blob([bytes],{type:'image/png'}));
+      }else frame.canvas.toBlob(blob=>encoded(frame,capture,blob),'image/png');
+    }
+    catch{retire(frame);fail(frame);}
   }
   function target(renew){
     if(!active)return null;
     if(renew){
       active.canvas=active.canvas.cloneNode(false);
-      if(!active.pending?.uploading)active.pending=null;
+      active.pending=active.queued=null;
     }
     return active.canvas;
   }
-  return {start,syncLocal,close,present,target,get waiting(){return !!active?.timer;},
+  return {start,syncLocal,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
     get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

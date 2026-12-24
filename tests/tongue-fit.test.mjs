@@ -65,6 +65,29 @@ test('A single capture, duplicate timestamps and a dropped camera cannot arm a t
   assert.equal(tracker.state.progress,0);
 });
 
+test('At 8–32 Hz only a confirmed tip bridges one missing sample, never loss of face',()=>{
+  for(const dt of [31.25,50,100,125]){
+    const tracker=new TongueTracker();
+    let time=0;
+    const read=score=>tracker.sample(rest,score,time+=dt);
+    for(let i=0;i<8;i++){
+      assert.equal(read(.9),0);
+      assert.equal(read(undefined),0);
+    }
+    for(let i=0;i<10;i++)read(.94);
+    for(let i=0;i<20;i++){
+      assert.ok(read(i%2?0:undefined)>.90);
+      assert.ok(read(.94)>.90);
+    }
+    for(let i=0;i<Math.ceil(410/dt);i++)read(undefined);
+    assert.equal(tracker.value,0);
+    assert.equal(read(.94),0);
+    assert.ok(read(.94)>0);
+    assert.equal(tracker.sample({...rest,occluded:true},.94,time+=dt),0);
+    assert.equal(read(.94),0);
+  }
+});
+
 test('Sparse explicit tracking values and diagnostic status stay independent of ordinary speech',()=>{
   assert.deepEqual(vtsPose({TongueOut:1.2,CheekPuff:.7}),{tongue:1,puff:.7});
   assert.deepEqual(vtsPose({MouthOpen:.85}),{jaw:.85});

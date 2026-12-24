@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Detector} from '../studio/detector.js';
 import {nodeStatus} from '../studio/node-view.js';
+import {TrackingFilter} from '../studio/camera.js';
+import {Rig,ExpressionMixer} from '../studio/physics.js';
 
 // Synthetic image-space nodes only. Lengths below are in face widths,
 // and L/R always refer to the performer, not the raw camera frame.
@@ -85,6 +87,45 @@ test('Lip gap rejects a jaw spike and separates a round vowel from a broad openi
     const broad=sample(d,96,{...opt,gap:.11,width:.38});
     assert.equal(broad.round,0);
     assert.equal(nodeStatus(broad.nodes).mouth,'벌림');
+  }
+});
+
+test('Visible paired lips can open softly even if the jaw model stays at zero',()=>{
+  const d=new Detector();
+  for(const [n,gap] of [0,.028,.045,.085,.15,.04,0].entries()){
+    const pose=sample(d,n*60,{gap,scores:{jawOpen:0}});
+    if(!gap)assert.equal(pose.jaw,0);
+    else assert.ok(pose.jaw>=(gap-.01)*2.2);
+  }
+});
+
+test('A biased jaw at rest cannot erase a soft vowel on the way from landmarks to the rig',()=>{
+  for(const hz of [8,16,32])for(const mount of ['front','lap']){
+    const filter=new TrackingFilter(mount),d=new Detector(),rig=new Rig(),m=new ExpressionMixer();
+    const dt=1/hz;
+    let t=0;
+    const advance=(gap,jawOpen,pose={})=>{
+      const raw=sample(d,t+=dt*1000,{roll:.18,gap,scores:{jawOpen}});
+      filter.push({...raw,eyeMeasured:false,...pose},t);
+      const face=filter.read(t);
+      assert.ok(!('lipGap' in face));
+      const mixed=m.sample(m.speak(face,{jaw:0,round:0,speaking:false},dt,true),'happy',dt);
+      rig.step(mixed,dt,t/1000,{avatar:1});
+      return rig.pose.jaw;
+    };
+    filter.beginGuide();
+    for(const pose of [{},{yaw:-.43},{yaw:.44},{},{open:true},{smile:.7}]){
+      for(let i=0;i<Math.ceil(hz*.9);i++)
+        advance(pose.open ? .173 : .012,pose.open ? .57 : .14,pose);
+    }
+    assert.equal(filter.guide.step,'done');
+    for(let i=0;i<12;i++)assert.ok(advance(i%2 ? .012 : .017,0)<.001);
+    for(let i=0;i<8;i++)advance(.036,0,{puff:.96});
+    assert.ok(rig.pose.jaw>.16&&rig.pose.puff<.01);
+    for(let i=0;i<8;i++)assert.ok(advance(.24,.95)<=.87);
+    assert.ok(rig.pose.jaw>.84);
+    for(let i=0;i<10;i++)advance(0,0);
+    assert.ok(rig.pose.jaw<.001);
   }
 });
 

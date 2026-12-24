@@ -49,7 +49,7 @@ function layoutLine(raw){
   return JSON.stringify({x,y,w,h,aspect})+'\n';
 }
 
-export function createPortrait(origin,child){
+export function createPortrait(origin,child,onFrame){
   const prefix='/output/'+randomBytes(32).toString('hex')+'/';
   const pipe=child.stdin;
   let image,imageAt,waiting,closed=false,ready=false,painted=false,last='',pending='',blocked=false;
@@ -120,6 +120,9 @@ export function createPortrait(origin,child){
     image=data;
     imageAt=Date.now();
     deliver();
+    // Optional local preview is read-only and never shares the desktop
+    // receiver's queue. Only a validated canvas and layout can reach it.
+    if(onFrame&&layout)onFrame(data,layout.trim());
     return 204;
   }
   return {prefix,accept,receive,close,get ready(){return ready;},get painted(){return painted;}};

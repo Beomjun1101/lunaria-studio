@@ -68,6 +68,28 @@ test('Winks curl the closed lash without changing the other eye or binocular bli
   }
 });
 
+test('An oblique lid narrows on the far side without flattening its iris',()=>{
+  function measure(yaw,index){
+    let scale=1,iris,lid;
+    const stack=[];
+    const c=paint({
+      save(){stack.push(scale);},restore(){scale=stack.pop();},
+      scale(s){scale*=s;},moveTo(x){lid??=Math.abs(x*scale);},
+      drawImage(image,x,y,w){iris=Math.abs(w*scale);}
+    });
+    puppyEye(c,{},rest,index,'iris',yaw);
+    assert.equal(stack.length,0);
+    return {lid,iris};
+  }
+  for(const i of [0,1]){
+    const side=i?1:-1;
+    const front=measure(0,i),near=measure(-side,i),far=measure(side,i);
+    assert.deepEqual(near,front);
+    assert.ok(far.lid<front.lid*.93&&far.lid>front.lid*.80);
+    assert.ok(Math.abs(far.iris-front.iris)<.001);
+  }
+});
+
 test('Both whites retain a shaded corner that follows lateral gaze',()=>{
   for(const side of [0,1]){
     const lights=[];
@@ -78,6 +100,30 @@ test('Both whites retain a shaded corner that follows lateral gaze',()=>{
     const [left,centre,right]=lights;
     assert.ok((side?-1:1)*(right-left)>8);
     assert.ok(Math.abs(centre-(left+right)*.5)<1e-6);
+  }
+});
+
+test('Quiet syllables clear the outline without raising the maximum illustrated opening',()=>{
+  function aperture(jaw,round){
+    let curves=[],h;
+    const c=paint({
+      beginPath(){curves=[];},
+      bezierCurveTo(x,y){curves.push(y);},
+      stroke(){if(curves.length===2)h=(curves[1]-curves[0])*.75;}
+    });
+    puppyMouth(c,{lip:{height:30,width:50}},{...rest,jaw,round,smile:.72});
+    return h;
+  }
+  for(const round of [0,1]){
+    assert.equal(aperture(0,round),0);
+    assert.ok(aperture(.1,round)>7);
+    let last=0;
+    for(let i=1;i<=87;i++){
+      const current=aperture(i/100,round);
+      assert.ok(current>last);
+      last=current;
+    }
+    assert.ok(Math.abs(last-.75*1.37*.87*(26+42*.87+9*round))<1e-6);
   }
 });
 
@@ -149,7 +195,8 @@ test('An extended tongue clears the lower lip and keeps both corners and the chi
 test('An object-pose thumbnail paints into its own scratch buffer, never the live texture',t=>{
   const canvas=()=>{
     const images=[],surface={images};
-    const ctx=paint({canvas:surface,drawImage(image){images.push(image);}});
+    const ctx=paint({canvas:surface,drawImage(image){images.push(image);},
+      getImageData(){return {data:[]};}});
     surface.getContext=()=>ctx;
     return surface;
   };

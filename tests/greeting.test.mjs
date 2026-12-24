@@ -46,6 +46,24 @@ test('Head shake eases through two diminishing cycles and the rig settles at the
   }
 });
 
+test('The chin follows an arc, with delayed shoulder shifts and distinct reversals',()=>{
+  const shake=new HeadShake();
+  const live={...rest,shoulderTilt:.035,shoulderShift:.1,tongue:.7};
+  shake.start();
+  const trace=Array.from({length:44},()=>shake.sample(live,dt));
+  const peak=key=>trace.reduce((n,v,i)=>v[key]<trace[n][key]?i:n,0);
+  assert.ok(peak('yaw')<peak('shoulderShift'));
+  assert.ok(peak('yaw')<peak('roll'));
+  assert.ok(trace[10].pitch>trace[6].pitch);
+  assert.ok(Math.min(...trace.map(f=>f.x))<-.03);
+  assert.ok(trace.every(f=>f.tongue===live.tongue&&f.gazeX===live.gazeX));
+  assert.equal(trace.at(-1),live);
+  const peaks=trace.map((v,i)=>i>0&&i<trace.length-1&&
+    (v.yaw-trace[i-1].yaw)*(trace[i+1].yaw-v.yaw)<0?i:0).filter(Boolean);
+  assert.equal(peaks.length,4);
+  assert.ok(peaks[1]-peaks[0]>peaks[3]-peaks[2]);
+});
+
 test('One C tap completes a visible wave and lowers the right arm without a camera',()=>{
   const wave=new Greeting(),rig=new Rig(),input=[];
   const tips=[];

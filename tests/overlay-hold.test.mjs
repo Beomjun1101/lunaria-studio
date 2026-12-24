@@ -70,9 +70,13 @@ test('OBS keeps the transparent canvas through transport retries and clears on e
       addEventListener(name,callback){this[name]=callback;}
       close(){this.readyState=2;}
     }
-    const createModel=async()=>({select(){},render(rig){poses.push({...rig.pose});}});
+    class UpdatedRig extends Rig {}
+    const createModel=async()=>({select(){},dispose(){},render(rig){poses.push({...rig.pose});}});
+    let last;
+    const prepareAvatar=async()=>({canvas,model:{render(rig){last=rig;poses.push({...rig.pose});}},
+      commit:rig=>Object.assign(new UpdatedRig(),rig)});
     await runInNewContext('(async()=>{'+source+'})()',{
-      document:{querySelector:()=>canvas},FrameClock,PoseStream,Rig,createModel,EventSource,
+      document:{querySelector:()=>canvas},FrameClock,PoseStream,Rig,createModel,prepareAvatar,EventSource,
       performance:{now:()=>now},location:{hash:''},innerWidth:1280,innerHeight:720,devicePixelRatio:1,
       fetch:async()=>({}),requestAnimationFrame(fn){tick=fn;return 1;},cancelAnimationFrame(){tick=null;}
     });
@@ -80,6 +84,7 @@ test('OBS keeps the transparent canvas through transport retries and clears on e
     assert.ok(!tick);
     feed.onmessage({data:JSON.stringify(stale())});tick(now);
     assert.equal(canvas.style.visibility,'visible');
+    await feed.refresh({data:'a'.repeat(32)});
     feed.readyState=0;feed.onerror();
     for(let i=1;i<=120;i++)tick(now=i*interval);
     assert.equal(poses.at(-1).closedL,0);
@@ -93,6 +98,7 @@ test('OBS keeps the transparent canvas through transport retries and clears on e
     feed.onmessage({data:JSON.stringify(packet(now))});
     if(terminal==='expiry'){
       tick(now);assert.equal(canvas.hidden,false);
+      assert.ok(last instanceof UpdatedRig,'stream recovery keeps the updated avatar solver');
     }else assert.equal(tick,null);
   }
 });

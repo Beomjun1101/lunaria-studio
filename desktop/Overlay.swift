@@ -2,8 +2,8 @@ import AppKit
 import WebKit
 import ServiceManagement
 
-// NSScreen's visible frame excludes the Dock and menu bar. Its origin is
-// the lower left, including on displays with negative desktop coordinates.
+// Use the full display for the game surface. The Dock and menu bar shrink
+// visibleFrame even when the game draws all the way down to the last row.
 private struct OverlayLayout: Equatable {
     let x, y, w, h, aspect: CGFloat
 
@@ -36,10 +36,21 @@ private struct OverlayLayout: Equatable {
         let width = max(1, (w * aspect * unit).rounded())
         let height = max(1, (h * unit).rounded())
         let left = ((x + w/2) * bounds.width - width/2).rounded()
-        let top = ((y + h/2) * bounds.height - height/2).rounded()
+        // Keep a crop that ends at the waist flush even after rounding
+        // or fitting it onto a narrower monitor. Preserve floating poses.
+        let top = y+h >= 0.99999 ? bounds.height-height
+            : ((y + h/2) * bounds.height - height/2).rounded()
         return NSRect(x:bounds.minX + max(0, min(bounds.width-width, left)),
                       y:bounds.maxY - height - max(0, min(bounds.height-height, top)),
                       width:width, height:height)
+    }
+}
+
+private final class OverlayPanel: NSPanel {
+    // AppKit's default constraint may move the panel above the Dock.
+    // The verified layout already clamps the crop to the display frame.
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
     }
 }
 
@@ -197,7 +208,7 @@ final class Standby: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
 final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var layout: OverlayLayout?
-    private var workSize: NSSize = .zero
+    private var displayBounds: NSRect = .zero
     let source: URL
     var panel: NSPanel!
     var view: WKWebView!
@@ -205,9 +216,9 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
     var activity: NSObjectProtocol?
     init(_ url: URL) { source = url }
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let screen = NSScreen.main!.visibleFrame
+        let screen = NSScreen.main!.frame
         let rect = OverlayLayout.initial(in:screen)
-        panel = NSPanel(contentRect:rect, styleMask:[.borderless,.nonactivatingPanel],
+        panel = OverlayPanel(contentRect:rect, styleMask:[.borderless,.nonactivatingPanel],
                         backing:.buffered, defer:false)
         panel.isFloatingPanel=true
         panel.hidesOnDeactivate=false
@@ -221,7 +232,7 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
         panel.isRestorable=false
-        workSize=screen.size
+        displayBounds=screen
         panel.delegate=self
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -267,12 +278,14 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
         item.state=panel.ignoresMouseEvents ? .on:.off
     }
     private func applyLayout(screenChange: Bool = false) {
-        guard let panel, let bounds = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
-        if screenChange && workSize == bounds.size { return }
-        workSize=bounds.size
+        guard let panel, let bounds = (panel.screen ?? NSScreen.main)?.frame else { return }
+        if screenChange && displayBounds == bounds { return }
+        let previousBounds=displayBounds
+        displayBounds=bounds
         var frame = layout?.frame(in:bounds) ?? OverlayLayout.initial(in:bounds)
-        if screenChange {
-            // Keep the user's drag position on the new display.
+        if screenChange && panel.frame != (layout?.frame(in:previousBounds) ?? OverlayLayout.initial(in:previousBounds)) {
+            // Follow a manual drag across displays. Undragged windows
+            // keep their studio placement through resolution changes.
             let old=panel.frame
             frame.origin.x=max(bounds.minX, min(bounds.maxX-frame.width, old.midX-frame.width/2))
             frame.origin.y=max(bounds.minY, min(bounds.maxY-frame.height, old.midY-frame.height/2))

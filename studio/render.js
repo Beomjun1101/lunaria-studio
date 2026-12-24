@@ -355,7 +355,12 @@ export function projection(w,h,view,settings){
       // before limiting a span too wide even for a centred portrait.
       const span=settings.wideArms?2500:eyeSpan;
       const scale=Math.min(height/1440*clamp(settings.placeSize,.35,2.5),w/span,h/(1440+extra));
-      const half=Math.min(w/2,scale*radius);
+      // Maltese has narrower shoulders and ears than the long-haired rig.
+      // Let the last part of the bar use that spare room. Keep room for
+      // the selected proportions and the full hand span during wide gestures.
+      const edge=dog&&!settings.wideArms?Math.max(478,460*(shape?.width??1),
+        502*Math.max(shape?.shoulders??1,shape?.bodyWidth??1)):radius;
+      const half=Math.min(w/2,scale*edge);
       const anchor=clamp(w*(settings.placeX??.922),half,w-half);
       const bottom=clamp(h*(settings.placeY??1),(1440+extra)*scale,h+830*scale);
       return {x:anchor-552*scale,y:bottom-1440*scale,scale};

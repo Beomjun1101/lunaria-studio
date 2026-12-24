@@ -35,6 +35,7 @@ export function demo(time) {
 
 // Only the measured lids go through this gate. A wink, the laugh key
 // and calibration are independent. Keep the first blink latency-free.
+const relaxOpenLid=v=>v-.72*v*(1-ease((v-.05)/.25));
 export class BlinkGate {
   reset(){this.started=this.repeat=this.reopened=undefined;}
   sample(pose,now,enabled=true){
@@ -56,6 +57,8 @@ export class BlinkGate {
       this.repeat=now;
       return {...pose,closedL:0,closedR:0};
     }else if(low>.69)this.started=now;
+    // Apply after timing the blink, tapering to zero before half closure.
+    if(low<.30)return {...pose,closedL:relaxOpenLid(pose.closedL),closedR:relaxOpenLid(pose.closedR)};
     return pose;
   }
 }
@@ -194,13 +197,15 @@ export class ExpressionMixer {
     const weight=this.mic.sample(!!speech,dt);
     if(!weight)return pose;
     if(speech){
-      // Sound supplies the rhythm even with no webcam. Visible lips
-      // refine the vowel without introducing an opening during silence.
+      // A connected microphone may return silence even while the lips
+      // visibly open. Let sound fill in syllables, never erase a measured
+      // opening. The rig still applies the same final aperture limit.
       const jaw=clamp(speech.jaw),round=clamp(speech.round);
-      const visual=tracked?ease(jaw/.28):0;
+      const seen=tracked?clamp(pose.jaw):0;
+      const visual=tracked?ease(seen/.18):0;
       this.lastMouth={
-        jaw:lerp(jaw,pose.jaw,.24*visual),
-        round:lerp(round,pose.round,.62*visual)
+        jaw:Math.max(seen,lerp(jaw,seen,.24*visual)),
+        round:lerp(round,pose.round,visual*(1-.38*ease(jaw/.28)))
       };
     }
     return {...pose,jaw:lerp(pose.jaw,this.lastMouth.jaw,weight),
@@ -643,6 +648,10 @@ export class Rig {
   profile=avatars.lunaria;
   ears=[0,0];
   earSpeed=[0,0];
+  earSwing=[0,0];
+  earTips=[0,0];
+  earDepth=[0,0];
+  earRates=[{swing:0,tip:0,fold:0},{swing:0,tip:0,fold:0}];
   extension=new Strand(4,290,5600,9.7,54);
   frontHair;
 
@@ -850,24 +859,36 @@ export class Rig {
         const follow=clamp(lift,-.34,.49)-this.ears[i];
         this.earSpeed[i]+=(follow*178-this.earSpeed[i]*17)*dt;
         this.ears[i]+=this.earSpeed[i]*dt;
+        this.flopEar(i,dt,time,turn,damping);
       }
       this.earrings[i].solve(this.ear[i], dt, damping, 0, 0);
       this.pin[i].solve(this.pins[i],dt,roots.extension?Math.max(1.35,damping):damping,0,0,
         roots.extension?.79:0);
-      if(roots.extension){
-        this.earSwing??=[0,0];
-        const side=i?1:-1;
-        // A soft tip trails the base on a reversal. Slightly different
-        // drag at each ear avoids moving the pair as a single bar.
-        const target=.34*Math.tanh(this.pin[i].angle()/.46)-.047*this.roll;
-        this.earSwing[i]=lerp(this.earSwing[i],target,1-Math.exp(-dt*(14+side)));
-        this.earTips??=[0,0];
-        this.earTips[i]=lerp(this.earTips[i],this.earSwing[i],1-Math.exp(-dt*(10-side)));
-      }
       this.pearls[i].solve(this.torso(...(i?arms.right:arms.left)), dt, damping, 0, 0);
     }
     this.pendant.solve(this.profile===avatars.maltese?this.frame(...this.profile.pendant):this.torso(...this.profile.pendant), dt, damping, 0, 0);
     this.waist.solve(this.torso(...this.profile.waist), dt, damping, 0, 0);
+  }
+
+  // The cartilage follows the skull, the heavier tip lags behind it.
+  // Drive both from the filtered head velocity, independently of hair wind.
+  flopEar(i,dt,time,turn,damping){
+    const side=i?1:-1,v=this.velocity,rates=this.earRates[i];
+    const lateral=Math.tanh((.105*v.yaw+.072*v.x-.054*v.roll)*turn);
+    const vertical=Math.tanh((.098*v.pitch+.075*v.y)*turn);
+    const idle=.024*Math.sin(time*(1.87+.14*i)+i*1.92)*this.settings.breath/60;
+    const target=-.39*lateral+.21*this.roll+idle;
+    const accel=(target-this.earSwing[i])*(335+side*18)-(18+6*damping)*rates.swing;
+    rates.swing=clamp(rates.swing+accel*dt,-4.2,4.2);
+    this.earSwing[i]+=rates.swing*dt;
+    const trail=(this.earSwing[i]-this.earTips[i])*(216-side*15)-(11+5*damping)*rates.tip;
+    rates.tip=clamp(rates.tip+trail*dt,-4.2,4.2);
+    this.earTips[i]+=rates.tip*dt;
+    // Fold the near and far ears in opposite directions. A nod lifts
+    // both tips together; a sideways turn must not do that.
+    const fold=side*(.22*this.yaw-.35*lateral)+.28*vertical+.29*this.ears[i];
+    rates.fold+=((fold-this.earDepth[i])*255-(14+damping*6)*rates.fold)*dt;
+    this.earDepth[i]+=rates.fold*dt;
   }
 
   // Model-space offsets shared by the Live2D head, its fallback, contact
@@ -893,9 +914,16 @@ export class Rig {
     // inwards. Both Core and software rendering share this projection.
     const bridge=4.5*Math.exp(-(.45*x*x+(y+52)**2)/6800);
     const cheek=12*ease((275-Math.abs(x))/200)*ease((250-Math.abs(y+106))/170);
-    const turn=this.yaw*(mid*(chin+tip+crown)+temple+bridge+cheek)
+    // Wrap the face around the skull at three-quarter angles. The near
+    // cheek opens out, the far temple recedes and the chin stays anchored.
+    // Multiply by yaw so the front keyform is completely unchanged.
+    const wrap=ease((y+376)/218)*ease((96-y)/141)
+      *ease((far+235)/142)*ease((310-far)/93);
+    const volume=wrap*(10+11*ease((149-far)/127));
+    const turn=this.yaw*(mid*(chin+tip+crown)+temple+bridge+cheek+volume)
       -x*.028*this.yaw**2*ease((280-Math.abs(x))/94);
-    return {x:fullness+turn,y:height};
+    const rise=3.6*this.yaw**2*wrap*ease((far+16)/121);
+    return {x:fullness+turn,y:height-rise};
   }
 
   // Project the convex face using a separate depth for the nose and cheeks.

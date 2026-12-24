@@ -25,10 +25,10 @@ function lash(c,x,y,reach,rise,width){
 
 // Eye coordinates run from the temple to the nose. The source iris keeps
 // its own round proportions while the lids clip it at every aperture.
-export function puppyEye(c,parts,p,i,only=''){
+export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
   const side=i?'R':'L', sign=i?-1:1;
   const shut=clamp(p['closed'+side]),joy=clamp(p.joy||0);
-  const open=clamp((1-shut)*(1+.18*p.wide-.045*p.smile),0,1.2);
+  const open=clamp((1-shut)*(1+.18*p.wide-(.018+.027*joy)*p.smile),0,1.2);
   const wants=k=>!only||only===k;
   const brow=p['brow'+side];
   const smile=clamp(p.smile-p.frown);
@@ -77,7 +77,10 @@ export function puppyEye(c,parts,p,i,only=''){
     cheek(c,-18+8*puff,70-lift+18*puff,55,21+11*puff,.10,.052+.045*warmth+.066*puff);
   }
   // Keep the eye centres, cheekbones and brows on their tracking points.
-  c.scale(1.12,1.15);
+  // Only the oblique eyelid and lashes wrap away. Cancel their horizontal
+  // scale inside the aperture so the iris and its reflections stay round.
+  const lidWidth=1-.123*ease(-sign*yaw);
+  c.scale(1.12*lidWidth,1.15);
   // Raise the lower lid during a laugh. Ease the arch back down before
   // the eye reopens so the iris does not pop in above the closed lash.
   const relaxed=ease(shut);
@@ -123,10 +126,14 @@ export function puppyEye(c,parts,p,i,only=''){
     }
     // Keep an iris under the upper lid. Limit vertical travel during
     // lateral glances and share the foreshortening of the socket.
-    const x=1+sign*9*lateral, y=5.4*Math.tanh(p.gazeY*1.24)*(1-.22*lateral*lateral);
+    // The cornea sits just ahead of the sockets. Taper this small
+    // parallax to zero as live gaze approaches the edge of the lid.
+    const x=1+sign*(9*lateral+4*yaw*(1-Math.abs(lateral)));
+    const y=5.4*Math.tanh(p.gazeY*1.24)*(1-.22*lateral*lateral);
     const w=34-1.6*p.wide, h=38.2-1.6*p.wide;
     if(wants('iris')){
       c.save();
+      c.scale(1/lidWidth,1);
       oval(c,x,y,w,h,'#572c32');
       c.clip();
       // Two irises without painted catchlights. Keep a chestnut base
@@ -155,6 +162,8 @@ export function puppyEye(c,parts,p,i,only=''){
       c.strokeStyle='rgba(65,29,46,.15)';c.lineWidth=10;c.stroke();
     }
     if(wants('gleam')){
+      c.save();
+      c.scale(1/lidWidth,1);
       const light=x*.72-sign*(12+1.7*p.yaw);
       c.save();
       c.globalAlpha=ease(open/.49);
@@ -165,6 +174,7 @@ export function puppyEye(c,parts,p,i,only=''){
       c.save();
       c.globalAlpha=ease(open/.57);
       oval(c,x+16*sign,y+12-2*p.pitch,2.7,2.5,'#fff2dc');
+      c.restore();
       c.restore();
     }
     c.restore();
@@ -277,7 +287,10 @@ export function puppyMouth(c,parts,p){
   // A small smile opens onto a rounded tongue instead of stretching
   // sideways. Fade the extra height out before reaching the speech cap.
   const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round)*(1-tongue);
-  const h=jaw*(26+42*jaw+9*round)+11*part;
+  // Quiet syllables otherwise disappear into the outline at broadcast
+  // scale. The extra opening tapers to zero at the existing rig cap.
+  const low=jaw*(1-clamp(jaw/.87))**2;
+  const h=jaw*(26+42*jaw+9*round)+11*part+61*low*(1-joy)*(1-purse)*(1-release);
   const cornerLift=5.8*smile*(1-ease(jaw/.43))*(1-purse)*(1-release);
   const arch=grin*(6+3*smile+cornerLift+2*jaw)*(1-.68*round)*(1-.38*part);
   const arc=lerp(lerp(arch,.8,purse),-.7,release);

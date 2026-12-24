@@ -480,8 +480,8 @@ export class Detector {
     }
     Object.assign(pose,this.mouthGestures.sample(pose,scores,timestamp,points,aspect));
     if(this.cheekSensor&&!covered.some(Boolean)){
-      const width=this.cheekSensor.sample(frame,points,pose);
-      if(Number.isFinite(width))pose.cheekSignal=width;
+      const cheeks=this.cheekSensor.samplePair(frame,points,pose);
+      if(cheeks)pose.cheekSignal=cheeks;
     }
     if(this.tongueSensor){
       const signal=this.tongueSensor.sample(frame,points,pose);

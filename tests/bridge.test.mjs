@@ -5,6 +5,7 @@ import {PassThrough} from 'node:stream';
 import {request} from 'node:http';
 import {crc32,deflateSync} from 'node:zlib';
 import {createBridge} from '../desktop/bridge.mjs';
+import {createObsPreview} from '../desktop/obs-preview.mjs';
 
 const site='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const chunk=(type,data)=>{
@@ -60,6 +61,34 @@ async function fixture(t,options={}){
   }
   return {base,post,open,children};
 }
+
+test('OBS can read a separate validated portrait without claiming desktop frames, sound or the writer key',async t=>{
+  const preview=createObsPreview();
+  const {base,open,post}=await fixture(t,{preview});
+  const source=base+preview.path;
+  const page=await fetch(source);
+  assert.match(page.headers.get('permissions-policy'),/camera=\(\), microphone=\(\)/);
+  assert.equal(page.headers.get('access-control-allow-origin'),null);
+  const {token,url}=await open();
+  assert.ok(!source.includes(token)&&source!==url);
+  assert.equal((await fetch(source+'frame',{headers:{origin:site}})).status,404);
+  assert.equal((await fetch(source+'frame',{method:'POST'})).status,404);
+  const layout={x:.73,y:.54,w:.27,h:.46,aspect:1.64};
+  const send=data=>post('frame',token,data,{'x-lunaria-layout':JSON.stringify(layout)});
+  assert.equal((await send(Buffer.from('not an avatar'))).status,400);
+  assert.equal(preview.stats.received,0);
+  await send(png(1));
+  await send(png(2));
+  for(const address of [source,url]){
+    const res=await fetch(address+'frame');
+    if(address===source)assert.deepEqual(JSON.parse(res.headers.get('x-layout')),layout);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()),png(2));
+  }
+  const pending=fetch(source+'frame',{headers:{'X-Last-Frame':'2'}});
+  await post('stop',token);
+  assert.equal((await pending).status,204);
+  assert.equal(preview.stats.delivered,1);
+});
 
 test('Only the exact hosted origin can preflight or open an overlay on loopback',async t=>{
   const {base,post,children}=await fixture(t);

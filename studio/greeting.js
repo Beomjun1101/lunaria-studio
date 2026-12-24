@@ -1,8 +1,21 @@
 import {clamp,ease,lerp} from './physics.js';
 
-// A key press or click plays one pair of decreasing sweeps. Sample the
-// current head pose throughout, so even a turn mid-shake returns to the
-// performer's latest heading. Hair and ears react in the usual rig pass.
+// Times in seconds. The chin dips on the first travel, crosses back a
+// little faster and settles into a short second sweep. Each reversal
+// has zero angular speed. Hair and ears still react through the rig.
+const turns=[[0,0],[.209,.575],[.495,-.54],[.744,.388],[.959,-.255],[1.164,0]];
+function arc(t){
+  if(t<=0)return 0;
+  for(let i=1;i<turns.length;i++){
+    const [end,b]=turns[i];
+    if(t<=end){
+      const [start,a]=turns[i-1];
+      return lerp(a,b,.5-.5*Math.cos(Math.PI*(t-start)/(end-start)));
+    }
+  }
+  return 0;
+}
+
 export class HeadShake {
   time=null;
   get active(){return this.time!==null;}
@@ -12,16 +25,20 @@ export class HeadShake {
     if(!this.active)return pose;
     if(!this.time)this.side=pose.yaw<0?1:-1;
     this.time+=clamp(dt,0,3/32);
-    const t=this.time/1.16;
-    if(t>=1){this.reset();return pose;}
-    const weight=ease(t/.14)*ease((1-t)/.23)*lerp(.58,.36,t);
-    const phase=4*Math.PI*t+.26*Math.sin(Math.PI*t);
-    const swing=this.side*Math.sin(phase);
-    // A small delayed tilt follows each reversal, with a slight chin dip
-    // at the extrema. Keep both within the rig's normalized tracking range.
-    return {...pose,yaw:lerp(pose.yaw,swing,weight),
-      roll:clamp(pose.roll+.15*weight*this.side*Math.sin(phase-.58),-1,1),
-      pitch:clamp(pose.pitch+.08*weight*swing*swing,-1,1)};
+    const t=this.time;
+    if(t>=1.24){this.reset();return pose;}
+    const swing=this.side*arc(t),follow=this.side*arc(t-.057);
+    const bow=ease(t/.29)*ease((1.214-t)/.46);
+    // Keep the current camera heading, with less excursion towards an
+    // already turned side. The neck follows a short arc, the torso lags.
+    const yaw=pose.yaw+swing*(1-Math.max(0,Math.sign(swing)*pose.yaw));
+    return {...pose,yaw:clamp(yaw,-1,1),
+      roll:clamp(pose.roll+.204*follow-.026*bow*this.side,-1,1),
+      pitch:clamp(pose.pitch+.096*bow-.155*follow*follow,-1,1),
+      x:clamp(pose.x+.087*follow,-1,1),
+      y:clamp(pose.y+.056*bow-.082*swing*swing,-1,1),
+      shoulderShift:clamp((pose.shoulderShift??0)+.077*follow,-.55,.55),
+      shoulderTilt:clamp((pose.shoulderTilt??0)+.026*follow,-.38,.38)};
   }
 }
 

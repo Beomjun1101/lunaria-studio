@@ -280,24 +280,47 @@ test('Saved default survives reload and remains independent of X',async()=>{
   assert.equal(again.natural['aria-pressed'],true);
 });
 
-test('Speech drives the mouth, silence closes it and disconnect restores camera tracking',async()=>{
+test('Speech drives the mouth without a camera and a silent mic never overrides visible lips',async()=>{
   const {state,ui,tick}=await studio();
   const frames=()=>{for(let i=0;i<18;i++)tick();};
   state.speech={jaw:.64,round:.33,speaking:true};
   frames();
   assert.equal(state.packet.goal.jaw,.64);
   assert.equal(ui.speechStatus.dataset.active,'true');
-  ui.webcam.onclick();
-  state.live={jaw:.42};
   state.speech={jaw:0,round:0,speaking:false};
   frames();
   assert.equal(ui.speechStatus.dataset.active,'false');
   assert.equal(state.packet.goal.jaw,0);
+  ui.webcam.onclick();
+  state.live={jaw:.42,round:.37};
+  frames();
+  assert.equal(state.packet.goal.jaw,.42);
+  assert.equal(state.packet.goal.round,.37);
+  state.live={jaw:0,round:0};
+  frames();
+  assert.equal(state.packet.goal.jaw,0);
+  state.live={jaw:.42};
   assert.doesNotMatch(JSON.stringify(state.packet),/speaking|speech|privateCameraData/);
   state.speech=null;
   frames();
   assert.equal(state.packet.goal.jaw,.42);
   assert.equal(ui.speechStatus.hidden,true);
+});
+
+test('Maltese live lips open, close and keep the same maximum with or without microphone input',async()=>{
+  const {state,ui,tick}=await studio([],new Map([['lunaria.avatar','maltese']]));
+  ui.webcam.onclick();
+  for(const speech of [null,{jaw:0,round:0,speaking:false},{jaw:.08,round:.1,speaking:true}]){
+    state.speech=speech;
+    for(const jaw of [0,.15,.48,1,.18,0]){
+      state.live={jaw};
+      for(let i=0;i<14;i++)tick();
+      const rendered=state.render.rig.pose.jaw;
+      assert.ok(rendered<=.87001);
+      if(jaw>0)assert.ok(rendered>=Math.min(.86,jaw)-.002);
+      else if(!speech?.speaking)assert.ok(rendered<.002);
+    }
+  }
 });
 
 test('Unsupported APIs hide only their own controls while the attention pose still works',async()=>{
@@ -896,6 +919,33 @@ test('Lip-delay interpolation resolves 10 ms changes and drops pre-stall syllabl
   assert.equal(syllables.length,0);
 });
 
+test('Slow overlay delivery reduces texture cost while the live rig stays at 32 FPS',async()=>{
+  let encode;
+  const canvas={toBlob(done){encode=done;}};
+  const host={location:{origin:studioOrigin},document:{createElement:()=>canvas},
+    async fetch(){return {ok:true,status:204,json:async()=>({token:'a'.repeat(64),layout:1})};}};
+  const {ui,tick,state}=await studio([],new Map(),host);
+  ui.webcam.onclick();
+  await ui.gameStart.onclick();
+  tick();
+  const initial=canvas.width;
+  async function run(frames,stride){
+    for(let i=0;i<frames;i++){
+      if(i%stride===0)await encode({type:'image/png'});
+      tick();
+    }
+  }
+  await run(32*3,2);
+  assert.equal(ui.renderRate.textContent,'32 FPS');
+  assert.match(ui.performance.textContent,/투명 창 전송 16 FPS/);
+  assert.ok(canvas.width<initial);
+  await run(32*10,1);
+  assert.equal(canvas.width,initial);
+  assert.match(ui.performance.textContent,/투명 창 전송 32 FPS/);
+  assert.deepEqual(state.cameraEvents,['start']);
+  assert.equal(state.mediaRequests,0);
+  await ui.gameStart.onclick();
+});
 test('Studio displays live timing, deferring the code update until capture has ended',async()=>{
   const {state,ui,tick}=await studio();
   const second=()=>{for(let i=0;i<33;i++)tick();};

@@ -165,6 +165,34 @@ test('Conflicting or missing open mouth data only repeats that hold at step 11',
   }
 });
 
+test('A measured vowel clears the cheek seal and works for both mouth holds even with a weak jaw score',async t=>{
+  const {hold,camera}=await fixture(t);
+  const quiet={...front,lipGap:.009,tongueSignal:.01,cheekSignal:.44};
+  for(const changes of [{},{yaw:-.33},{yaw:.55},{closedL:.86,closedR:.9},
+    {closedL:.93,closedR:.25},{closedL:.22,closedR:.98},{},{cheekSignal:.468}])
+    await hold({...quiet,...changes});
+  assert.equal(camera.guide.step,'open');
+  const open={...quiet,lipGap:.093,jaw:.11};
+  await hold({...open,mouthCovered:true});
+  assert.equal(camera.guide.progress,0);
+  await hold({...open,tongueSignal:.84});
+  await hold({...quiet,smile:.71});
+  assert.equal(camera.guide.retryOpen,true);
+  await hold(open);
+  assert.equal(camera.guide.retryOpen,false);
+  await hold({...quiet,tongueSignal:.82,jaw:.28});
+  assert.equal(camera.guide.step,'done');
+  assert.ok((await hold({...quiet,cheekSignal:.468})).puff>.8);
+  const talking=await hold({...quiet,cheekSignal:.468,lipGap:.038,jaw:.054,puff:.74});
+  assert.equal(talking.puff,0);
+  assert.ok(talking.jaw>.28);
+  assert.equal((await hold(quiet)).jaw,0);
+  for(const k of ['lipRest','lipSpan','lipGap']){
+    assert.ok(!(k in camera.captureCalibration()));
+    assert.ok(!(k in talking));
+  }
+});
+
 test('Missing or incorrect cheek rest can be measured in place using consecutive valid samples',async t=>{
   const {camera,hold,frame}=await fixture(t);
   camera.setTongueEnabled(false);
@@ -203,6 +231,135 @@ test('The tongue reference can be reset manually without replacing the rest of t
   await hold({...front,jaw:.28,tongueSignal:.68});
   assert.equal(camera.guide.step,'done');
   assert.deepEqual(camera.captureCalibration(),previous);
+});
+
+async function toPuff(t,baseline,first){
+  const session=await fixture(t);
+  const {camera,hold}=session;
+  for(const changes of [{cheekSignal:first},{yaw:-.36},{yaw:.47},
+    {closedL:1,closedR:1},{closedL:1},{closedR:1},{cheekSignal:baseline}]){
+    await hold({...front,...changes});
+  }
+  assert.equal(camera.guide.step,'puff');
+  assert.equal(camera.guide.index,8);
+  return session;
+}
+
+test('Step 8 uses each cheek’s own reference and accepts a small, repeatable expansion at 8 Hz',async t=>{
+  const rest={left:.438,right:.454};
+  const {camera,frame,hold,age}=await toPuff(t,rest);
+  assert.ok(!camera.guide.retryCheeks);
+  // A sideways displacement, a single inflated cheek, speech and a
+  // sealed-lip pucker alone must never count as a bilateral expansion.
+  for(const change of [{cheekSignal:{left:.462,right:.43}},{cheekSignal:{left:.438,right:.481}},
+    {jaw:.25,puff:.9},{mouthCovered:true,puff:1},{smile:.61,puff:.7},{round:.98,cheekSignal:rest}]){
+    await hold({...front,...change});
+    assert.equal(camera.guide.step,'puff');
+    assert.equal(camera.guide.progress,0);
+  }
+  const lifted={...front,cheekSignal:{left:.444,right:.468},round:.82};
+  for(let i=0;i<12&&camera.guide.step==='puff';i++){
+    age(75);
+    const previous=camera.guide.progress;
+    await frame(i%3===2?front:lifted);
+    if(i%3===2)assert.equal(camera.guide.progress,previous);
+  }
+  assert.equal(camera.guide.step,'open');
+  await hold({...front,jaw:.41,tongueSignal:.05});
+  await hold({...front,smile:.74});
+  await hold({...front,jaw:.31,tongueSignal:.83});
+  assert.equal(camera.guide.step,'done');
+  assert.ok((await hold(lifted)).puff>.88);
+  assert.ok((await frame(front)).puff>.5);
+  assert.equal((await hold({...front,cheekSignal:rest})).puff,0);
+  assert.equal((await hold({...front,cheekSignal:{left:.46,right:.454}})).puff,0);
+  assert.equal((await hold({...lifted,jaw:.28})).puff,0);
+  assert.doesNotMatch(JSON.stringify(camera.captureCalibration()),/cheek|puff/i);
+});
+
+test('A narrow gap around a short tongue does not receive the open vowel penalty',async t=>{
+  const session=await fixture(t);
+  const {camera,hold}=session;
+  const vowel={jaw:.36,round:.9,tongueSignal:.66};
+  const tip={jaw:.074,round:.9,tongueSignal:.63};
+  await toTongue(session,vowel);
+  await hold({...front,...vowel});
+  assert.equal(camera.guide.progress,0);
+  await hold({...front,...tip});
+  assert.equal(camera.guide.step,'done');
+  camera.cancelGuide();
+  assert.ok((await hold({...front,...tip})).tongue>.9);
+  assert.equal((await hold({...front,...vowel})).tongue,0);
+});
+
+test('A fitted tongue survives weak and missed samples, then releases on a vowel or cover',async t=>{
+  const session=await fixture(t);
+  const {camera,hold,frame}=session;
+  const tip={...front,jaw:.19,tongueSignal:.42};
+  await toTongue(session,{tongueSignal:.04});
+  await hold(tip);
+  assert.ok(camera.tongueState.fitted);
+  camera.cancelGuide();
+  assert.ok((await hold(tip)).tongue>.9);
+  for(let i=0;i<60;i++){
+    const signal=[.22,undefined,.38,0,0,.27][i%6];
+    const value=(await frame({...tip,tongueSignal:signal})).tongue;
+    assert.ok(value>.60,'frame '+i+' dropped to '+value);
+  }
+  const vowel={...front,jaw:.38,round:.9,tongueSignal:.73};
+  for(let i=0;i<6;i++)await frame(vowel);
+  assert.ok(camera.tongueState.value<.02);
+  assert.equal((await hold(vowel)).tongue,0);
+  assert.ok((await hold(tip)).tongue>.9);
+  assert.equal((await frame({...tip,mouthCovered:true})).tongue,0);
+  assert.equal((await frame(tip)).tongue,0);
+});
+
+test('Step 8 reuses the frontal reference when the preceding lip hold loses its contours',async t=>{
+  const {camera,hold}=await toPuff(t,undefined,.441);
+  assert.ok(!camera.guide.retryCheeks);
+  await hold({...front,cheekSignal:.444});
+  assert.equal(camera.guide.progress,0);
+  await hold({...front,cheekSignal:.451});
+  assert.equal(camera.guide.step,'open');
+});
+
+test('Short interruptions pause step 8, a stale hold, speech or a release clears it',async t=>{
+  const {camera,hold,frame,age}=await toPuff(t,.44);
+  const lifted={...front,cheekSignal:.468};
+  const rest={...front,cheekSignal:.44};
+  for(const breakPose of [rest,{...front,jaw:.35},{...front,eyeCovered:true}]){
+    for(let i=0;i<4;i++)await frame(lifted);
+    assert.ok(camera.guide.progress>0);
+    await frame(breakPose);
+    assert.equal(camera.guide.progress,0);
+  }
+  for(let i=0;i<5;i++)await frame(lifted);
+  const progress=camera.guide.progress;
+  await frame(front);
+  assert.equal(camera.guide.progress,progress);
+  age(1000);
+  await frame(lifted);
+  assert.equal(camera.guide.progress,0);
+  await hold(front);
+  assert.equal(camera.guide.step,'puff');
+  assert.equal(camera.guide.progress,0);
+  await hold(lifted);
+  assert.equal(camera.guide.step,'open');
+});
+
+test('With no optical reference a consistent moderate landmark puff can complete step 8, rest cannot',async t=>{
+  const {camera,hold}=await toPuff(t);
+  for(let i=0;i<4;i++)await hold({...front,puff:.04});
+  assert.equal(camera.guide.step,'puff');
+  assert.equal(camera.guide.progress,0);
+  assert.ok(!camera.guide.retryCheeks);
+  await hold({...front,puff:.36});
+  assert.equal(camera.guide.step,'open');
+  await hold({...front,jaw:.41,tongueSignal:.06});
+  await hold({...front,smile:.74});
+  await hold({...front,jaw:.29,tongueSignal:.83});
+  assert.ok((await hold({...front,puff:.36})).puff>.8);
 });
 
 test('Opting out of tongue recognition and skipping winks or cheeks does not exit the guide',async t=>{
