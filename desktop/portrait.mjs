@@ -1,0 +1,121 @@
+// A separate, read-only URL serves just the latest composited avatar. Never
+// give this receiver the OBS stream, source model, login cookie or writer key.
+import {randomBytes} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {crc32} from 'node:zlib';
+
+const assets=new Map([['','html','text/html'],['receiver.css','css','text/css'],['receiver.js','js','text/javascript']]
+  .map(([key,ext,type])=>[key,[type,readFileSync(new URL('receiver.'+ext,import.meta.url))]]));
+export const receiverHeaders={
+  'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff',
+  'Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin',
+  'X-Frame-Options':'DENY','Permissions-Policy':'camera=(), microphone=(), display-capture=()',
+  'Content-Security-Policy':"default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+};
+
+const maxBytes=5*1024*1024;
+// Only single-frame, 8-bit RGBA canvas PNGs of the agreed dimensions.
+function validPNG(data){
+  if(data.length<57 || data.subarray(0,8).toString('hex')!=='89504e470d0a1a0a' ||
+    data.readUInt32BE(8)!==13 || data.toString('latin1',12,16)!=='IHDR')return false;
+  const width=data.readUInt32BE(16),height=data.readUInt32BE(20);
+  if(!width||width>1280||!height||height>1280||width*height>1048576||
+     data[24]!==8||data[25]!==6||data[26]||data[27]||data[28])return false;
+  let pixels=false;
+  for(let i=8;i+12<=data.length;){
+    const size=data.readUInt32BE(i),end=i+8+size;
+    if(end+4>data.length||crc32(data.subarray(i+4,end))!==data.readUInt32BE(end))return false;
+    const chunk=data.toString('latin1',i+4,i+8);
+    if(chunk==='IEND')return pixels&&size===0&&end+4===data.length;
+    if(chunk==='IDAT'&&size)pixels=true;
+    if(chunk==='acTL'||(chunk==='IHDR'&&i!==8))return false;
+    i=end+4;
+  }
+  return false;
+}
+
+// Rebuild the line from validated numbers only. The native process expects
+// one trusted URL followed by zero or more changes in studio coordinates.
+function layoutLine(raw){
+  if(raw===undefined)return '';
+  if(typeof raw!=='string'||raw.length>512)return null;
+  let rect;
+  try{rect=JSON.parse(raw);}catch{return null;}
+  if(!rect||typeof rect!=='object'||Array.isArray(rect)||Object.keys(rect).length!==5)return null;
+  const {x,y,w,h,aspect}=rect;
+  if(![x,y,w,h,aspect].every(Number.isFinite)||
+      x<0||x>1||y<0||y>1||w<=0||w>1||h<=0||h>1||aspect<.1||aspect>10||
+      x+w>1.00001||y+h>1.00001)return null;
+  return JSON.stringify({x,y,w,h,aspect})+'\n';
+}
+
+export function createPortrait(origin,child){
+  const prefix='/output/'+randomBytes(32).toString('hex')+'/';
+  const pipe=child.stdin;
+  let image,waiting,closed=false,ready=false,last='',pending='',blocked=false;
+  function write(line){
+    if(closed||pipe.destroyed||pipe.writableEnded)return;
+    if(blocked){pending=line;return;}
+    if(last===line)return;
+    last=line;
+    if(!pipe.write(line)){
+      blocked=true;
+      pipe.once('drain',()=>{
+        blocked=false;
+        if(pending){const next=pending;pending='';write(next);}
+      });
+    }
+  }
+  write(origin+prefix+'\n');
+  function close(){
+    closed=true;
+    waiting?.writeHead(410).end();
+    waiting=image=null;
+  }
+  function deliver(){
+    if(!waiting||!image)return;
+    ready=true;
+    waiting.writeHead(200,{'Content-Type':'image/png'}).end(image);
+    waiting=image=null;
+  }
+  function receive(req,res){
+    for(const [key,value] of Object.entries(receiverHeaders))res.setHeader(key,value);
+    if(closed||req.method!=='GET'||!req.url.startsWith(prefix)||req.headers.authorization||
+       req.headers.cookie||(req.headers.origin&&req.headers.origin!==origin))return res.writeHead(404).end();
+    const key=req.url.slice(prefix.length);
+    if(key==='frame'){
+      waiting?.writeHead(409).end();
+      waiting=res;
+      res.on('close',()=>{if(waiting===res)waiting=null;});
+      return deliver();
+    }
+    const asset=assets.get(key);
+    if(!asset)return res.writeHead(404).end();
+    res.writeHead(200,{'Content-Type':asset[0]+'; charset=utf-8'}).end(asset[1]);
+  }
+  async function accept(headers,source){
+    if(closed)return 410;
+    if(headers['content-type']!=='image/png'||headers['content-encoding'])return 415;
+    const layout=layoutLine(headers['x-lunaria-layout']);
+    if(layout===null)return 400;
+    if(Number(headers['content-length'])>maxBytes)return 413;
+    const chunks=[];
+    let size=0;
+    try{
+      for await(const chunk of source){
+        if(!Buffer.isBuffer(chunk))return 400;
+        size+=chunk.length;
+        if(size>maxBytes)return 413;
+        chunks.push(chunk);
+      }
+    }catch{return 400;}
+    if(closed||pipe.destroyed||pipe.writableEnded)return 410;
+    const data=Buffer.concat(chunks,size);
+    if(!validPNG(data))return 400;
+    if(layout)write(layout);
+    image=data;
+    deliver();
+    return 204;
+  }
+  return {prefix,accept,receive,close,get ready(){return ready;}};
+}

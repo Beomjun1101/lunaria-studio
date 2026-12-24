@@ -298,7 +298,8 @@ export function projection(w,h,view,settings){
   // Portrait windows are positioned by the operating system. Reserve
   // headroom for turns and crop at the lower torso, flush to the bottom.
   // Wide-arm mode still needs the full span of both hands.
-  if(view.desktop&&!settings.wideArms){
+  const portrait=view.desktop&&!Number.isFinite(settings.placeSize);
+  if(portrait&&!settings.wideArms){
     const scale=Math.min(w/942,h/1320);
     return {x:w*.5-552*scale,y:h-1200*scale,scale};
   }
@@ -306,12 +307,12 @@ export function projection(w,h,view,settings){
     // The native window is already placed and sized by the OS. The OBS
     // browser source instead covers the entire scene, including transparent
     // space around the avatar where the sleeves and hands can move.
-    const center=view.desktop ? .5 : .922;
-    const height=view.desktop?h:h*.353;
-    const width=view.desktop?w:w*.138;
+    const center=portrait ? .5 : .922;
+    const height=portrait?h:h*.353;
+    const width=portrait?w:w*.138;
     const span=settings.wideArms?2*(1-center)*w/2500:width/1000;
     const base=Math.min(span,height/1440);
-    if(view.broadcast && !view.desktop && Number.isFinite(settings.placeSize)){
+    if(Number.isFinite(settings.placeSize)){
       // Use a common waist line for the body and sleeves when floated.
       const scale=Math.min(base*clamp(settings.placeSize,.35,2.5),w/700,h/1440);
       const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
@@ -504,7 +505,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     ctx.drawImage(parts.earR,932,820,90,195);
   }
 
-  function render(rig,view,target=null) {
+  function render(rig,view,target=null,viewport=null) {
     if(lost||disposed){
       if(staged)throw Error('Renderer unavailable');
       return;
@@ -528,13 +529,13 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     if(target!==mirror?.canvas)releaseMirror();
     if(target){
       mirror??={canvas:target,...renderer(target,parts)};
-      paint(target,{desktop:true},rig,head,mirror.begin,mirror.draw);
+      paint(target,viewport?{viewport}:{broadcast:true},rig,head,mirror.begin,mirror.draw);
     }
   }
   function paint(canvas,view,rig,head,begin,draw){
     const w = canvas.width, h = canvas.height;
-    const {x,y,scale}=projection(w,h,view,rig.settings);
-    const crop=view.broadcast&&!view.desktop&&Number.isFinite(rig.settings.placeSize);
+    const {x,y,scale}=view.viewport??projection(w,h,view,rig.settings);
+    const crop=!!view.viewport||((view.broadcast||view.desktop)&&Number.isFinite(rig.settings.placeSize));
     begin(x,y,scale,crop?Math.round(y+1440*scale):h);
     const jewelry = rig.settings.jewels/72;
     const dangle = (key, root, angle, width, height, pivot) => {

@@ -1,6 +1,7 @@
 import {randomBytes} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {desktopCommand,desktopAvailable} from './desktop/runtime.mjs';
+import {createPortrait} from './desktop/portrait.mjs';
 import {readFile} from 'node:fs/promises';
 import {pathsFor} from './studio/render.js';
 import {avatars} from './studio/avatars.js';
@@ -19,10 +20,17 @@ export {desktopCommand,desktopAvailable};
 
 export function outputService(origin){
   let live;
+  const detach=()=>{
+    live.portrait?.close();
+    live.portrait=null;
+    live.child=null;
+  };
   const end=()=>{
     if(!live)return;
     for(const c of live.clients)c.end('event: end\ndata: stop\n\n');
-    live.child?.kill();
+    const child=live.child;
+    detach();
+    child?.kill();
     live=null;
   };
   setInterval(()=>{
@@ -31,14 +39,23 @@ export function outputService(origin){
 
   async function control(request,session,body,model,owner){
     if(session.status!==204 || !owner)return new Response(null,{status:401});
-    if(request.headers.get('origin')!==origin || request.method!=='POST' ||
-       request.headers.get('content-type')!=='application/json')return new Response(null,{status:403});
+    if(request.headers.get('origin')!==origin || request.method!=='POST')return new Response(null,{status:403});
     const action=new URL(request.url).pathname;
+    if(action==='/broadcast/portrait'){
+      if(!live?.portrait || live.owner!==owner)return new Response(null,{status:410});
+      const portrait=live.portrait;
+      const status=await portrait.accept(Object.fromEntries(request.headers),body);
+      if(live?.portrait!==portrait)return new Response(null,{status:410});
+      if(status===204)live.last=Date.now();
+      return new Response(null,{status});
+    }
+    if(request.headers.get('content-type')!=='application/json')return new Response(null,{status:403});
     if(action==='/broadcast/capabilities'){
       return Response.json({desktop:desktopAvailable()},{headers:{'Cache-Control':'no-store'}});
     }
     if(action==='/broadcast/start'){
       if(live && live.owner!==owner) return new Response(null,{status:409});
+      if(body.desktop&&live?.child&&!!live.portrait!==(body.mirror===true))return new Response(null,{status:409});
       const command=body.desktop&&!live?.child?desktopCommand(process.platform):null;
       if(body.desktop&&!live?.child&&!desktopAvailable(command))return new Response(null,{status:501});
       if(!live){
@@ -48,17 +65,23 @@ export function outputService(origin){
       const url=origin+'/output/'+live.id+'/';
       // The desktop and OBS may share a stream. Revoke the URL with the
       // window only if the owner has not requested an OBS output as well.
-      if(!body.desktop)live.obs=true;
+      if(!body.desktop){
+        // A mirror can switch models without restarting. Freeze the current
+        // selection the first time the studio actually requests its OBS URL.
+        if(live.portrait&&!live.obs&&(body.avatar==='maltese'||body.avatar==='lunaria'))
+          live.avatar=body.avatar;
+        live.obs=true;
+      }
       if(command){
         const started=live;
         const child=spawn(...command,
           {stdio:['pipe','ignore','ignore']});
         child.once('exit',()=>{
           if(live?.child!==child)return;
-          live.child=null;
+          detach();
           if(!live.obs)end();
         });
-        child.stdin.on('error',()=>{});
+        child.stdin.on('error',()=>{if(live?.child===child)child.kill();});
         const ok=await new Promise(resolve=>{
           child.once('error',()=>resolve(false));
           child.once('spawn',()=>resolve(true));
@@ -70,9 +93,10 @@ export function outputService(origin){
         }
         live.ready=false;
         live.child=child;
-        child.stdin.end(url+'\n');
+        if(body.mirror===true)live.portrait=createPortrait(origin,child);
+        else child.stdin.end(url+'\n');
       }
-      return Response.json({url},{headers:{'Cache-Control':'no-store'}});
+      return Response.json(live.portrait&&body.desktop?{url,mirror:true}:{url},{headers:{'Cache-Control':'no-store'}});
     }
     if(!live || live.owner!==owner) return new Response(null,{status:410});
     if(action==='/broadcast/close-desktop'){
@@ -80,7 +104,7 @@ export function outputService(origin){
       if(!keepOBS)end();
       else if(live.child){
         const child=live.child;
-        live.child=null;
+        detach();
         child.kill();
       }
       return new Response(null,{status:204,headers:{'X-OBS-Active':keepOBS?'1':'0'}});
@@ -99,10 +123,13 @@ export function outputService(origin){
     live.frame='data: '+JSON.stringify(body)+'\n\n';
     for(const c of live.clients)if(!c.writableNeedDrain)c.write(live.frame);
     return new Response(null,{status:204,headers:{
-      'X-Overlay-Ready':live.ready?'1':'0','X-Desktop-Active':live.child?'1':'0'
+      'X-Overlay-Ready':(live.portrait?.ready??live.ready)?'1':'0','X-Desktop-Active':live.child?'1':'0'
     }});
   }
   async function output(req,res){
+    if(live?.portrait&&req.url.startsWith(live.portrait.prefix)){
+      return live.portrait.receive(req,res);
+    }
     const headers={'Cache-Control':'private,no-store','X-Content-Type-Options':'nosniff',
       'Content-Security-Policy':"default-src 'none'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'; style-src 'self'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'",
       'Referrer-Policy':'no-referrer','Cross-Origin-Resource-Policy':'same-origin',

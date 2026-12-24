@@ -1,8 +1,9 @@
-import {gameOverlay,studioOrigin} from './game-overlay.js';
+import {projection} from './render.js';
+import {gameOverlay,studioOrigin,mirrorFrame} from './game-overlay.js';
 
 // Only the studio owns the camera and the microphone. Native windows use
-// either the local rig stream or an isolated transparent mirror of the model.
-export function avatarWindow($,toast,onChange,window=globalThis.window,local){
+// an isolated transparent mirror of the model rendered by this same tab.
+export function avatarWindow($,toast,onChange,window=globalThis.window,local,source=()=>({})){
   const pip=window.documentPictureInPicture;
   const floats=typeof pip?.requestWindow==='function'&&window.top===window;
   const popup=typeof window.open==='function';
@@ -19,19 +20,36 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
   const platform=window.navigator?.platform||'';
   $('gameLauncher').textContent=/Win/.test(platform)?'overlay-windows.cmd':
     /Linux/.test(platform)?'bash overlay-linux.sh':'루나리아 투명 창.command';
-  let output=null,opening=false,owner=null,attempt=0;
+  let output=null,opening=false,owner=null,attempt=0,frame=null;
+  function framing(){
+    const scene=source(),screen=window.screen;
+    return mirrorFrame(scene.width||screen?.availWidth||1280,scene.height||screen?.availHeight||720,
+      screen,scene.settings??{placeSize:1},scene.project??projection);
+  }
+  function bounds(rect){
+    const screen=window.screen;
+    const w=screen?.availWidth||1280,h=screen?.availHeight||720;
+    return {left:Math.round((screen?.availLeft||0)+rect.x*w),top:Math.round((screen?.availTop||0)+rect.y*h),
+      width:Math.max(1,Math.round(rect.w*w)),height:Math.max(1,Math.round(rect.h*h))};
+  }
   const bridge=gameOverlay(window,manual=>{
-    owner=null;
-    update();onChange();
+    owner=frame=null;
+    if(local?.mirrorActive)void local.toggleDesktop();
+    update(false);onChange();
     toast(manual?'투명 창을 닫았어요.':'투명 창 연결이 끊겼어요. 연결 도우미를 확인하세요.');
   });
-  function update(){
-    if(local?.desktopActive&&output){close();return;}
+  function update(sync=true){
+    if(sync){
+      if(local?.desktopActive&&output)close();
+      const previous=bridge.active;
+      bridge.syncLocal(!!local?.mirrorActive);
+      if(previous!==bridge.active){owner=frame=null;onChange();}
+    }
     const active=!!output||bridge.active||local?.desktopActive===true;
     $('closeAvatarWindow').hidden=!output;
     quick.setAttribute('aria-pressed',String(active));
     $('popAvatarLabel').textContent=active?'아바타 창 닫기':opening?'연결 중…':'다른 화면에 띄우기';
-    quick.title=active?'아바타 창 닫기':hosted||native?'게임 위 오른쪽 아래에 투명 창 열기':
+    quick.title=active?'아바타 창 닫기':hosted||native?'스튜디오 배치대로 게임 위에 투명 창 열기':
       floats?'브라우저 항상 위 창 열기':'아바타만 별도 창에 열기';
     $('gameGuide').hidden=bridge.active;
     game.textContent=bridge.active?'투명 창 닫기':opening?'연결 중…':'게임 위에 투명 창 띄우기';
@@ -42,9 +60,9 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
     attempt++;
     const prior=output,connected=bridge.active;
     bridge.close();
-    output=owner=null;
+    output=owner=frame=null;
     opening=false;
-    update();
+    update(false);
     if(prior)try{prior.win.close();}catch{}
     if(prior||connected)onChange();
   }
@@ -54,7 +72,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
   }
   async function transparent(){
     if(opening)return;
-    if(bridge.active){close();$('broadcast').close();return;}
+    if(!native&&bridge.active){close();$('broadcast').close();return;}
     if(output)close();
     const token=++attempt;
     opening=true;
@@ -69,11 +87,12 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
       }else if(await bridge.start()&&token===attempt){
         $('broadcast').close();
         onChange();
-        toast('오른쪽 아래에 투명 창을 열었어요. 드래그로 옮기고 휠로 크기를 바꿔요.');
+        toast('투명 창을 열었어요. 크기는 스튜디오의 크기 슬라이더로 조절하세요.');
       }
     }catch(error){
       if(token!==attempt)return;
-      status.textContent=error.message==='busy'?'다른 탭에서 투명 창을 사용 중이에요. 그 창을 먼저 닫아 주세요.':
+      status.textContent=error.message==='update'?'투명 창 도우미를 최신 버전으로 바꾼 뒤 다시 실행하세요.':
+        error.message==='busy'?'다른 탭에서 투명 창을 사용 중이에요. 그 창을 먼저 닫아 주세요.':
         '도우미를 실행한 뒤 다시 눌러 주세요. 브라우저에서 이 사이트의 로컬 네트워크 접근도 허용해 주세요.';
       status.hidden=false;
       options();
@@ -89,13 +108,9 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
     let win;
     try{
       // Must run directly in the user gesture, before any network request.
-      const screen=window.screen;
-      const height=Math.round(Math.min((screen?.availHeight||960)*.44,(screen?.availWidth||1280)*.8));
-      const width=Math.round(height*.71);
-      const left=Math.round((screen?.availLeft||0)+(screen?.availWidth||1280)*.974-width);
-      const top=Math.round((screen?.availTop||0)+(screen?.availHeight||960)-height);
+      const {width,height,left,top}=bounds(framing().layout);
       win=floating?await pip.requestWindow({width,height,preferInitialWindowPlacement:true}):
-        window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=yes`);
+        window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
       if(!win||win.closed)throw Error('Blocked');
       if(token!==attempt){win.close();return;}
       if(!floating)win.opener=null;
@@ -113,7 +128,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
       output={win,canvas,floating};
       owner=null;
       win.addEventListener('pagehide',()=>{
-        if(output?.win===win){output=owner=null;update();onChange();}
+        if(output?.win===win){output=owner=frame=null;update();onChange();}
       },{once:true});
       win.addEventListener('keydown',e=>{if(e.key==='Escape'&&output?.win===win)close();});
       prior?.win.close();
@@ -133,25 +148,43 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local){
   $('closeAvatarWindow').onclick=close;
   update();
   function target(model){
-    if(bridge.active){
-      const renew=owner&&owner!==model;
-      owner=model;
-      return bridge.target(renew);
-    }
-    if(!output)return null;
-    const {win}=output;
-    if(win.closed){close();return null;}
-    if(owner&&owner!==model){
-      const replacement=output.canvas.cloneNode(false);
-      output.canvas.replaceWith(replacement);
-      output.canvas=replacement;
-    }
+    if(!output&&!bridge.active)return null;
+    if(output?.win.closed){close();return null;}
+    const renew=owner&&owner!==model;
     owner=model;
-    const {canvas}=output;
-    const scale=Math.min(win.devicePixelRatio||1,2,1525/Math.max(1,win.innerWidth,win.innerHeight));
-    const w=Math.max(1,Math.round(win.innerWidth*scale)),h=Math.max(1,Math.round(win.innerHeight*scale));
-    if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
+    frame=framing();
+    if(output){
+      const {win,floating}=output;
+      if(renew){
+        const replacement=output.canvas.cloneNode(false);
+        output.canvas.replaceWith(replacement);
+        output.canvas=replacement;
+      }
+      // Browser chrome may have its own resize handles. A manually resized
+      // window must not be used as the scale input for the avatar.
+      const {width,height,left,top}=bounds(frame.layout);
+      const key=[width,height,left,top].join(',');
+      if(output.bounds!==key){
+        output.bounds=key;
+        if(output.canvas.style){
+          output.canvas.style.width=width+'px';
+          output.canvas.style.height=height+'px';
+        }
+        if(!floating){
+          try{
+            win.resizeTo?.(width+Math.max(0,win.outerWidth-win.innerWidth),
+              height+Math.max(0,win.outerHeight-win.innerHeight));
+            win.moveTo?.(left,top);
+          }catch{} // Browsers can disallow programmatic window positioning.
+        }
+      }
+    }
+    const canvas=output?.canvas??bridge.target(renew);
+    if(canvas.width!==frame.width)canvas.width=frame.width;
+    if(canvas.height!==frame.height)canvas.height=frame.height;
     return canvas;
   }
-  return {close,target,update,present:bridge.present,get active(){return !!output||bridge.active;}};
+  function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
+  return {close,target,update,present,get viewport(){return frame?.viewport;},
+    get active(){return !!output||bridge.active;}};
 }

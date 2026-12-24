@@ -1,6 +1,6 @@
 export function connectOutput($,toast,onChange=()=>{}){
   let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
-  let desktopActive=false,obsActive=false;
+  let desktopActive=false,obsActive=false,mirrorActive=false;
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
   const post=(action,data,keepalive=false)=>fetch('/broadcast/'+action,{
@@ -32,6 +32,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     }
     broadcasting=active;
     desktopActive=desktop;
+    if(!desktop)mirrorActive=false;
     obsActive=obs;
     onChange();
     $('onair').classList.toggle('live',active);
@@ -42,11 +43,12 @@ export function connectOutput($,toast,onChange=()=>{}){
     if(!local||starting)return false;
     const attempt=starting={};
     try{
-      const response=await post('start',{desktop,avatar:$('avatarPicker')?.value});
+      const response=await post('start',{desktop,mirror:desktop,avatar:$('avatarPicker')?.value});
       if(desktop && (response.status===501 || response.status===503))showDesktop(false);
       if(!response.ok)throw Error();
-      const {url}=await response.json();
+      const {url,mirror}=await response.json();
       if(starting!==attempt)return false;
+      if(desktop)mirrorActive=mirror===true;
       change(desktop||desktopActive,!desktop||obsActive);
       if(desktop){
         $('broadcast').close();
@@ -118,7 +120,7 @@ export function connectOutput($,toast,onChange=()=>{}){
       }
       if(!r.ok)throw Error();
       if(waiting && r.headers.get('X-Overlay-Ready')==='1'){
-        toast('투명 창을 드래그해서 옮기세요.');
+        toast('스튜디오의 크기 슬라이더로 투명 창의 아바타를 조절하세요.');
         waiting=0;
       }else if(waiting && performance.now()-waiting>12000){
         toast('아바타 창을 확인해 주세요. OBS 주소로도 연결할 수 있어요.');
@@ -173,6 +175,8 @@ export function connectOutput($,toast,onChange=()=>{}){
     if(broadcasting&&!(await post('refresh',{release})).ok)throw Error('Output unavailable');
   }
   return {stop,send,refresh,native:local,toggleDesktop,
+    get locksAvatar(){return obsActive||!!starting||desktopActive&&!mirrorActive;},
+    get mirrorActive(){return desktopActive&&mirrorActive;},
     get desktopActive(){return desktopActive;},
     get active(){return broadcasting||!!starting;}};
 }

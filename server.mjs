@@ -23,7 +23,10 @@ const server=createServer({maxHeaderSize:16384,requestTimeout:12000,headersTimeo
     if(req.url.startsWith('/output/'))return await broadcast.output(req,res);
     const control=req.url.startsWith('/broadcast/');
     const init={method:req.method,headers:req.headers};
-    if(req.method==='POST'){
+    // Authenticate the portrait writer before reading any PNG bytes. Keep
+    // the much smaller limits on pose, login and other JSON requests.
+    const portrait=req.url==='/broadcast/portrait';
+    if(req.method==='POST'&&!portrait){
       const chunks=[];
       let total=0;
       for await(const piece of req){
@@ -37,7 +40,7 @@ const server=createServer({maxHeaderSize:16384,requestTimeout:12000,headersTimeo
     let reply;
     if(control){
       const session=gate.sessionOf(request);
-      reply=await broadcast.control(request,{status:session?204:401},JSON.parse(init.body?.toString()||'{}'),session?.model,owner);
+      reply=await broadcast.control(request,{status:session?204:401},portrait?req:JSON.parse(init.body?.toString()||'{}'),session?.model,owner);
     }else {
       reply=await gate.handle(request,load);
       if(owner && (reply.status===303 || (new URL(request.url).pathname==='/logout'&&reply.status===204)))broadcast.logout(owner);

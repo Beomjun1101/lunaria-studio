@@ -20,7 +20,7 @@ function setup(hostname,capabilities){
     fetch:async(path,{method,body})=>{
       calls.push([path,method,JSON.parse(body)]);
       if(path==='/broadcast/capabilities')return capabilities();
-      return Response.json({url:'local'});
+      return Response.json({url:'local',mirror:true});
     }
   });
   const output=connect($,()=>{});
@@ -72,7 +72,7 @@ test('Quick desktop launch starts one transparent output and leaves the studio i
   await Promise.all([launch,$('quickOnly').onclick()]);
   assert.deepEqual(calls,[
     ['/broadcast/capabilities','POST',{}],
-    ['/broadcast/start','POST',{desktop:true}]
+    ['/broadcast/start','POST',{desktop:true,mirror:true}]
   ]);
   assert.equal(output.active,true);
   assert.equal($('quickOnly').disabled,false);

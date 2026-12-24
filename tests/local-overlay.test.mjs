@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {runInNewContext} from 'node:vm';
 import {EventEmitter} from 'node:events';
 import {createHash,randomBytes} from 'node:crypto';
+import {createPortrait} from '../desktop/portrait.mjs';
 import {outputService} from '../output.mjs';
 import {connectOutput} from '../studio/output-control.js';
 import {validFrame} from '../studio/clock.js';
@@ -13,13 +14,13 @@ function fixture({hostname='127.0.0.1',available=true}={}){
   const origin='http://127.0.0.1:8765',owner='lunaria='+'a'.repeat(64);
   const windows=[],requests=[],changes=[],nodes={};
   const service=runInNewContext('('+outputService.toString().replaceAll('import.meta.url','null')+')',{
-    URL,Response,createHash,randomBytes,validFrame,process:{platform:'test'},
+    URL,Response,createHash,randomBytes,createPortrait,validFrame,process:{platform:'test'},
     setInterval:()=>({unref(){}}),readFile:()=>assert.fail('unexpected asset'),
     desktopAvailable:()=>available,desktopCommand:()=>['mock',[]],
     spawn(){
       const child=new EventEmitter();
       child.stdin=new EventEmitter();
-      child.stdin.end=url=>{child.url=url.trim();};
+      child.stdin.write=line=>{child.url??=line.trim();return true;};
       child.kill=()=>{child.killed=true;queueMicrotask(()=>child.emit('exit'));};
       windows.push(child);
       queueMicrotask(()=>child.emit('spawn'));
@@ -44,7 +45,11 @@ function fixture({hostname='127.0.0.1',available=true}={}){
 test('The local button opens and closes only the session owner’s native window',async()=>{
   const {output,windows,changes,post,frame,requests}=fixture();
   assert.equal(output.native,true);
-  assert.equal(await output.toggleDesktop(),true);
+  const opening=output.toggleDesktop();
+  assert.equal(output.locksAvatar,true);
+  assert.equal(await opening,true);
+  assert.equal(output.mirrorActive,true);
+  assert.equal(output.locksAvatar,false);
   assert.equal(windows.length,1);
   assert.match(windows[0].url,/^http:\/\/127\.0\.0\.1:8765\/output\/[a-f0-9]{64}\/$/);
   assert.equal((await post('/broadcast/close-desktop',{},'lunaria='+'b'.repeat(64))).status,410);
@@ -76,12 +81,16 @@ test('OBS keeps receiving frames at its original URL after either kind of window
     await $('obs').onclick();
     const url=$('obsURL').value;
     if(!manual)await output.toggleDesktop();
-    assert.equal(windows[0].url,url);
+    assert.notEqual(windows[0].url,url);
+    assert.equal(output.locksAvatar,true);
+    assert.equal(output.mirrorActive,true);
     if(manual)windows[0].emit('exit');
     else await output.toggleDesktop();
     await frame();
     assert.equal(output.active,true);
     assert.equal(output.desktopActive,false);
+    assert.equal(output.mirrorActive,false);
+    assert.equal(output.locksAvatar,true);
     assert.equal($('obsURL').value,url);
     const response=await post('/broadcast/frame',{goal:{},time:1,hands:[],settings:{}});
     assert.equal(response.status,204);

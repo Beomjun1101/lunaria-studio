@@ -49,7 +49,8 @@ async function fixture(t,options={}){
   async function open(){
     const res=await post('open');
     assert.equal(res.status,200);
-    const {token}=await res.json();
+    const {token,layout}=await res.json();
+    assert.equal(layout,1);
     const child=children.at(-1);
     const url=child.stdin.read().toString().trim();
     assert.match(token,/^[0-9a-f]{64}$/);
@@ -64,10 +65,11 @@ test('Only the exact hosted origin can preflight or open an overlay on loopback'
   const {base,post,children}=await fixture(t);
   const preflight=(extra={})=>fetch(base+'/overlay/open',{method:'OPTIONS',headers:{
     origin:site,'Access-Control-Request-Private-Network':'true','Access-Control-Request-Method':'POST',
-    'Access-Control-Request-Headers':'content-type, x-lunaria-overlay',...extra}});
+    'Access-Control-Request-Headers':'content-type, x-lunaria-overlay, x-lunaria-layout',...extra}});
   const res=await preflight();
   assert.equal(res.status,204);
   assert.equal(res.headers.get('access-control-allow-origin'),site);
+  assert.match(res.headers.get('access-control-allow-headers'),/x-lunaria-layout/i);
   assert.equal(res.headers.get('access-control-allow-private-network'),'true');
   assert.equal(res.headers.get('access-control-allow-credentials'),null);
   assert.equal((await preflight({'Access-Control-Request-Headers':'Authorization'})).status,403);
@@ -130,9 +132,9 @@ test('Invalid formats, stale sessions and oversize frames cannot replace a good 
   assert.equal((await post('frame',first.token,png())).status,410);
   assert.equal((await post('frame',token,png())).status,204);
   assert.equal((await post('frame',token,png(),{'Content-Type':'text/html'})).status,415);
-  assert.equal((await post('frame',token,Buffer.alloc(3*1024*1024+1))).status,413);
+  assert.equal((await post('frame',token,Buffer.alloc(5*1024*1024+1))).status,413);
   const broken=png();broken[29]^=1;
-  for(const body of [broken,png(0,0),png(0,621),png(0,1,881),png().subarray(0,-1),'<svg/>'])
+  for(const body of [broken,png(0,0),png(0,1281),png(0,1,1281),png(0,1024,1025),png().subarray(0,-1),'<svg/>'])
     assert.equal((await post('frame',token,body)).status,400);
   assert.deepEqual(Buffer.from(await (await fetch(url+'frame')).arrayBuffer()),png());
 });
@@ -167,4 +169,31 @@ test('A cold renderer gets a separate startup grace period, then idle sessions e
   assert.equal((await fetch(url+'frame')).status,410);
   assert.equal(child.killed,true);
   assert.equal((await post('frame',token,png())).status,410);
+});
+
+test('Validated changes in studio geometry reach the same window only once, after its URL',async t=>{
+  const {post,open,children}=await fixture(t);
+  const {url,token,child}=await open();
+  const image=png(1);
+  const send=(value,body=image)=>post('frame',token,body,{
+    'X-Lunaria-Layout':typeof value==='string'?value:JSON.stringify(value)
+  });
+  const layout={x:.75,y:.55,w:.25,h:.45,aspect:16/9};
+  assert.equal(child.stdin.writableEnded,false);
+  assert.equal((await send(layout)).status,204);
+  assert.equal(child.stdin.read().toString(),JSON.stringify(layout)+'\n');
+  assert.equal((await send({aspect:layout.aspect,...layout})).status,204);
+  assert.equal(child.stdin.read(),null);
+  const next={...layout,w:.125};
+  assert.equal((await send(next,Buffer.from('invalid PNG'))).status,400);
+  for(const input of ['null','[1,2]','{}','invalid',{...layout,command:'x'},
+    {...layout,x:'0'},{...layout,y:null},{...layout,h:0},{...layout,w:-1},
+    {...layout,aspect:.09},{...layout,aspect:11},{...layout,x:.76},{...layout,y:.56},
+    JSON.stringify(layout).replace('0.75','1e999')])
+    assert.equal((await send(input,png(2))).status,400);
+  assert.equal(child.stdin.read(),null);
+  assert.deepEqual(Buffer.from(await (await fetch(url+'frame')).arrayBuffer()),image);
+  assert.equal((await send(next)).status,204);
+  assert.equal(child.stdin.read().toString(),JSON.stringify(next)+'\n');
+  assert.equal(children.length,1);
 });

@@ -35,7 +35,6 @@ const icons = {
   stop:'<rect x="5" y="5" width="14" height="14" rx="2"/>',
   expand:'<path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/>',
   exit:'<path d="M4 9h5V4m11 5h-5V4M4 15h5v5m11-5h-5v5"/>',
-  minus:'<path d="M5 12h14"/>',
   plus:'<path d="M5 12h14M12 5v14"/>',
   focus:'<path d="M8 3H5q-2 0-2 2v3m13-5h3q2 0 2 2v3M3 16v3q0 2 2 2h3m13-5v3q0 2-2 2h-3"/><circle cx="12" cy="12" r="3.5"/>',
   panel:'<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/>',
@@ -96,7 +95,7 @@ const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
   if(!popout.active)model?.releaseMirror?.();
   syncClock();
-},window,output);
+},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project}));
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -313,12 +312,6 @@ const layoutKey='lunaria.broadcastLayout';
 const placement={placeX:.922,placeY:1,placeSize:1};
 const broadcastView=()=>document.body.classList.contains('only') ||
   (!$('studioCloseup').checked&&!alignment.active);
-function showZoom(){
-  const live=broadcastView(), value=live?settings.placeSize:view.zoom;
-  $('percent').textContent=Math.round(value*100)+'%';
-  $('minus').disabled=value<=(live?.35:.75);
-  $('plus').disabled=value>=(live?2.5:2.25);
-}
 function layout(values,save=true){
   for(const key of Object.keys(placement)){
     const input=$(key);
@@ -327,7 +320,7 @@ function layout(values,save=true){
     sync(input);
     settings[key]=Number(input.value)/100;
   }
-  showZoom();
+  $('percent').textContent=$('placeSize').value+'%';
   if(save)writeSetting(layoutKey,JSON.stringify(settings,Object.keys(placement)));
 }
 layout(readJSON(layoutKey)||placement,false);
@@ -337,32 +330,22 @@ for(const key of Object.keys(placement)){
     layout({[key]:Number($(key).value)/100});
   };
 }
-function zoom(factor){
-  if(broadcastView())layout({placeSize:settings.placeSize*factor});
-  else{
-    view.zoom=clamp(Math.round(view.zoom*factor*100)/100,.75,2.25);
-    showZoom();
-  }
-}
 function resetPreview(){
-  view.zoom=1;
   view.x=view.y=0;
-  showZoom();
-}
-function fit(){
-  if(broadcastView())layout(placement);
-  else resetPreview();
 }
 $('studioCloseup').onchange=resetPreview;
 $('resetLayout').onclick=()=>{
   $('studioCloseup').checked=false;
-  layout(placement);
+  layout({placeX:placement.placeX,placeY:placement.placeY});
 };
-$('fit').onclick=$('percent').onclick=fit;
-$('plus').onclick=()=>zoom(1.1);
-$('minus').onclick=()=>zoom(1/1.1);
+$('sizeShortcut').onclick=()=>{
+  if(document.body.classList.contains('clean'))$('panel').click();
+  $('tabs').querySelector('[data-tab="character"]').click();
+  const slider=$('placeSize');
+  slider.focus({preventScroll:true});
+  slider.scrollIntoView({block:'center'});
+};
 function bindControls(avatar){
-  avatar.ondblclick=()=>{if(!document.body.classList.contains('only'))fit();};
   avatar.onpointerdown=e=>{
     avatar.setPointerCapture(e.pointerId);
     let ox=view.x,oy=view.y;
@@ -390,11 +373,6 @@ function bindControls(avatar){
     if(drag?.live)layout({});
     drag=null;
   };
-  avatar.addEventListener('wheel',e=>{
-    if(innerWidth<=760&&!e.ctrlKey)return;
-    e.preventDefault();
-    zoom(Math.exp(-e.deltaY*.0015));
-  },{passive:false});
 }
 bindControls(avatar);
 
@@ -462,7 +440,8 @@ $('reset').onclick = ()=>{
   $('studioCloseup').checked=false;
   voice?.reset();
   backgrounds.reset();
-  fit();
+  resetPreview();
+  layout(placement);
   toast('기본 설정으로 돌아왔어요.');
 };
 $('panel').onclick = ()=>{
@@ -713,15 +692,16 @@ function renderFrame(now) {
       resize();
     }
     const mode=broadcastView();
-    if(view.broadcast!==mode)showZoom();
     view.broadcast=mode;
     if(popout.active){
       try{
-        model.render(rig,preview?view:null,popout.target(model));
+        const target=popout.target(model);
+        model.render(rig,preview?view:null,target,popout.viewport);
         popout.present();
       }
       catch{
         popout.close();
+        if(output.mirrorActive)void output.toggleDesktop();
         if(preview)model.render(rig,view);
         toast('아바타 창을 닫았어요. 스튜디오 연결은 유지됩니다.');
       }
@@ -827,7 +807,7 @@ try {
   }
   await choose(avatarFor(saved).id,true);
   picker.onchange=()=>{
-    if(output.active||recording){
+    if(output.locksAvatar||recording){
       picker.value=current;
       toast('방송 출력이나 녹화를 종료한 뒤 아바타를 바꿔 주세요.');
       return;
@@ -846,7 +826,7 @@ try {
       }
     }),
     blocked:()=>picker.disabled?'모델을 불러온 뒤 다시 시도해 주세요.':
-      output.active||recording?'방송 출력이나 녹화를 종료한 뒤 불러와 주세요.':
+      output.locksAvatar||recording?'방송 출력이나 녹화를 종료한 뒤 불러와 주세요.':
       alignment.active?'관절 맞추기와 웹캠 겹쳐 보기를 닫은 뒤 불러와 주세요.':'',
     async apply(preset){
       const record=$('record'),wasDisabled=record.disabled;

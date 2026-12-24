@@ -94,6 +94,6 @@ test('Broadcast placement uses the same fractional anchor at different output re
     near(y+1440*scale,.76*h);
     near(scale,1.5*base.scale);
     assert.deepEqual(projection(w,h,scene,{placeX:.922,placeY:1,placeSize:1}),base);
-    assert.deepEqual(projection(w,h,{desktop:true},settings),projection(w,h,{desktop:true},{}));
+    assert.deepEqual(projection(w,h,{desktop:true},settings),projection(w,h,scene,settings));
   }
 });

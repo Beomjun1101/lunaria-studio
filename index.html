@@ -22,13 +22,7 @@
       </div>
     </div>
     <div class="lower-rail tools">
-      <div id="zoom" class="glass">
-        <button aria-label="축소" id="minus"><i data-icon="minus"></i></button>
-        <button title="화면 초기화" id="percent">100%</button>
-        <button aria-label="확대" id="plus"><i data-icon="plus"></i></button>
-        <span></span>
-        <button aria-label="배치 초기화" title="배치 초기화" id="fit"><i data-icon="focus"></i></button>
-      </div>
+      <button id="sizeShortcut" class="glass" aria-controls="placeSize" title="방송 배치의 크기 슬라이더로 이동"><i data-icon="focus"></i>크기 <span id="percent">100%</span></button>
       <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
       <button class="glass" id="popAvatar" hidden><i data-icon="window"></i><span id="popAvatarLabel">다른 화면에 띄우기</span></button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
@@ -52,7 +46,7 @@
           <button id="lapMount" aria-pressed="false">무릎 위 노트북</button>
         </div>
         <p class="hint" id="mountHint" hidden>화면을 살짝 뒤로 기울이고 편하게 바라보세요. 처음 잡힌 자세를 기준으로 맞춰요.</p>
-        <label class="option"><input type="checkbox" id="studioCloseup">크게 보며 조정하기</label>
+        <label class="option"><input type="checkbox" id="studioCloseup">미리보기만 확대</label>
         <span id="speechStatus" hidden></span>
         <label class="option eye-option"><input type="checkbox" id="eyeCorrection" checked>눈 보정 <span>시선 안정 · 연속 깜빡임 줄이기</span></label>
         <p id="rigStatus" class="hint" role="status">Live2D 연결 중…</p>
@@ -164,7 +158,7 @@
       <section>
         <div class="expression-title">
           <h2><i data-icon="focus"></i>방송 배치</h2>
-          <button id="resetLayout">배치 초기화</button>
+          <button id="resetLayout">위치 초기화</button>
         </div>
         <div class="slider"><label for="placeSize">크기</label><output for="placeSize"></output>
           <input data-layout type="range" id="placeSize" step="0.1" value="100" min="35" max="250"></div>
@@ -173,7 +167,7 @@
         <div class="slider"><label for="placeY">세로 위치 · 하단 기준</label><output for="placeY"></output>
           <input data-layout type="range" id="placeY" value="100" min="0" max="120" step="0.1"></div>
         <label class="option"><input id="eco" type="checkbox">저사양 모드 · 화면 해상도 낮추기</label>
-        <p class="hint">화면에서 드래그로 이동하고 휠로 크기를 조절하세요. 방송 배치는 자동 저장돼요.</p>
+        <p class="hint">화면을 드래그해 위치를 옮기세요. 크기는 ‘크기’ 슬라이더로만 조절할 수 있어요. 배치는 자동 저장돼요.</p>
       </section>
       <section id="looks">
         <h2>의상과 장신구</h2>
@@ -362,10 +356,10 @@
   <dialog id="broadcast" aria-labelledby="broadcastTitle">
     <form method="dialog"><button class="dismiss" aria-label="닫기">×</button></form>
     <h2 id="broadcastTitle">아바타만 띄우기</h2>
-    <p class="hint">설정창과 배경을 빼고 아바타만 보여 줍니다.</p>
+    <p class="hint">설정창과 배경을 숨기고 아바타만 표시해요. 크기는 스튜디오의 ‘방송 배치’ 슬라이더로만 조절할 수 있어요.</p>
     <section id="gameSetup" hidden aria-labelledby="gameTitle">
       <h3 id="gameTitle">게임 위에 아바타만</h3>
-      <p class="hint">배경과 테두리 없이 화면 오른쪽 아래에 표시해요. 드래그로 옮기고 휠로 크기를 조절하세요.</p>
+      <p class="hint">스튜디오의 배치와 웹캠 동작을 그대로 보여 줘요. 카메라를 다시 연결할 필요가 없어요.</p>
       <div id="gameGuide">
       <p class="hint" id="gameStatus" role="status" hidden></p>
       <ol>
@@ -379,13 +373,13 @@
     <div id="avatarScreens">
       <button class="sub" id="topAvatar" hidden>브라우저 항상 위 창</button>
       <button class="sub" id="separateAvatar" hidden>별도 창 열기 · 다른 모니터로 이동</button>
-      <p id="windowNote" class="hint">브라우저 창에는 배경이나 제목 표시줄이 보일 수 있어요. 스튜디오 탭은 열어 두세요.</p>
+      <p id="windowNote" class="hint">브라우저에 따라 창 위치가 제한되거나 제목 표시줄이 보일 수 있어요. 스튜디오 탭은 열어 두세요.</p>
       <button class="sub" id="closeAvatarWindow" hidden>아바타 창 닫기</button>
     </div>
     <div id="localOutput" hidden>
       <p class="hint" id="localStatus" role="status" hidden>투명 창을 열 수 없어요. 운영체제에 맞는 로컬 스튜디오 실행 파일로 시작하세요.</p>
       <button class="primary" id="floating" hidden>데스크톱 투명 창 열기</button>
-      <p class="hint" id="floatingHint" hidden>드래그로 이동하고 스크롤로 크기를 바꿔요. Mac에서는 메뉴 막대의 달 아이콘, Windows와 Linux에서는 우클릭으로 창을 관리해요. 클릭 통과를 켠 경우 Windows와 X11에서 Ctrl+Shift+F8로 해제해요.</p>
+      <p class="hint" id="floatingHint" hidden>Mac에서는 메뉴 막대의 달 아이콘, Windows와 Linux에서는 우클릭으로 창을 관리해요. 클릭 통과를 켠 경우 Windows와 X11에서 Ctrl+Shift+F8로 해제해요.</p>
       <button class="sub" id="obs">OBS 브라우저 주소 복사</button>
       <input id="obsURL" aria-label="OBS 브라우저 주소" readonly hidden>
       <p class="hint">같은 컴퓨터의 OBS에서 브라우저 소스를 추가하고 주소를 붙여 넣으세요. 권장 크기는 1920 × 1080, 사용자 지정 프레임 속도는 32fps예요.</p>

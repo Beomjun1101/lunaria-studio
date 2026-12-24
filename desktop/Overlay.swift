@@ -3,47 +3,55 @@ import WebKit
 
 // NSScreen's visible frame excludes the Dock and menu bar. Its origin is
 // the lower left, including on displays with negative desktop coordinates.
-private enum OverlayLayout {
-    static let aspect: CGFloat = 0.71
+private struct OverlayLayout: Equatable {
+    let x, y, w, h, aspect: CGFloat
+
+    init?(_ line: String) {
+        guard line.utf8.count <= 512,
+              let values = try? JSONDecoder().decode([String: CGFloat].self, from:Data(line.utf8)),
+              values.count == 5, values.values.allSatisfy({ $0.isFinite }),
+              let x = values["x"], let y = values["y"], let w = values["w"],
+              let h = values["h"], let aspect = values["aspect"],
+              x >= 0, x <= 1, y >= 0, y <= 1, w > 0, w <= 1, h > 0, h <= 1,
+              x+w <= 1.00001, y+h <= 1.00001, aspect >= 0.1, aspect <= 10 else { return nil }
+        self.x=x
+        self.y=y
+        self.w=w
+        self.h=h
+        self.aspect=aspect
+    }
+
     static func initial(in bounds: NSRect) -> NSRect {
-        // At 16:9 the portrait is centred near 89% of the display width.
         let margin = (bounds.width * 0.026).rounded()
-        let h = min(bounds.height * 0.44, (bounds.width - margin) / aspect).rounded()
-        let w = min(bounds.width - margin, (h * aspect).rounded())
+        let h = min(bounds.height * 0.44, (bounds.width - margin) / 0.71).rounded()
+        let w = min(bounds.width - margin, (h * 0.71).rounded())
         return NSRect(x:bounds.maxX-margin-w, y:bounds.minY, width:w, height:h)
     }
 
-    static func reset(_ window: NSWindow?) {
-        guard let window, let screen = window.screen ?? NSScreen.main else { return }
-        window.setFrame(initial(in:screen.visibleFrame), display:true)
+    func frame(in bounds: NSRect) -> NSRect {
+        // Map the studio's crop centre to the chosen monitor. Both axes use
+        // the same scale, so a different display ratio cannot squash the face.
+        let unit = min(bounds.height, bounds.width / (w * aspect))
+        let width = max(1, (w * aspect * unit).rounded())
+        let height = max(1, (h * unit).rounded())
+        let left = ((x + w/2) * bounds.width - width/2).rounded()
+        let top = ((y + h/2) * bounds.height - height/2).rounded()
+        return NSRect(x:bounds.minX + max(0, min(bounds.width-width, left)),
+                      y:bounds.maxY - height - max(0, min(bounds.height-height, top)),
+                      width:width, height:height)
     }
 }
 
 // The window has no browser chrome and no camera or microphone permissions.
 // Only the transparent output page runs here.
 final class DragSurface: NSView {
-    override func mouseDown(with event: NSEvent) {
-        if event.clickCount == 2 { OverlayLayout.reset(window) }
-        else { window?.performDrag(with: event) }
-    }
+    override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     override func rightMouseDown(with event: NSEvent) { NSApp.terminate(nil) }
-    override func scrollWheel(with event: NSEvent) {
-        guard let window else { return }
-        let step = event.hasPreciseScrollingDeltas ? 1.5 : 22.0
-        resize(to: window.frame.height + event.scrollingDeltaY * step)
-    }
-    func resize(to value: CGFloat) {
-        guard let window, let screen = window.screen else { return }
-        let f = window.frame, bounds = screen.visibleFrame
-        let h = min(bounds.height, bounds.width / OverlayLayout.aspect, max(160, value))
-        let w = h * OverlayLayout.aspect
-        let x = max(bounds.minX, min(bounds.maxX-w, f.midX-w/2))
-        let y = max(bounds.minY, min(bounds.maxY-h, f.minY))
-        window.setFrame(NSRect(x:x,y:y,width:w,height:h), display:true)
-    }
 }
 
-final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
+final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
+    private var layout: OverlayLayout?
+    private var workSize: NSSize = .zero
     let source: URL
     var panel: NSPanel!
     var view: WKWebView!
@@ -63,8 +71,9 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         // Stay above the game's floating panels without covering system menus.
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
-        // Start from the new framing once, then remember manual placement.
-        panel.setFrameAutosaveName("LunariaOverlayGamePortrait")
+        panel.isRestorable=false
+        workSize=screen.size
+        panel.delegate=self
         let config=WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         let container=panel.contentView!
@@ -83,11 +92,23 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         let menu=NSMenu()
         let lock=menu.addItem(withTitle:"마우스 클릭 통과", action:#selector(toggle(_:)),keyEquivalent:"")
         lock.target=self
-        let reset=menu.addItem(withTitle:"위치와 크기 초기화",action:#selector(resetPosition),keyEquivalent:"")
+        let reset=menu.addItem(withTitle:"스튜디오 위치로 복원",action:#selector(resetPosition),keyEquivalent:"")
         reset.target=self
         menu.addItem(withTitle:"아바타 창 닫기",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
         status.menu=menu
         activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiatedAllowingIdleSystemSleep],reason:"Lunaria")
+        // Keep the pipe off the UI thread. Only validated layout messages
+        // reach AppKit, and EOF is valid for older URL-only launchers.
+        DispatchQueue.global(qos:.userInitiated).async { [weak self] in
+            while let line = readLine() {
+                guard let next = OverlayLayout(line) else { continue }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.layout != next else { return }
+                    self.layout=next
+                    self.applyLayout()
+                }
+            }
+        }
         view.load(URLRequest(url:source))
         panel.orderFrontRegardless()
     }
@@ -95,9 +116,22 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate {
         panel.ignoresMouseEvents.toggle()
         item.state=panel.ignoresMouseEvents ? .on:.off
     }
-    @objc func resetPosition(){
-        OverlayLayout.reset(panel)
+    private func applyLayout(screenChange: Bool = false) {
+        guard let panel, let bounds = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
+        if screenChange && workSize == bounds.size { return }
+        workSize=bounds.size
+        var frame = layout?.frame(in:bounds) ?? OverlayLayout.initial(in:bounds)
+        if screenChange {
+            // Keep the user's drag position on the new display.
+            let old=panel.frame
+            frame.origin.x=max(bounds.minX, min(bounds.maxX-frame.width, old.midX-frame.width/2))
+            frame.origin.y=max(bounds.minY, min(bounds.maxY-frame.height, old.midY-frame.height/2))
+        }
+        if frame != panel.frame { panel.setFrame(frame, display:true) }
     }
+    @objc func resetPosition() { applyLayout() }
+    func windowDidChangeScreen(_ notification: Notification) { applyLayout(screenChange:true) }
+    func applicationDidChangeScreenParameters(_ notification: Notification) { applyLayout(screenChange:true) }
     func webView(_ webView:WKWebView,decidePolicyFor navigationAction:WKNavigationAction,
                  decisionHandler:@escaping (WKNavigationActionPolicy)->Void) {
         decisionHandler(navigationAction.request.url == source ? .allow:.cancel)

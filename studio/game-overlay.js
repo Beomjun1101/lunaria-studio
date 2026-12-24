@@ -1,59 +1,98 @@
-// Only the signed-in production page may contact the optional companion.
-// The helper binds IPv4 loopback. Never forward credentials, follow redirects,
-// or derive the destination from settings, links, or a preset.
+// The companion is only contacted on explicit request from the production
+// studio. No credentials or camera data are sent to its loopback port.
 const endpoint='http://127.0.0.1:18765/overlay/';
 export const studioOrigin='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
+const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
+
+// Use the *effective* studio transform after pan, zoom and bounds checks.
+// Keep the same centre and waist fractions and the same apparent height
+// even when the destination monitor is wider or narrower. Only the padded
+// avatar region is transmitted. Its transparent margins allow limb motion.
+export function mirrorFrame(width,height,screen,settings,project){
+  const stage=project(width,height,{broadcast:true},settings);
+  const scale=stage.scale/height;
+  const center=(stage.x+552*stage.scale)/width;
+  const waist=(stage.y+1440*stage.scale)/height;
+  const aspect=clamp((screen?.availWidth||width)/(screen?.availHeight||height),.1,10);
+  const half=1350*scale/aspect;
+  const left=Math.max(0,center-half),right=Math.min(1,center+half);
+  const top=Math.max(0,waist-1790*scale),bottom=Math.min(1,waist);
+  const w=right-left,h=bottom-top;
+  const layout={x:left,y:top,w,h,aspect};
+  // The PNG resolution is independent of physical window size. Keep both
+  // axes on one scale and cap the encoder's pixel and memory cost.
+  const px=w*aspect,py=h;
+  // Tiny avatars do not need a full megapixel of transparent padding for
+  // every blink. Retain up to two source pixels per display point.
+  const density=Math.min(2*(screen?.availHeight||height),
+    (settings.eco?365:645)/(1440*scale),1280/Math.max(px,py),
+    Math.sqrt(1024*1024/(px*py)));
+  const cols=Math.max(1,Math.floor(px*density)),rows=Math.max(1,Math.floor(py*density));
+  // Re-anchor after quantizing the texture. A partially off-screen waist
+  // must not drift or jitter as the crop loses a fractional pixel.
+  const renderScale=rows/h*scale;
+  return {layout,width:cols,height:rows,
+    viewport:{x:(center-left)*cols/w-552*renderScale,
+      y:(waist-top)*rows/h-1440*renderScale,scale:renderScale}};
+}
 
 export function gameOverlay(host,disconnected){
   let active=null,generation=0;
-  // The helper returns no-store on all responses. Let the browser reuse
-  // the CORS preflight grant across frame POSTs.
-  const post=(action,token,body)=>host.fetch(endpoint+action,{
+  const post=(action,token,body,layout)=>host.fetch(endpoint+action,{
     method:'POST',credentials:'omit',redirect:'error',cache:action==='frame'?'default':'no-store',
     referrerPolicy:'no-referrer',mode:'cors',keepalive:action==='stop',
     signal:AbortSignal.timeout(action==='open'?18000:4000),
-    headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png'}:{})},body
+    headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
   });
   const release=token=>post('stop',token).catch(()=>{});
   function close(){
     generation++;
     const previous=active;
     active=null;
-    if(previous)release(previous.token);
+    if(previous?.token)release(previous.token);
+  }
+  function attach(token){
+    const canvas=host.document.createElement('canvas');
+    if(typeof canvas.toBlob!=='function')throw Error('unsupported');
+    active={token,canvas,pending:false,failures:0};
+  }
+  function syncLocal(enabled){
+    if(enabled&&!active)attach(null);
+    else if(!enabled&&active&&!active.token)close();
   }
   async function start(){
     if(host.location?.origin!==studioOrigin||active)return false;
-    const canvas=host.document.createElement('canvas');
-    if(typeof canvas.toBlob!=='function')throw Error('unsupported');
     const ticket=++generation;
     const response=await post('open','start');
     if(response.status===409)throw Error('busy');
     if(!response.ok)throw Error('unavailable');
-    const {token}=await response.json();
+    const {token,layout}=await response.json();
     if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))throw Error('invalid');
     if(ticket!==generation){release(token);return false;}
-    // A dedicated transparent mirror is drawn directly by the model. Never
-    // sample the stage, the user's background, the webcam or the display.
-    canvas.height=704;
-    canvas.width=500;
-    active={token,canvas,pending:false,failures:0};
-    return true;
+    try{
+      if(layout!==1)throw Error('update');
+      attach(token);
+      return true;
+    }catch(error){release(token);throw error;}
   }
-  // At most one encode + send. When a receiver is slow, the next animation
-  // frame replaces missed poses rather than building a playback queue.
-  function present(){
+
+  // Capture the layout with the pixels. A slow encoder can skip poses, but
+  // must never send an earlier pose with the next slider position.
+  function present(layout){
     const frame=active;
     if(!frame||frame.pending)return;
+    const bounds=JSON.stringify(layout);
     frame.pending=true;
     frame.canvas.toBlob(async blob=>{
       if(frame!==active)return;
       try{
         if(!blob||blob.type!=='image/png')throw Error();
-        const response=await post('frame',frame.token,blob);
+        const response=frame.token?await post('frame',frame.token,blob,bounds):
+          await host.fetch('/broadcast/portrait',{method:'POST',credentials:'same-origin',
+            redirect:'error',signal:AbortSignal.timeout(4000),body:blob,
+            headers:{'Content-Type':'image/png','X-Lunaria-Layout':bounds}});
         if(frame!==active)return;
-        if(response.status===410){
-          close();disconnected(true);return;
-        }
+        if(response.status===410){close();disconnected(true);return;}
         if(!response.ok)throw Error();
         frame.failures=0;
       }catch{
@@ -66,5 +105,5 @@ export function gameOverlay(host,disconnected){
     if(renew)active.canvas=active.canvas.cloneNode(false);
     return active.canvas;
   }
-  return {start,close,present,target,get active(){return !!active;}};
+  return {start,syncLocal,close,present,target,get active(){return !!active;}};
 }

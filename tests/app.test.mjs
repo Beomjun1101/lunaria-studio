@@ -1,4 +1,5 @@
 import {avatarFor} from '../studio/avatars.js';
+import {projection} from '../studio/render.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -6,6 +7,7 @@ import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
 import {Greeting} from '../studio/greeting.js';
 import {avatarWindow} from '../studio/avatar-window.js';
+import {mirrorFrame,studioOrigin} from '../studio/game-overlay.js';
 import {Rig,ExpressionMixer,demo,rest,clamp,BlinkGate,HeadContinuity} from '../studio/physics.js';
 
 // Run startup and the animation loop with no capture devices, HTTP or GPU.
@@ -19,8 +21,8 @@ function edit(ui,row,column,value){
   const select=field(ui,row,column);
   select.value=value;select.onchange();
 }
-async function studio(missing=[],storage=new Map()){
-  const ui={},state={},supports=key=>!missing.includes(key);
+async function studio(missing=[],storage=new Map(),host={}){
+  const ui={},state={cameraEvents:[],mediaRequests:0},supports=key=>!missing.includes(key);
   function element(id){
     return {id,children:[],parentElement:{},previousElementSibling:{},dataset:{},
       append(...nodes){this.children.push(...nodes);},
@@ -30,6 +32,8 @@ async function studio(missing=[],storage=new Map()){
       addEventListener(){},querySelector:()=>({}),querySelectorAll:()=>[]};
   }
   for(const [,id] of html.matchAll(/ id="([^"]+)"/g))ui[id]=element(id);
+  const avatarTab=element('avatarTab');
+  avatarTab.dataset.tab='character';
   const tab=element('voiceTab');
   tab.dataset.tab='voice';
   const buttons=Array.from(html.matchAll(/data-pose="(\w+)"[^>]*><canvas><\/canvas>([^<]+)/g),([,pose,name])=>{
@@ -40,8 +44,11 @@ async function studio(missing=[],storage=new Map()){
   const [natural,happy]=buttons;
   ui.expressions.querySelectorAll=()=>buttons.slice(0,4);
   ui.extraPoses.querySelectorAll=()=>buttons.slice(4);
-  ui.tabs.querySelector=()=>tab;
-  ui.tabs.children=[tab];
+  ui.tabs.children=[avatarTab,tab];
+  ui.tabs.querySelector=selector=>ui.tabs.children.find(b=>selector==='[data-tab="'+b.dataset.tab+'"]');
+  avatarTab.click=()=>avatarTab.onclick();
+  ui.panel.click=()=>ui.panel.onclick();
+  ui.avatar.addEventListener=type=>{(state.avatarListeners??=[]).push(type);};
   ui.emotion.defaultValue=ui.emotion.value=80;
   ui.reach.defaultValue=ui.reach.value=70;
   ui.frontMount['aria-pressed']='true';
@@ -50,24 +57,24 @@ async function studio(missing=[],storage=new Map()){
   ui.stage.clientHeight=540;
   ui.avatar.toBlob=()=>{};
   if(supports('stream'))ui.avatar.captureStream=()=>{};
-  ui.broadcast.showModal=ui.alignDialog.showModal=()=>{};
+  ui.broadcast.close=ui.broadcast.showModal=ui.alignDialog.showModal=()=>{};
   ui.stage.requestFullscreen=()=>{};
   const document={
     createElement:element,
     querySelector:()=>null,
     getElementById:id=>ui[id],querySelectorAll:s=>s.startsWith('input')?[ui.emotion,ui.reach]:[],
     addEventListener(){},exitFullscreen(){},fullscreenEnabled:supports('fullscreen'),
-    body:{classList:{contains:name=>name==='only'&&state.only}}
+    body:{classList:{contains:name=>state[name],toggle:name=>state[name]=!state[name]}}
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
   const events={};
-  const window={localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)},addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
+  const navigator={mediaDevices:supports('media')?{getUserMedia(){state.mediaRequests++;throw Error('Unexpected camera request');}}:null};
+  const window={...host,navigator,localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)},addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
     AudioWorkletNode:supports('worklet')?class {}:undefined,
     MediaRecorder:supports('recorder')?class {}:undefined};
-  const navigator={mediaDevices:supports('media')?{getUserMedia(){throw Error('Unexpected camera request');}}:null};
   const nodes={privateCameraData:true};
   const context={
-    BlinkGate,HeadContinuity,avatarWindow,projection:()=>({x:0,y:0,scale:1}),avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupPresets(){},
     setupBackgrounds(){return {reset(){},selection:()=>'sky',restore:async()=>''};},
@@ -75,7 +82,8 @@ async function studio(missing=[],storage=new Map()){
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
     createCamera:(_,update)=>({
-      start(){this.active=true;update('live');},stop(){this.active=false;update('off');},
+      start(){state.cameraEvents.push('start');this.active=true;update('live');},
+      stop(){state.cameraEvents.push('stop');this.active=false;update('off');},
       setMount(mount){state.mount=mount;},
       beginGuide(){state.guide={step:'front',progress:0};},
       get guide(){return state.guide;},
@@ -88,7 +96,14 @@ async function studio(missing=[],storage=new Map()){
         correct:(live,reach)=>({...live,x:reach/100}),
         draw(data){assert.equal(data,nodes);state.preview=true;}};
     },
-    createModel:async()=>({async select(id){state.avatar=id;},thumbnail(){},render(_,view){state.view={...view};}})
+    createModel:async()=>({
+      async select(id){state.avatar=id;},thumbnail(){},
+      render(rig,view,target,viewport){
+        state.view={...view};
+        state.render={rig,target,viewport};
+      },
+      releaseMirror(){state.released=true;}
+    })
   };
   Object.assign(context,runInNewContext('(()=>{'+shortcuts+';return {expressionKeys,shortcutEditor};})()',context));
   await runInNewContext('(async()=>{'+source+'})()',context);
@@ -244,15 +259,80 @@ test('Alignment restores tracking and keeps raw landmarks out of broadcast packe
   tick();
   assert.equal(state.active,false);
   assert.equal(state.view.broadcast,true);
-  ui.plus.onclick();
+  ui.placeSize.value='110';
+  ui.placeSize.oninput();
   ui.studioCloseup.checked=true;
   ui.studioCloseup.onchange();
   tick();
   assert.equal(state.view.zoom,1);
+  assert.equal(state.packet.settings.placeSize,1.1);
   assert.equal(state.view.broadcast,false);
   state.only=true;
   tick();
   assert.equal(state.view.broadcast,true);
+});
+
+test('Hosted pop-out shares the live camera rig and follows broadcast sliders independently of close-up',async()=>{
+  const calls=[],token='a'.repeat(64);
+  const canvas={toBlob(done,type){done({type});}};
+  const host={
+    location:{origin:studioOrigin},screen:{availWidth:1920,availHeight:1200},
+    document:{createElement(tag){assert.equal(tag,'canvas');return canvas;}},
+    async fetch(url,{headers,body}){
+      calls.push({action:url.split('/').pop(),headers,body});
+      return {ok:true,status:200,json:async()=>({token,layout:1})};
+    }
+  };
+  const {ui,state,tick}=await studio([],new Map(),host);
+  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
+  ui.wardrobe.value='1';ui.wardrobe.onchange();
+  ui.webcam.onclick();
+  state.live={gazeX:.3};
+  ui.placeX.value='42';ui.placeX.oninput();
+  ui.placeY.value='97';ui.placeY.oninput();
+  tick();
+  const {rig}=state.render;
+  assert.equal(state.packet.goal.gazeX,.3);
+  assert.equal(calls.length,0);
+
+  await ui.popAvatar.onclick();
+  assert.equal(ui.popAvatar['aria-pressed'],'true');
+  async function checkFrame(size,closeup){
+    await tick();
+    assert.equal(state.render.rig,rig);
+    assert.equal(state.render.target,canvas);
+    assert.equal(state.view.broadcast,!closeup);
+    assert.equal(rig.settings.avatar,1);
+    assert.equal(rig.settings.wardrobe,1);
+    const {placeSize,placeX,placeY}=rig.settings;
+    assert.deepEqual([placeSize,placeX,placeY],[size,.42,.97]);
+    const expected=mirrorFrame(ui.stage.clientWidth,ui.stage.clientHeight,host.screen,rig.settings,projection);
+    assert.deepEqual(state.render.viewport,expected.viewport);
+    const {action,headers,body}=calls.at(-1);
+    assert.equal(action,'frame');
+    assert.equal(headers['X-Lunaria-Overlay'],token);
+    assert.deepEqual(JSON.parse(headers['X-Lunaria-Layout']),expected.layout);
+    assert.deepEqual(body,{type:'image/png'});
+    return expected.layout;
+  }
+  const initial=await checkFrame(1,false);
+  ui.studioCloseup.checked=true;ui.studioCloseup.onchange();
+  assert.deepEqual(await checkFrame(1,true),initial);
+  state.live.gazeX=-.45;
+  ui.placeSize.value='135';ui.placeSize.oninput();
+  assert.notDeepEqual(await checkFrame(1.35,false),initial);
+  assert.equal(state.packet.goal.gazeX,-.45);
+
+  await ui.popAvatar.onclick();
+  state.live.gazeX=.1;
+  tick();
+  assert.equal(ui.popAvatar['aria-pressed'],'false');
+  assert.ok(state.released && !state.render.target);
+  assert.equal(state.render.rig,rig);
+  assert.equal(state.packet.goal.gazeX,.1);
+  assert.deepEqual(calls.map(call=>call.action),['open','frame','frame','frame','stop']);
+  assert.deepEqual(state.cameraEvents,['start']);
+  assert.equal(state.mediaRequests,0);
 });
 
 test('Front and smile start selected, guided setup can be skipped or restarted and attention does not stop the face',async()=>{
@@ -303,7 +383,41 @@ test('Broadcast layout persists through reload, close-up and reset',async()=>{
   assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.38,.76,1.5]);
   ui.resetLayout.onclick();
   tick();
+  assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.922,1,1.5]);
+  assert.equal(ui.percent.textContent,'150%');
+  ui.reset.onclick();
+  tick();
   assert.deepEqual([s.placeX,s.placeY,s.placeSize],[.922,1,1]);
+});
+
+test('Only the studio size slider resizes the avatar and the toolbar reveals that slider',async()=>{
+  const {ui,state,tick,tab}=await studio();
+  for(const id of ['minus','plus','fit','zoom'])assert.equal(ui[id],undefined);
+  assert.equal(ui.avatar.ondblclick,undefined);
+  assert.ok(!state.avatarListeners?.includes('wheel'));
+  ui.placeSize.value='111.8';
+  ui.placeSize.oninput();
+  assert.equal(ui.percent.textContent,'111.8%');
+  assert.equal(ui.placeSize.previousElementSibling.value,'111.8%');
+
+  tab.onclick();
+  ui.panel.click();
+  assert.ok(state.clean && ui.character.hidden);
+  let focused=false,scrolled=false;
+  ui.placeSize.focus=()=>{focused=true;};
+  ui.placeSize.scrollIntoView=()=>{scrolled=true;};
+  ui.sizeShortcut.onclick();
+  assert.ok(focused && scrolled && !state.clean && !ui.character.hidden);
+
+  ui.avatar.setPointerCapture=()=>{};
+  ui.avatar.getBoundingClientRect=()=>({width:800,height:600});
+  ui.avatar.onpointerdown({pointerId:1,clientX:200,clientY:150});
+  ui.avatar.onpointermove({pointerId:1,clientX:240,clientY:180});
+  ui.avatar.onlostpointercapture();
+  tick();
+  assert.equal(state.packet.settings.placeSize,111.8/100);
+  assert.ok(Number.isFinite(state.packet.settings.placeX));
+  assert.notEqual(state.packet.settings.placeX,.922);
 });
 
 test('Hover leaves the face alone while dragging pans the preview and camera gaze remains live',async()=>{
