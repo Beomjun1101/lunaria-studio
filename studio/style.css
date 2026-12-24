@@ -295,6 +295,19 @@ body.only #stage{height:100dvh}
 #gameSetup li+li{margin-top:4px}
 #gameSetup #gameStatus{color:#ffccc1}
 #gameStart{width:100%;margin:11px 0 0}
+#displayMode{width:100%;margin-top:10px;font-size:13px}
+#sceneBadge{color:#e0d8ff;background:#43376e;border-radius:6px;font-size:11px;padding:2px 5px}
+#gameVideo{display:none}
+body.game-active #stage{background:#000}
+body.game-active #jointMonitor,body.game-active #alignedPreview,
+body.game-active #quickOnly,body.game-active #only,body.game-active #only+.hint,
+body.game-active #alignOpen,body.game-active label:has(#studioCloseup){display:none}
+body.game-active #gameVideo,body.game-active #avatar{
+  display:block;position:absolute;inset:0;margin:auto;width:var(--game-width);height:var(--game-height)
+}
+body.game-clean #stage{height:100dvh;min-height:0}
+body.game-clean #avatar{pointer-events:none}
+body.game-clean aside,body.game-clean #stage>:not(#avatar,#gameVideo){display:none}
 #avatarScreens button{width:100%;margin-bottom:8px}
 #avatarScreens .hint{margin:0 0 14px}
 #broadcast{max-height:86dvh;overflow-y:auto}
@@ -390,7 +403,7 @@ body.only #stage{height:100dvh}
 
 /* A separate layer keeps local photos out of avatar-only surfaces. */
 #backgroundLayer{display:none;position:absolute;inset:0;pointer-events:none;background:#10142b}
-body:not(.only) #stage[data-scene=custom] #backgroundLayer{display:block}
+body:not(.only,.game-active) #stage[data-scene=custom] #backgroundLayer{display:block}
 #backgroundLayer img{display:block;width:100%;height:100%;object-fit:cover}
 #backgroundLayer[data-fit=contain] img{object-fit:contain}
 #localScenes{margin-top:19px;padding-top:14px;border-top:1px solid var(--rule)}

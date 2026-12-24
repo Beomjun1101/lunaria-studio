@@ -98,8 +98,11 @@ const voice=canVoice?setupVoice($,toast,canRecord):null;
 const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
   if(!popout.active)model?.releaseMirror?.();
+  resize();
   syncClock();
-},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project,quality:mirrorQuality}));
+},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project,quality:mirrorQuality}),
+  {recording:()=>!!recording,stopRecording,hidePreviews(){alignment.close();updateJoints(null,false);}});
+const gameScene=popout.scene;
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -325,7 +328,7 @@ $('logout').onclick=async()=>{
 };
 function studioBusy(){
   return camera.active||vts.active||voice?.active||output.active||output.locksAvatar||
-    popout.active||popout.opening||recording||finalizing.size||pendingShots||$('avatarPicker').disabled;
+    popout.active||popout.opening||gameScene.active||recording||finalizing.size||pendingShots||$('avatarPicker').disabled;
 }
 function updateNotice(){
   if($('edition').hidden)return;
@@ -403,7 +406,7 @@ const backgrounds=setupBackgrounds($);
 
 const layoutKey='lunaria.broadcastLayout';
 const placement={placeX:.922,placeY:1,placeSize:1};
-const broadcastView=()=>document.body.classList.contains('only') ||
+const broadcastView=()=>gameScene.active||document.body.classList.contains('only') ||
   (!$('studioCloseup').checked&&!alignment.active);
 function layout(values,save=true){
   for(const key of Object.keys(placement)){
@@ -565,8 +568,9 @@ $('expand').onclick = async ()=>{
 
 function resize(full=false) {
   const scale=full===true?1:Math.min(settings.eco?.67:1,model?.budget?.scale??1);
-  const ratio=scale*Math.min(settings.eco?1:2,devicePixelRatio,2140/Math.max(stage.clientWidth,stage.clientHeight));
-  const w=Math.max(1,Math.round(stage.clientWidth*ratio)),h=Math.max(1,Math.round(stage.clientHeight*ratio));
+  const {clientWidth,clientHeight}=gameScene.fit();
+  const ratio=scale*Math.min(settings.eco?1:2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
+  const w=Math.max(1,Math.round(clientWidth*ratio)),h=Math.max(1,Math.round(clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
 if(typeof ResizeObserver==='function')new ResizeObserver(resize).observe(stage);
@@ -577,6 +581,7 @@ sky.src='studio/twilight.png';
 function paintShot(shot) {
   const w = shot.width, h = shot.height;
   const ctx = shot.getContext('2d');
+  if(gameScene.active)return gameScene.paint(ctx,avatar,w,h);
   if (stage.dataset.scene==='custom') {
     backgrounds.paint(ctx,w,h);
   } else if (stage.dataset.scene==='sky') {
@@ -638,7 +643,7 @@ function stopRecording(){
 }
 $('record').onclick=()=>{
   if(recording) return stopRecording();
-  if(!model || !canRecord)return;
+  if(!model || !canRecord || gameScene.pending)return;
   const canvas=captureCanvas();
   const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
   let stream;
@@ -780,7 +785,7 @@ function showPerformance(now){
 function renderFrame(now) {
   if(!frameClock.due(now)) return;
   showPerformance(now);
-  if(backgroundClock&&!output.active&&!recording&&!popout.active)syncClock();
+  if(backgroundClock&&!output.active&&!recording&&!popout.active&&!gameScene.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const local=alignment.correct(camera.read(now),settings.reach);
@@ -795,7 +800,7 @@ function renderFrame(now) {
   const lastFace=external?vts.lastFace:camera.lastFace;
   showGuide(now);
   const nodes=camera.nodes(now);
-  updateJoints(nodes,camera.active);
+  updateJoints(nodes,camera.active&&!gameScene.active);
   const speech=speechAt(now,voice?.speech(dt));
   diagnostics.sample(now,lastFace,nodes,speech,trackingInput);
   const indicator=$('speechStatus');
@@ -849,7 +854,7 @@ function renderFrame(now) {
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
-  const preview=!document.hidden||!!recording;
+  const preview=!document.hidden||!!recording||gameScene.active;
   if(preview||popout.active){
     if(model.budget){
       model.budget.update(dt);
@@ -872,7 +877,7 @@ function renderFrame(now) {
     }else model.render(rig,view);
     // Camera pixels and joint handles are local preview layers. The shot
     // and recording paths below read only the separate avatar canvas.
-    if(preview)alignment.draw(nodes,rig,view);
+    if(preview&&!gameScene.active)alignment.draw(nodes,rig,view);
   }
   if(recording){
     recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
@@ -882,12 +887,13 @@ function renderFrame(now) {
 }
 let backgroundClock;
 function syncClock(){
-  if(document.hidden && (output.active || recording || popout.active) && model && !backgroundClock && typeof Worker==='function'){
+  const live=output.active||recording||popout.active||gameScene.active;
+  if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;
     worker.onmessage=()=>{if(backgroundClock===worker)renderFrame(performance.now());};
     worker.postMessage({fps:FPS,deadline:performance.timeOrigin+(frameClock.next??performance.now())});
-  }else if(backgroundClock && (!document.hidden||(!output.active&&!recording&&!popout.active))){
+  }else if(backgroundClock && (!document.hidden||!live)){
     backgroundClock.terminate();
     backgroundClock=null;
   }

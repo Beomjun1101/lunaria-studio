@@ -11,6 +11,7 @@
 <body>
   <main id="stage" data-scene="sky" aria-label="아바타 미리보기">
     <div id="backgroundLayer" aria-hidden="true"></div>
+    <video id="gameVideo" muted playsinline disablepictureinpicture disableremoteplayback aria-label="선택한 게임 창"></video>
     <canvas id="avatar" aria-label="루나리아의 실시간 상반신 모델"></canvas>
     <canvas id="alignedPreview" hidden aria-hidden="true"></canvas>
     <div class="upper-rail tools">
@@ -24,7 +25,7 @@
     <div class="lower-rail tools">
       <button id="sizeShortcut" class="glass" aria-controls="placeSize" title="방송 배치의 크기 슬라이더로 이동"><i data-icon="focus"></i>크기 <span id="percent">100%</span></button>
       <button class="glass" id="quickOnly" title="아바타만 보기 · 이 화면에서는 Esc 또는 더블 클릭으로 돌아옵니다"><i data-icon="solo"></i>아바타만 보기</button>
-      <button class="glass" id="quickWindow" type="button" aria-pressed="false" hidden disabled><i data-icon="pip"></i><span id="quickWindowLabel">화면에 띄우기</span></button>
+      <button class="glass" id="quickWindow" type="button" aria-pressed="false" hidden disabled><i data-icon="pip"></i><span id="quickWindowLabel">화면에 띄우기</span><small id="sceneBadge" hidden>방송용</small></button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
     </div>
     <div id="windowHelp" class="glass tools" hidden>
@@ -397,13 +398,19 @@
       <button id="endOutput" class="sub" hidden>방송 출력 종료</button>
     </div>
     <section id="gameSetup" hidden aria-labelledby="gameTitle">
-      <h3 id="gameTitle">게임과 다른 앱 위에 표시</h3>
+      <h3 id="gameTitle"><label for="displayMode">화면에 띄우기</label></h3>
+      <select id="displayMode" hidden>
+        <option value="scene">방송 화면에 게임과 아바타 합성 · 설치 없이</option>
+        <option value="desktop">게임 창 위에 직접 표시 · 투명 출력 필요</option>
+      </select>
+      <p class="hint" id="sceneHint" hidden>게임 창을 선택하면 이 탭에 게임과 아바타만 보여요. 조작은 원래 게임 창에서 하세요. 게임 소리는 공유되지 않아요. 이 탭을 두 번 클릭하면 설정과 녹화 버튼이 보이고, Esc를 누르면 공유가 끝나요.</p>
+      <p class="hint" id="desktopHint">게임을 조작하는 화면에 아바타만 띄워요. 이 컴퓨터에서 루나리아 투명 출력이 실행 중이어야 해요.</p>
       <p class="hint" id="gameStatus" role="status" hidden></p>
       <button class="primary" id="gameStart">게임 위에 투명 창 띄우기</button>
       <details id="gameGuide">
         <summary>투명 출력 연결 방법</summary>
         <ol>
-          <li>투명 출력이 대기 중이면 바로 ‘화면에 띄우기’를 누르세요.</li>
+          <li>투명 출력이 대기 중이면 ‘게임 위에 투명 창 띄우기’를 누르세요.</li>
           <li>꺼져 있다면 루나리아 폴더에서 <strong id="gameLauncher"></strong>를 실행하세요. <a href="https://github.com/Beomjun1101/lunaria-studio#게임-위에-아바타-띄우기" target="_blank" rel="noopener noreferrer">기기별 안내</a></li>
           <li>브라우저에 권한 요청이 뜨면 이 사이트의 로컬 네트워크 접근을 허용하세요.</li>
         </ol>
@@ -436,7 +443,7 @@
       <button class="sub" id="topAvatar" hidden>브라우저 미리보기 · 항상 위</button>
       <button class="sub" id="separateAvatar" hidden>브라우저 미리보기 · 별도 창</button>
       <button class="sub" id="closeAvatarWindow" hidden>아바타 창 닫기</button>
-      <p id="windowNote" class="hint">브라우저 미리보기에는 배경과 제목 표시줄이 보일 수 있어요. 게임 위에 아바타만 보이려면 스튜디오 하단의 ‘화면에 띄우기’를 사용하세요.</p>
+      <p id="windowNote" class="hint">브라우저 미리보기에는 배경과 제목 표시줄이 보일 수 있어요.</p>
     </div>
   </dialog>
   <script type="module" src="studio/app.js"></script>
