@@ -127,6 +127,7 @@ function modeButton() {
   $('mode').classList.toggle('live', tracking === 'live');
   if (tracking === 'live') setButton('mode','pause','얼굴 추적 중');
   else if (tracking === 'arms') setButton('mode','stop','팔과 손 추적 중');
+  else if (tracking === 'reconnecting') setButton('mode','stop','웹캠 복구 중');
   else if (tracking === 'looking') setButton('mode','stop','얼굴 찾는 중');
   else if (tracking !== 'off') setButton('mode','stop','웹캠 연결 중');
   else setButton('mode',paused?'play':'pause',paused?'데모 재생':'데모 재생 중');
@@ -155,7 +156,14 @@ const camera = createCamera($('input'),(state,message)=>{
     live:'표정과 고개 움직임을 따라가고 있어요.'
   };
   $('status').textContent = message || status[state];
-  $('status').classList.toggle('error',Boolean(message));
+  $('status').classList.toggle('error',!connected&&Boolean(message));
+  if(state==='reconnecting'){
+    $('status').hidden=false;
+    $('faceGuide').hidden=$('restartGuide').hidden=$('calibrate').hidden=true;
+    $('eyeStatus').hidden=true;
+    if(check)check.shut=false;
+    blinks.reset();
+  }
   if(!connected){
     $('faceGuide').hidden=$('restartGuide').hidden=$('calibrate').hidden=true;
     $('status').hidden=!canCamera;
@@ -588,7 +596,8 @@ function animate(now) {
 let check;
 function showTracking(pose,now){
   const panel=$('trackingCheck');
-  panel.hidden=!camera.active;
+  panel.hidden=!camera.active||tracking==='reconnecting';
+  if(tracking==='reconnecting')return;
   if(!camera.active){check=null;return;}
   check??={count:0,held:0,left:0,right:0,lastUpdate:-Infinity};
   const recent=now-camera.lastFace<200;
@@ -673,7 +682,7 @@ function renderFrame(now) {
   const acting=settings.attention&&(wave||greeting.weight>0)
     ? {...settings,hands:true,attention:false}:settings;
   const hands=greeting.sample(settings.hands&&live?.hands||[],wave,dt,acting);
-  const status=greeting.weight>0?'오른손으로 인사하는 중이에요.':settings.attention?'양팔을 내렸어요. 차렷을 다시 누르면 해제돼요.':
+  const status=tracking==='reconnecting'?'웹캠을 복구하는 동안 팔과 손은 쉬는 자세로 돌아가요.':greeting.weight>0?'오른손으로 인사하는 중이에요.':settings.attention?'양팔을 내렸어요. 차렷을 다시 누르면 해제돼요.':
     !camera.active?'차렷을 누르면 양팔을 몸 옆으로 내려요.':
     hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;

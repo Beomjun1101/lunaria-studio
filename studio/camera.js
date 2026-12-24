@@ -250,6 +250,21 @@ export class TrackingFilter {
       return {...state,position:this.#guide.position};
     return state??null;
   }
+  // Only calibration crosses a device interruption. Pending eye closures,
+  // velocities, raw poses and old wrist predictions belong to the old feed.
+  resumeCalibration(){
+    const next=new TrackingFilter(this.mount);
+    if(this.center)next.center=medians([this.center],[...channels,'faceWidth']);
+    next.profile=this.profile;
+    next.neutralShoulders=this.neutralShoulders;
+    if(!this.seating)next.seating=null;
+    const guide=next.#guide=this.#guide;
+    if(guide&&guide.state.step!=='done'){
+      guide.reset();
+      guide.position=null;
+    }
+    return next;
+  }
   beginGuide(){this.#guide=new Guide();}
   skipEyes(){return this.#guide?.skipEyes();}
   cancelGuide(){this.#guide=null;}
@@ -490,6 +505,9 @@ export class TrackingFilter {
   }
 }
 
+const reconnectDelays=[500,1000,2000,4000,8000,12000];
+const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영체제에서 카메라를 허용한 뒤 다시 연결해 주세요.';
+
 export function createCamera(video, update) {
   let current = null,mount='front';
   function setMount(value){
@@ -511,17 +529,53 @@ export function createCamera(video, update) {
       update('looking');
     }
   }
+  function release(session){
+    if(session.retryTimer!=null)clearTimeout(session.retryTimer);
+    if(session.deadline!=null)clearTimeout(session.deadline);
+    if(session.callback!=null)video.cancelVideoFrameCallback?.(session.callback);
+    if(session.ended)session.track.removeEventListener?.('ended',session.ended);
+    session.stream?.getTracks().forEach(track=>track.stop());
+    session.worker?.terminate();
+    session.detector?.release();
+    if(session.stream&&video.srcObject===session.stream)video.srcObject=null;
+  }
   function stop(message) {
-    const session = current;
-    current = null;
-    if (session) {
-      if (session.callback!=null) video.cancelVideoFrameCallback?.(session.callback);
-      session.stream?.getTracks().forEach(track=>track.stop());
-      session.worker?.terminate();
-      session.detector?.release();
-      video.srcObject = null;
-    }
+    const session=current;
+    current=null;
+    if(session)release(session);
     update('off',message);
+  }
+  function newSession(filter,attempt=0,deviceId){
+    return {filter,attempt,deviceId,faceTimes:[],frameTime:-1,lastSent:-Infinity,
+      mode:attempt?'reconnecting':'starting'};
+  }
+  function reconnect(session){
+    if(session!==current)return;
+    // Never guess a replacement camera, even if another one becomes the
+    // system default. Each attempt owns a separate set of async callbacks.
+    if(!session.deviceId)return stop('같은 웹캠을 확인할 수 없어요. 웹캠을 다시 연결해 주세요.');
+    const delay=reconnectDelays[session.attempt];
+    if(delay==null)return stop('웹캠을 복구하지 못했어요. 장치를 확인하고 다시 연결해 주세요.');
+    const next=current=newSession(session.filter.resumeCalibration(),session.attempt+1,session.deviceId);
+    release(session);
+    next.retryTimer=setTimeout(()=>connect(next),delay);
+    update('reconnecting','기존 웹캠에 다시 연결하고 있어요. '+next.attempt+' / '+reconnectDelays.length+'회 · 웹캠 버튼으로 취소');
+  }
+
+  // Advancing video time, not a recognized face, is the liveness signal.
+  // A covered face or a browser-throttled background tab is not a disconnect.
+  function checkVideo(session,time){
+    if(!session.playing||!session.deviceId)return;
+    if(session.track.readyState==='ended')return reconnect(session);
+    const hidden=globalThis.document?.hidden;
+    if(hidden||session.track.muted||session.track.enabled===false||
+       video.currentTime!==session.clock||session.lastCheck==null||time-session.lastCheck>4500){
+      session.clock=video.currentTime;
+      session.lastProgress=time;
+    }else if(time-session.lastProgress>=3500){
+      return reconnect(session);
+    }
+    session.lastCheck=time;
   }
 
   async function fallback(session) {
@@ -561,6 +615,13 @@ export function createCamera(video, update) {
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,...measurement}=pose??{};
     if(time>(session.ignoreBefore??-Infinity)&&arrival-time<520){
+      // A successful getUserMedia alone does not prove the camera works.
+      // Require sustained fresh frames before renewing the retry budget.
+      if(session.attempt){
+        if(arrival-(session.goodFrame??-Infinity)>1000)session.stableSince=arrival;
+        session.goodFrame=arrival;
+        if(arrival-session.stableSince>=2000)session.attempt=0;
+      }
       session.nodes=nodes;
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
       session.filter.push(pose?measurement:null,time,arrival);
@@ -579,24 +640,52 @@ export function createCamera(video, update) {
   async function start() {
     if (current) return;
     if (!navigator.mediaDevices?.getUserMedia) return stop('로컬 실행 파일로 열고 브라우저의 웹캠 지원을 확인해 주세요.');
-    const session = {filter:new TrackingFilter(mount), faceTimes:[],frameTime:-1, lastSent:-Infinity, mode:'starting'};
-    current = session;
+    const session=current=newSession(new TrackingFilter(mount));
     session.filter.beginGuide();
     update('starting');
+    return connect(session);
+  }
+
+  async function connect(session){
+    if(current!==session)return;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video:{width:{ideal:1280},height:{ideal:720},facingMode:'user',frameRate:{ideal:FPS,max:FPS}},audio:false
+      const device=session.deviceId;
+      if(session.attempt){
+        session.retryTimer=null;
+        // A delayed permission request may outlive the page's camera button.
+        // Do not stack another request on top of a pending one.
+        session.deadline=setTimeout(()=>{
+          if(current===session)stop('웹캠 응답이 없어요. 기기를 확인하고 다시 연결해 주세요.');
+        },15000);
+        let permission;
+        try{permission=await navigator.permissions?.query({name:'camera'});}catch{}
+        if(current!==session)return;
+        if(permission&&permission.state!=='granted')return stop(blockedCamera);
+      }
+      const stream=await navigator.mediaDevices.getUserMedia({
+        video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:FPS,max:FPS},
+          ...(device?{deviceId:{exact:device}}:{facingMode:'user'})},audio:false
       });
       if (current !== session) {
         stream.getTracks().forEach(track=>track.stop());
         return;
       }
-      session.stream = stream;
-      const disconnected = () => { if (session === current) stop('웹캠 연결이 끊겼어요. 다시 연결해 주세요.'); };
-      stream.getVideoTracks()[0].addEventListener('ended',disconnected);
-      video.srcObject = stream;
+      session.stream=stream;
+      const track=session.track=stream.getVideoTracks()[0];
+      const actual=track?.getSettings?.()?.deviceId;
+      if(!track||track.readyState==='ended')return reconnect(session);
+      if(device&&device!==actual)return stop('기존 웹캠과 다른 장치예요. 웹캠을 확인하고 다시 연결해 주세요.');
+      session.deviceId=actual;
+      session.ended=()=>reconnect(session);
+      track.addEventListener('ended',session.ended);
+      video.srcObject=stream;
       await video.play();
-      if (session !== current) return;
+      if(session!==current)return;
+      if(session.deadline!=null)clearTimeout(session.deadline);
+      session.deadline=null;
+      session.playing=true;
+      session.lastCheck=session.lastProgress=performance.now();
+      session.clock=video.currentTime;
       update('loading');
       if (!window.OffscreenCanvas || !window.createImageBitmap || !window.Worker) return fallback(session);
       try {
@@ -628,8 +717,10 @@ export function createCamera(video, update) {
       } catch { fallback(session); }
     } catch (error) {
       if (current !== session) return;
+      if(session.attempt&&['NotFoundError','OverconstrainedError','NotReadableError','AbortError'].includes(error.name))
+        return reconnect(session);
       const messages = {
-        NotAllowedError:'카메라 접근이 차단됐어요. 브라우저와 운영체제에서 카메라를 허용한 뒤 다시 연결해 주세요.',
+        NotAllowedError:blockedCamera,SecurityError:blockedCamera,
         NotFoundError:'연결된 카메라를 찾지 못했어요.',
         NotReadableError:'카메라를 열 수 없어요. 다른 앱의 카메라 사용을 확인해 주세요.'
       };
@@ -679,10 +770,12 @@ export function createCamera(video, update) {
   function read(time) {
     const s = current;
     if (!s) return null;
+    checkVideo(s,time);
+    if(current!==s)return null;
     if (s.worker && ((!s.ready && time-s.loadStarted>20000) || (s.busy && time-s.lastSent>2500))) fallback(s);
     // A hidden or background video may stop receiving frame callbacks.
     if (s.ready && (s.local || s.lastVideo==null || time-s.lastVideo>140)) capture(s,time);
-    if (s!==current || (!s.ready && s.mode==='starting')) return null;
+    if (s!==current || (!s.ready && (s.mode==='starting'||s.mode==='reconnecting'))) return null;
     const pose=s.filter.read(time);
     if(pose)pose.yaw=displayYaw(pose.yaw);
     const mode=pose ? (time-s.filter.faceReceived<480?'live':'arms'):'looking';
