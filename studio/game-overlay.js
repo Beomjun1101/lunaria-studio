@@ -107,15 +107,21 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
   });
   const release=token=>post('stop',token).catch(()=>{});
+  function discardNext(frame){
+    frame.next?.bitmap?.close();
+    frame.next=null;
+  }
   function close(){
     generation++;
     const previous=active;
     active=null;
+    if(previous)discardNext(previous);
     previous?.encoder?.terminate();
     if(previous?.timer)clearTimeout(previous.timer);
     if(previous?.token)release(previous.token);
   }
   function retire(frame){
+    discardNext(frame);
     frame.encoder?.terminate();
     frame.encoder=null;
     frame.pending=null;
@@ -180,6 +186,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   }
 
   function fail(frame){
+    discardNext(frame);
     frame.queued=null;
     frame.pending=null;
     const now=clock();
@@ -226,7 +233,34 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(!blob||blob.type!=='image/png'){fail(frame);return;}
     if(!frame.encoder&&clock()-capture.time>=250)frame.slowEncoder=true;
     frame.queued={...capture,blob};
+    if(frame.next){
+      if(clock()-frame.next.time>=1000/32)discardNext(frame);
+      else{
+        // Acknowledge late completions without losing the next vsync.
+        // At most one not-yet-encoded snapshot is kept, never a FIFO.
+        const next=frame.pending=frame.next;
+        frame.next=null;
+        if(next.bitmap)dispatch(frame,next,next.bitmap);
+      }
+    }
     return send(frame);
+  }
+  function dispatch(frame,capture,bitmap){
+    if(frame!==active||capture!==frame.pending){bitmap.close();return;}
+    capture.bitmap=null;
+    try{
+      frame.encoder.postMessage({id:capture.id,bitmap},[bitmap]);
+      capture.dispatched=true;
+    }catch{bitmap.close();retire(frame);}
+  }
+  function snapshot(frame,capture){
+    // Copy the isolated canvas before WebGL discards its drawing buffer.
+    host.createImageBitmap(frame.canvas).then(bitmap=>{
+      if(frame===active&&capture===frame.next)capture.bitmap=bitmap;
+      else dispatch(frame,capture,bitmap);
+    },()=>{
+      if(frame===active&&(capture===frame.pending||capture===frame.next))retire(frame);
+    });
   }
   function present(layout){
     const frame=active;
@@ -235,22 +269,22 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(now<frame.retryAt)return;
     // A hidden canvas or a lost context can strand an encoder callback.
     if(frame.pending){
-      if(now-frame.pending.time<1500)return;
+      if(now-frame.pending.time<1500){
+        if(frame.encoder&&frame.pending.dispatched){
+          discardNext(frame);
+          try{snapshot(frame,frame.next={time:now,bounds:JSON.stringify(layout),id:++frame.serial});}
+          catch{retire(frame);}
+        }
+        return;
+      }
       retire(frame);
       fail(frame);
       if(frame!==active||now<frame.retryAt)return;
     }
     const capture=frame.pending={time:now,bounds:JSON.stringify(layout),id:++frame.serial};
     try{
-      const worker=frame.encoder;
-      if(worker){
-        // Snapshot now, before WebGL discards the drawing buffer. Only
-        // the avatar surface is ever transferred, without keys or layout.
-        host.createImageBitmap(frame.canvas).then(bitmap=>{
-          if(frame!==active||capture!==frame.pending){bitmap.close();return;}
-          try{worker.postMessage({id:capture.id,bitmap},[bitmap]);}
-          catch{bitmap.close();retire(frame);}
-        },()=>{if(frame===active&&capture===frame.pending)retire(frame);});
+      if(frame.encoder){
+        snapshot(frame,capture);
       }else if((host.document.hidden||frame.slowEncoder)&&frame.canvas.toDataURL){
         // Compatibility path for browsers without a usable worker. Avoid
         // scheduling another idle callback when idle time is unavailable.
@@ -266,6 +300,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   function target(renew){
     if(!active)return null;
     if(renew){
+      discardNext(active);
       active.canvas=active.canvas.cloneNode(false);
       active.pending=active.queued=null;
     }

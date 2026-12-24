@@ -56,6 +56,30 @@ test('A hidden studio sends isolated avatar bitmaps and never replays retired ca
   assert.equal(worker.closed,true);
 });
 
+test('When an encode spans a render deadline only the newest fresh snapshot follows it',async()=>{
+  const {overlay,worker,captures,sent,advance}=setup();
+  const finish=i=>worker.onmessage({data:{id:captures[i].id,blob:png}});
+  overlay.present({x:.1});
+  await tick();
+  advance(31);
+  overlay.present({x:.2});
+  await tick();
+  advance(31);
+  overlay.present({x:.3});
+  await tick();
+  assert.equal(captures.length,1);
+  await finish(0);
+  assert.equal(captures.length,2);
+  advance(31);
+  overlay.present({x:.4});
+  await tick();
+  advance(32);
+  await finish(1);
+  assert.equal(captures.length,2);
+  assert.deepEqual(sent,[[.1,'avatar'],[.3,'avatar']]);
+  overlay.close();
+});
+
 test('Closing with an unresolved bitmap releases it without posting or drawing',async()=>{
   const {overlay,host,worker,captures,sent}=setup();
   const image={close(){this.closed=true;}};

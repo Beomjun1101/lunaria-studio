@@ -916,8 +916,8 @@ function showPerformance(now){
   // of encoding quality. Slow encoders get fewer pixels, never stale poses.
   if(popout.active){
     const effective=Math.min(rate,accepted??rate);
-    slowWindows=effective<26?slowWindows+1:0;
-    fastWindows=effective>=31?fastWindows+1:0;
+    slowWindows=effective<30?slowWindows+1:0;
+    fastWindows=effective>=32?fastWindows+1:0;
     if(slowWindows>=2){mirrorQuality=Math.max(.65,mirrorQuality-.175);slowWindows=0;}
     if(fastWindows>=9){mirrorQuality=Math.min(1,mirrorQuality+.175);fastWindows=0;}
   }else{slowWindows=fastWindows=0;mirrorQuality=1;}
