@@ -398,14 +398,14 @@
       <button id="endOutput" class="sub" hidden>방송 출력 종료</button>
     </div>
     <section id="gameSetup" hidden aria-labelledby="gameTitle">
-      <h3 id="gameTitle"><label for="displayMode">화면에 띄우기</label></h3>
+      <h3 id="gameTitle"><label for="displayMode">게임 화면 출력 방식</label></h3>
       <select id="displayMode" hidden>
         <option value="scene">방송 화면에 게임과 아바타 합성 · 설치 없이</option>
         <option value="both">게임과 방송에 동시 표시 · 투명 출력 필요</option>
         <option value="desktop">게임 창 위에 직접 표시 · 투명 출력 필요</option>
       </select>
       <p class="hint" id="sceneHint" hidden>게임 창을 선택하면 이 탭에 게임과 아바타만 보여요. 조작은 원래 게임 창에서 하세요. 게임 소리는 공유되지 않아요. 이 탭을 두 번 클릭하면 설정과 녹화 버튼이 보이고, Esc를 누르면 공유가 끝나요.</p>
-      <p class="hint" id="desktopHint">게임을 조작하는 화면에 아바타만 띄워요. 이 컴퓨터에서 루나리아 투명 출력이 실행 중이어야 해요.</p>
+      <p class="hint" id="desktopHint">하단의 ‘화면에 띄우기’와 같은 기능이에요. 이 컴퓨터에서 투명 출력이 실행 중이면 게임 화면 공유 없이 아바타만 떠요.</p>
       <p class="hint" id="bothHint" hidden>이 컴퓨터에서 루나리아 투명 출력이 실행 중이면 게임 위와 이 탭에 같은 아바타가 떠요. 연결되지 않으면 이 탭에서만 합성해요. 게임 소리는 제외돼요. 이 탭을 두 번 클릭하면 설정이 보이고, Esc를 누르면 두 출력이 끝나요.</p>
       <p class="hint" id="gameStatus" role="status" hidden></p>
       <button class="sub" id="retryDesktop" hidden>투명 출력 다시 연결</button>

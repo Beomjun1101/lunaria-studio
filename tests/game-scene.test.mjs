@@ -43,14 +43,14 @@ function fixture(allowed=true){
     stopRecording(){if(state.recording)state.stops++;state.recording=false;},
     hidePreviews(){state.previews++;}
   });
-  const click=()=>$('quickWindow').onclick();
+  const click=()=>$('gameStart').onclick();
   return {state,stage,video,host,classes,calls,messages,view,$,click,preferences};
 }
 
 test('No setup, probe or popup before the single studio action, only video from a selected game',async()=>{
   const {state,video,classes,calls,view,$,click}=fixture();
   assert.equal($('displayMode').value,'scene');
-  assert.equal($('sceneBadge').hidden,false);
+  assert.equal($('sceneBadge').hidden,true);
   assert.equal(calls.length,0);
   const clicked=click();
   assert.equal(calls.length,1);
@@ -193,7 +193,7 @@ function combined(){
 test('Combined mode starts the mirror only after a valid selection and stops both on browser end',async()=>{
   const {view,state,ops,calls,click,$,preferences}=combined();
   assert.equal(preferences.get('lunaria.quickDisplay.v1'),'both');
-  assert.equal($('sceneBadge').textContent,'게임 + 방송');
+  assert.equal($('sceneBadge').hidden,true);
   state.reject=true;
   await click();
   assert.deepEqual(ops,[]);
@@ -247,4 +247,25 @@ test('Ending game share during native startup retires a late desktop connection'
   await opening;
   assert.deepEqual(ops,['open','stop']);
   assert.ok(!view.active&&!view.scene.active&&!view.opening);
+});
+
+test('Desktop shortcut never opens a picker or PiP, even after selecting a broadcast mode',async()=>{
+  for(const pref of ['both','scene','desktop']){
+    const {ops,state,view,calls,$}=combined();
+    $('displayMode').value=pref;
+    $('displayMode').onchange();
+    assert.equal($('quickWindowLabel').textContent,'화면에 띄우기');
+    assert.equal($('sceneBadge').hidden,true);
+    await $('quickWindow').onclick();
+    assert.ok(view.active&&!view.scene.active);
+    assert.equal($('gameStart').textContent,'투명 창 닫기');
+    await $('quickWindow').onclick();
+    assert.deepEqual(ops,['open','stop']);
+    assert.deepEqual(calls,[]);
+    assert.ok(!view.active&&!view.scene.active);
+    state.busy=true;
+    await $('quickWindow').onclick();
+    assert.deepEqual(ops,['open','stop','open']);
+    assert.deepEqual(calls,[]);
+  }
 });

@@ -20,7 +20,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   function explain(message){
     $('windowIssue').textContent=message;
     $('windowHint').textContent=hosted?
-      '이 사이트의 로컬 네트워크 접근을 허용해 주세요. 투명 출력이 꺼져 있다면 프로젝트 폴더에서 '+$('gameLauncher').textContent+' 실행 후 다시 눌러 주세요.':
+      '웹사이트만으로는 다른 앱 위에 투명 창을 만들 수 없어요. 이 컴퓨터에서 루나리아 투명 출력이 이미 켜져 있다면 브라우저의 로컬 네트워크 접근 권한을 확인해 주세요.':
       '이 운영체제용 루나리아 실행 파일로 스튜디오를 열어 주세요.';
     copy.hidden=!hosted;
     copy.textContent='스튜디오 주소 복사';
@@ -138,7 +138,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       if(previous!==bridge.active){owner=frame=null;onChange();}
     }
     const native=bridge.active||!!local?.desktopActive;
-    const both=canMix&&mode.value==='both';
+    const both=canMix&&mode.value==='both'&&(!native||scene.active);
     const mix=both||canMix&&mode.value==='scene'&&!native;
     const active=!!output||native||scene.active;
     const busy=opening||localPending||scene.pending;
@@ -147,8 +147,8 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     $('desktopHint').hidden=mix;
     $('bothHint').hidden=!both;
     $('retryDesktop').hidden=!both||!scene.active||native||busy;
-    $('sceneBadge').hidden=!mix||busy||scene.active&&(!both||native);
-    $('sceneBadge').textContent=both&&!scene.active?'게임 + 방송':scene.active?'방송만':'방송용';
+    $('sceneBadge').hidden=!scene.active||!both||busy||native;
+    $('sceneBadge').textContent='방송만';
     if(both&&scene.active&&initialTitle){
       const label=opening||bridge.waiting?'투명 출력 연결 중':native?'게임 + 방송':'방송만 · 투명 출력 꺼짐';
       window.document.title=label+' | '+initialTitle;
@@ -166,8 +166,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     quick.setAttribute('aria-busy',String(busy||bridge.waiting));
     $('quickWindowLabel').textContent=scene.pending?'게임 창 선택 중…':scene.active?endText:localPending&&native?'내리는 중…':
       busy||bridge.waiting?'띄우는 중…':native?'화면에서 내리기':'화면에 띄우기';
-    quick.title=scene.active?endText+' · Esc':both?'게임 창을 선택해 방송 화면과 게임 위에 동시 표시 · 이 컴퓨터의 투명 출력 필요':mix?
-      '게임 창을 선택해 이 탭에 합성 · 더블 클릭으로 설정 표시 · Esc로 종료 · 방식 변경은 방송 출력에서':
+    quick.title=scene.active?endText+' · Esc':
       bridge.waiting?'투명 출력 취소':native?'화면에서 아바타 내리기':
       '게임과 다른 앱 위에 배경과 테두리 없이 아바타만 표시';
   }
@@ -337,7 +336,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   function toggle(){
     if(quick.disabled)return;
     if(local?.native)return openLocal();
-    if(!canMix||mode.value==='desktop')return transparent();
+    if(!canMix||mode.value==='desktop'||(bridge.active&&!scene.active))return transparent();
     $('broadcast').close();
     help.hidden=status.hidden=true;
     if(scene.active)return scene.stop('게임 공유가 종료됐어요.');
@@ -353,7 +352,10 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   game.onclick=toggle;
   quick.onclick=()=>{
     if(quick.disabled||quick.hidden)return;
-    return toggle();
+    // A stored broadcast choice must never turn a desktop click into a
+    // display-capture request. Only the broadcast dialog starts sharing.
+    if(scene.active||local?.native)return toggle();
+    return transparent();
   };
   top.onclick=()=>open(true);
   separate.onclick=()=>open(false);
