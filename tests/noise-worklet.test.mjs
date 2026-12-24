@@ -91,7 +91,59 @@ function gain(clean,actual){
   return cross/power;
 }
 
+// Repeat the same input with both fan polarities. Averaging reduces
+// accidental waveform correlation in very quiet, short segments.
+function overFan(rate,clean){
+  const background=fan(rate,clean.length);
+  const mix=sign=>render(rate,clean.map((x,i)=>x+sign*background[i]));
+  const pos=mix(1),neg=mix(-1);
+  return pos.map((x,i)=>(x+neg[i])/2);
+}
+
+function addFricative(rate,clean,start,amplitude){
+  const draw=random(4567),white=Float32Array.from({length:clean.length},draw);
+  // A band of noise centered near 7–8 kHz with a falling envelope.
+  for(let i=Math.round(start*rate);i<Math.min(clean.length,Math.round((start+.14)*rate));i++){
+    const u=i/rate-start;
+    const envelope=Math.min(1,u/.015,(.14-u)/.095);
+    clean[i]=amplitude*envelope*(white[i]+2*white[i-1]-2*white[i-3]-white[i-4])/3;
+  }
+}
+
+test('96 kHz fan alone cannot repeatedly trip speech protection',t=>{
+  const rate=96000,input=fan(rate,rate*2),output=render(rate,input);
+  const reduction=db(rms(section(input,rate,.75,2))/rms(section(output,rate,.75,2)));
+  t.diagnostic('steady fan reduction '+reduction.toFixed(2)+' dB');
+  assert.ok(reduction>5);
+});
+
 for(const rate of [44100,48000]){
+  test(rate+' Hz protects weak syllables after learning the room',t=>{
+    const clean=speech(rate,1,.0015),output=overFan(rate,clean);
+    for(const [name,a,b,min] of [['first 15 ms',1.001,1.015,.73],['sibilant',1.28,1.35,.76],
+        ['quiet syllable',1.42,1.59,.85],['last 40 ms',1.58,1.62,.85]]){
+      const g=gain(section(clean,rate,a,b),section(output,rate,a,b));
+      t.diagnostic(name+' retained gain '+g.toFixed(3));
+      assert.ok(g>=min&&g<=1.1,name+' gain '+g);
+    }
+  });
+
+  test(rate+' Hz does not need a preceding vowel to protect a weak consonant',t=>{
+    const clean=speech(rate,1.14,.003);
+    addFricative(rate,clean,1,.0015);
+    const output=overFan(rate,clean);
+    const g=gain(section(clean,rate,1.01,1.04),section(output,rate,1.01,1.04));
+    t.diagnostic('leading fricative gain '+g.toFixed(3));
+    assert.ok(g>.87&&g<1.1);
+  });
+
+  test(rate+' Hz hot input retains headroom and OFF stays sample exact',()=>{
+    const clean=speech(rate,1,.02),background=fan(rate,clean.length);
+    const hot=clean.map((x,i)=>.997*Math.tanh(170*(x+background[i])));
+    assert.ok(render(rate,hot).every(x=>Math.abs(x)<1));
+    assert.ok(render(rate,hot,()=>0).every((x,i)=>x===hot[i]));
+  });
+
   test(rate+' Hz preserves very quiet speech at startup, sibilants and soft endings',t=>{
     const input=speech(rate,0,.0015);
     const output=render(rate,input);
@@ -139,13 +191,7 @@ for(const rate of [44100,48000]){
 
   test(rate+' Hz preserves a quiet final fricative after normal speech over a steady fan',t=>{
     const clean=speech(rate,1,.055),background=fan(rate,clean.length);
-    const draw=random(4567),white=Float32Array.from({length:clean.length},draw);
-    // A band of noise centered near 7–8 kHz with a falling envelope.
-    for(let i=Math.round(1.62*rate);i<clean.length;i++){
-      const u=i/rate-1.62;
-      const envelope=Math.min(1,u/.015,(.14-u)/.095);
-      clean[i]=.002*envelope*(white[i]+2*white[i-1]-2*white[i-3]-white[i-4])/3;
-    }
+    addFricative(rate,clean,1.62,.002);
     const output=render(rate,clean.map((x,i)=>x+background[i]));
     const vowel=gain(section(clean,rate,1.03,1.23),section(output,rate,1.03,1.23));
     const fricative=gain(section(clean,rate,1.64,1.73),section(output,rate,1.64,1.73));

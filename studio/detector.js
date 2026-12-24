@@ -6,19 +6,21 @@ const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
 
 // Estimate the face scale from the cheek span in 3D, so turning to profile
 // doesn't suddenly magnify hand travel. Depth uses the same units as x.
-export function faceReference(points,aspect,previous,dt) {
+export function faceReference(points,aspect,previous,dt,eyes=eyeCenters(points),halfSpan=.22) {
   if (!points || !Number.isFinite(aspect) || aspect<=0) return null;
   const a=points[454], b=points[234];
-  const eyes=[points[33],points[133],points[362],points[263]];
-  if (!validXY(a) || !validXY(b) || !eyes.every(validXY)) return null;
+  const [left,right]=eyes;
+  if (!validXY(a) || !validXY(b) || (!left&&!right)) return null;
   const width=Math.max(.055,Math.hypot(a.x-b.x,(a.y-b.y)/aspect,(a.z-b.z)||0));
   if (!Number.isFinite(width)) return null;
   const blend=previous && dt<500 ? 1-Math.exp(-Math.max(0,dt)/170) : 1;
-  return {
-    x:eyes.reduce((sum,p)=>sum+p.x,0)/eyes.length,
-    y:eyes.reduce((sum,p)=>sum+p.y,0)/eyes.length,
-    width:previous ? previous.width+(width-previous.width)*blend : width
+  // A single missing corner need not invalidate the cheeks, mouth and
+  // head transform. Estimate only the pivot, not the missing landmark.
+  const eye=left||right,offset=left?-halfSpan:halfSpan;
+  const center=left&&right?mean(left,right):{
+    x:eye.x+offset*(a.x-b.x),y:eye.y+offset*(a.y-b.y)
   };
+  return {...center,width:previous ? previous.width+(width-previous.width)*blend : width};
 }
 
 const clamp01=x=>Math.max(0,Math.min(1,x));
@@ -28,6 +30,33 @@ const distance=(a,b,aspect)=>Math.hypot(a.x-b.x,(a.y-b.y)/aspect);
 const relative=(p,ref,aspect)=>({
   x:(ref.x-p.x)/ref.width,y:(p.y-ref.y)/(ref.width*aspect)
 });
+
+function eyeCenters(points){
+  function center(a,b){
+    if(!validXY(a)||!validXY(b)||(a.presence??1)<.4||(b.presence??1)<.4)return null;
+    return mean(a,b);
+  }
+  return [center(points?.[362],points?.[263]),center(points?.[33],points?.[133])];
+}
+
+// A finger can pass over a lid while the palm stays below the chin.
+// Use distances in image-width units, including on a portrait camera.
+function masksEye(hand,eye,width,aspect){
+  if(hand?.length!==21||!hand.every(validXY))return false;
+  const palm=distance(hand[0],hand[9],aspect);
+  if(distance(eye,mean(hand[0],hand[9]),aspect)<Math.min(.32*width,.52*palm))return true;
+  const radius=Math.min(.055*width,.12*palm);
+  for(let tip=4;tip<=20;tip+=4)for(let j=tip-3;j<tip;j++){
+    const a=hand[j],b=hand[j+1];
+    const dx=b.x-a.x,dy=(b.y-a.y)/aspect;
+    const x=eye.x-a.x,y=(eye.y-a.y)/aspect;
+    const length2=dx*dx+dy*dy;
+    if(length2===0||length2>(.4*width)**2)continue;
+    const t=clamp01((dx*x+dy*y)/length2);
+    if((x-t*dx)**2+(y-t*dy)**2<radius*radius)return true;
+  }
+  return false;
+}
 
 // Pose indices are anatomical. Image coordinates stay unmirrored until
 // projection. The avatar's left arm is the user's left in a selfie preview.
@@ -287,7 +316,23 @@ export class Detector {
     const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
     if (!Number.isFinite(aspect) || aspect<=0) return null;
     const {face:result,hands}=scan??this.scan(frame,timestamp);
-    const reference=faceReference(result?.faceLandmarks?.[0],aspect,this.reference,timestamp-this.lastFace);
+    const points=result?.faceLandmarks?.[0];
+    const eyes=eyeCenters(points);
+    const previous=this.reference,age=timestamp-this.lastFace;
+    if(age>1500)this.halfSpan=undefined;
+    let reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
+    const covered=eyes.map(eye=>!!(reference&&eye&&hands?.landmarks?.some(
+      h=>masksEye(h,eye,reference.width,aspect))));
+    if(covered.some(Boolean)){
+      // Reject masked samples before fitting the pivot or learning an
+      // aperture. A fully covered frame must not seed the next rotation.
+      for(let i=0;i<2;i++)if(covered[i])eyes[i]=null;
+      reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
+    }else if(reference&&eyes.every(Boolean)){
+      const span=distance(points[454],points[234],aspect);
+      const ratio=distance(...eyes,aspect)/(2*span);
+      if(ratio>.13&&ratio<.33)this.halfSpan=ratio;
+    }
     // Leave processing time for the fingers and facial expression. Shoulder
     // motion is slower, so sample it at most about 20 times per second.
     if(this.poseModel&&timestamp-this.lastPose>=48){
@@ -375,25 +420,25 @@ export class Detector {
     });
     const m=result?.facialTransformationMatrixes?.[0]?.data;
     const categories=result?.faceBlendshapes?.[0]?.categories;
-    const points=result?.faceLandmarks?.[0];
     const rotation=reference&&faceRotation(points,aspect,m,this.rotation,timestamp);
     if(!rotation){
       return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
     }
     this.rotation={...rotation,time:timestamp};
-    const pose=measurePose(reference,guided,rotation,categories??[]);
-    const blink=this.eyelids.measure(points,aspect,pose,timestamp);
-    nodes.eyes=[mean(points[362],points[263]),mean(points[33],points[133])];
-    // Palm centres may hide a single eye without losing the face.
-    // Do not teach a false wink or a turn from those landmarks.
-    const masks=nodes.hands.filter(Boolean).map(h=>{
-      const centre=mean(h[0],h[9]);
-      return {centre,radius:Math.min(.32*ref.width, .52*distance(h[0],h[9],aspect))};
-    });
-    const covered=nodes.eyes.map(eye=>masks.some(m=>distance(eye,m.centre,aspect)<m.radius));
+    nodes.eyes=eyes;
+    const pose=measurePose(reference,guided,rotation,categories??[],eyes);
+    const blink=this.eyelids.measure(points,aspect,pose,timestamp,covered);
     for(const [i,key] of ['closedL','closedR'].entries()){
-      if(!covered[i])this[key]={value:blink[key],time:timestamp};
-      else blink[key]=timestamp-this[key]?.time<280?this[key].value:0;
+      const brow=i?'browR':'browL';
+      if(eyes[i])this[key]={value:blink[key],brow:pose[brow],time:timestamp};
+      else{
+        const last=this[key];
+        // Preserve the last visible brow and lid briefly. Never use
+        // the occlusion to renew their timestamp or learn a new brow.
+        const hold=last?clamp01((280-(timestamp-last.time))/140):0;
+        if(!blink[key])blink[key]=(last?.value??0)*hold;
+        pose[brow]=(last?.brow??0)*hold;
+      }
     }
     nodes.features={};
     for(const [id,j] of Object.entries({nose:1,chin:152,browL:334,browR:105})){
@@ -401,9 +446,8 @@ export class Detector {
     }
     if(validXY(points[13])&&validXY(points[14]))nodes.features.mouth=mean(points[13],points[14]);
     nodes.blink=blink;
-    if(covered.every(Boolean))
-      return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
     if(covered.some(Boolean))pose.eyeCovered=true;
+    else if(!eyes.every(Boolean))pose.eyeMissing=true;
     return {...pose,...blink,eyeMeasured:true,nodes,shoulders};
   }
 
@@ -443,21 +487,22 @@ function faceRotation(points,aspect,m,last,time){
   return {yaw,pitch,roll};
 }
 
-function measurePose(reference,pair,rotation,categories) {
-  const scores=Object.fromEntries(categories.map(item=>[item.categoryName,item.score]));
+function measurePose(reference,pair,rotation,categories,eyes) {
+  const scores=Object.fromEntries(categories.filter(item=>Number.isFinite(item?.score)).map(item=>[item.categoryName,item.score]));
   const b=new Proxy(scores,{get:(target,key)=>target[key]??0});
+  const l=eyes[0]?(eyes[1]?1:2):0,r=2-l;
   // MediaPipe uses camera coordinates. Mirror horizontally for the performer's view.
   return {
     hands:pair,
     ...rotation,x:.5-reference.x, y:reference.y-.42,
-    gazeX:b.eyeLookInLeft + b.eyeLookOutRight - b.eyeLookOutLeft - b.eyeLookInRight,
-    gazeY:b.eyeLookDownLeft + b.eyeLookDownRight - b.eyeLookUpLeft - b.eyeLookUpRight,
+    gazeX:l*(b.eyeLookInLeft-b.eyeLookOutLeft)+r*(b.eyeLookOutRight-b.eyeLookInRight),
+    gazeY:l*(b.eyeLookDownLeft-b.eyeLookUpLeft)+r*(b.eyeLookDownRight-b.eyeLookUpRight),
     closedL:scores.eyeBlinkLeft, closedR:scores.eyeBlinkRight,
     smile:(b.mouthSmileLeft+b.mouthSmileRight)*.5,
     frown:(b.mouthFrownLeft+b.mouthFrownRight)*.5,
     jaw:b.jawOpen, round: Math.max(b.mouthFunnel,b.mouthPucker),
     browL:b.browInnerUp*.52+b.browOuterUpLeft-b.browDownLeft,
     browR:b.browInnerUp*.52+b.browOuterUpRight-b.browDownRight,
-    wide:Math.max(b.eyeWideLeft,b.eyeWideRight)
+    wide:Math.max(l?b.eyeWideLeft:0,r?b.eyeWideRight:0)
   };
 }

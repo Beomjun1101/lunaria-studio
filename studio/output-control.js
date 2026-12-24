@@ -1,10 +1,13 @@
 export function connectOutput($,toast,onChange=()=>{}){
   let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
   let desktopActive=false,obsActive=false,mirrorActive=false;
+  const contacts=new Map(),held=new Set();
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
   const post=(action,data,keepalive=false)=>fetch('/broadcast/'+action,{
-    method:'POST',headers:{'Content-Type':'application/json'},body:typeof data==='string'?data:JSON.stringify(data),keepalive
+    method:'POST',headers:{'Content-Type':'application/json'},body:typeof data==='string'?data:JSON.stringify(data),keepalive,
+    // Bound a blocked writer before the OBS receiver drops its last pose.
+    signal:action==='frame'&&typeof AbortSignal!=='undefined'?AbortSignal.timeout?.(1100):undefined
   });
   const showDesktop=visible=>{$('floating').hidden=$('floatingHint').hidden=!visible;};
   let check=0;
@@ -28,6 +31,8 @@ export function connectOutput($,toast,onChange=()=>{}){
       waiting=0;
       pending=false;
       latest=null;
+      contacts.clear();
+      held.clear();
       failures=0;
     }
     broadcasting=active;
@@ -107,14 +112,28 @@ export function connectOutput($,toast,onChange=()=>{}){
   // of old gestures after the receiver falls behind.
   function send(goal,time,settings,hands,stamp){
     if(!broadcasting)return;
+    // A complete blink may be overwritten before the next POST. Carry
+    // only an unsent rising edge, never an older wrist, mouth or head.
+    let pose=goal;
+    for(const key of ['closedL','closedR']){
+      if(goal[key]>.91){
+        if(!held.has(key))contacts.set(key,stamp);
+        held.add(key);
+      }else{
+        held.delete(key);
+        const age=stamp-contacts.get(key);
+        if(age>=0&&age<=94)pose={...pose,[key]:1};
+      }
+    }
     // Take a snapshot before the next camera sample changes the frame.
-    latest=JSON.stringify({goal,time,settings,hands,stamp});
+    latest=JSON.stringify({goal:pose,time,settings,hands,stamp});
     flush();
   }
   function flush(){
     if(pending||!latest||!broadcasting)return;
     const generation=epoch, update=latest;
     latest=null;
+    contacts.clear();
     pending=true;
     post('frame',update).then(r=>{
       if(generation!==epoch)return;

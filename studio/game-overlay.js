@@ -83,11 +83,19 @@ export function gameOverlay(host,disconnected){
   // must never send an earlier pose with the next slider position.
   function present(layout){
     const frame=active;
-    if(!frame||frame.pending)return;
+    if(!frame)return;
+    const now=host.performance?.now()??performance.now();
+    // A hidden canvas or a lost graphics context can strand a toBlob
+    // callback. Retire only an encoder, never overlap two uploads.
+    if(frame.pending){
+      if(frame.pending.uploading||now-frame.pending.time<1500)return;
+      if(++frame.failures>=3){close();disconnected(false);return;}
+    }
     const bounds=JSON.stringify(layout);
-    frame.pending=true;
+    const capture=frame.pending={time:now,uploading:false};
     frame.canvas.toBlob(async blob=>{
-      if(frame!==active)return;
+      if(frame!==active||capture!==frame.pending)return;
+      capture.uploading=true;
       try{
         if(!blob||blob.type!=='image/png')throw Error();
         const response=frame.token?await post('frame',frame.token,blob,bounds):
@@ -100,12 +108,15 @@ export function gameOverlay(host,disconnected){
         frame.failures=0;
       }catch{
         if(frame===active&&++frame.failures>=3){close();disconnected(false);}
-      }finally{frame.pending=false;}
+      }finally{if(frame.pending===capture)frame.pending=null;}
     },'image/png');
   }
   function target(renew){
     if(!active)return null;
-    if(renew)active.canvas=active.canvas.cloneNode(false);
+    if(renew){
+      active.canvas=active.canvas.cloneNode(false);
+      if(!active.pending?.uploading)active.pending=null;
+    }
     return active.canvas;
   }
   return {start,syncLocal,close,present,target,get active(){return !!active;}};

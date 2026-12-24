@@ -69,9 +69,11 @@ class HeadTransfer {
 export function setupVtsFace($,host,changed){
   const panel=$('vtsPanel'),toggle=$('vtsToggle'),status=$('vtsStatus');
   const headTransfer=new HeadTransfer();
+  const contacts=new Map();
   let pose=null,lastFace=-Infinity,state='off',lastMessage='';
   function stale(){
     pose=null;
+    contacts.clear();
     const waiting='추적값을 기다리고 있어요. 연결된 웹캠이 있으면 그 움직임을 사용해요.';
     if(status.textContent!==waiting)status.textContent=waiting;
   }
@@ -84,35 +86,55 @@ export function setupVtsFace($,host,changed){
     now:()=>host.performance.now(),
     onStatus(next,message){
       state=next;
-      if(next==='off'){pose=null;lastFace=-Infinity;headTransfer.axes.clear();}
+      // A socket failure can arrive while the camera is looking in the
+      // opposite direction. Keep only the head state until the handoff ends.
+      if(next==='off'){pose=null;contacts.clear();}
       status.textContent=lastMessage=message;
       toggle.textContent=client.active?'VTube Studio 연결 해제':'VTube Studio 연결';
       changed();
     },
     onFrame(data){
-      if(!data){pose=null;return;}
+      if(!data){pose=null;contacts.clear();return;}
       const patch=vtsPose(data);
       if(!Object.keys(patch).length)return stale();
       if(!pose)status.textContent=lastMessage;
-      pose=patch;
       lastFace=host.performance.now();
+      for(const key of ['closedL','closedR']){
+        if(patch[key]>.91&&!(pose?.[key]>.91))contacts.set(key,lastFace);
+      }
+      pose=patch;
     }
   });
+  function stop(){
+    // A deliberate stop or avatar change must not carry motion into a
+    // different avatar. Discard any in-progress network handoff as well.
+    headTransfer.axes.clear();
+    lastFace=-Infinity;
+    contacts.clear();
+    client.stop();
+  }
   toggle.onclick=()=>{
-    if(client.active)client.stop();
+    if(client.active)stop();
     else if(!panel.hidden)client.start();
   };
   return {
     select(id){
       panel.hidden=id!=='maltese'||typeof host.WebSocket!=='function';
-      if(panel.hidden)client.stop();
+      if(panel.hidden)stop();
     },
     read,
     sample(now,local,localStamp){
-      const external=read(now);
+      let external=read(now);
+      // The VTS socket and the display use independent clocks. A full
+      // closure can arrive and reopen between two paints at a low FPS.
+      for(const [key,stamp] of contacts){
+        if(external&&now-stamp<=94&&!(external[key]>.91))external={...external,[key]:1};
+      }
+      contacts.clear();
       return {external,live:headTransfer.merge(now,local,localStamp,external,lastFace)};
     },
-    stop:client.stop,
+    stop,
+    get handingOff(){return state==='off'&&headTransfer.axes.size>0;},
     get active(){return client.active;},
     get connected(){return state==='looking'||state==='live';},
     get lastFace(){return lastFace;}

@@ -102,7 +102,7 @@ class Guide {
     if(step==='done')return;
     this.position=null;
     if(raw?.eyeCovered)return this.reset('보정하는 동안 손을 눈에서 내려 주세요.');
-    if(!raw || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
+    if(!raw || raw.eyeMissing || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
        raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
       return this.reset('얼굴 전체가 카메라에 보이게 해 주세요.');
     }
@@ -277,7 +277,7 @@ export class TrackingFilter {
   settle(raw,time){
     // A brief median rejects the first off-axis sample as the laptop lid
     // settles. Stop learning so a later nod or gaze shift isn't erased.
-    if(!this.seating)return;
+    if(!this.seating||raw.eyeCovered||raw.eyeMissing)return;
     const samples=this.seating;
     if(this.since==null)this.since=time;
     if(time-this.since>700){this.seating=null;return;}
@@ -363,7 +363,9 @@ export class TrackingFilter {
     if (!valid) return;
 
     const first=!this.center;
-    if (first) this.center=raw;
+    // The first usable mouth/hand frame is not necessarily a good
+    // reference for head position. Only persist a clear view of both eyes.
+    if(first&&!raw.eyeMissing&&!raw.eyeCovered)this.center=raw;
     this.settle(raw,time);
     if(profile){
       this.profile=profile;
@@ -372,7 +374,7 @@ export class TrackingFilter {
       this.velocity={};
       this.seating=null;
     }
-    const target=normalize(raw,this.center,this.mount,this.profile);
+    const target=normalize(raw,this.center??raw,this.mount,this.profile);
     // Keep an observed closure visible through at least one render tick,
     // even when the next camera sample reopens before the next paint.
     const elapsed=time-this.lastFace;
@@ -522,7 +524,7 @@ export class TrackingFilter {
   }
 
   calibrate(time) {
-    if (!this.raw || time-this.faceReceived>135) return false;
+    if (!this.raw || this.raw.eyeMissing || this.raw.eyeCovered || time-this.faceReceived>135) return false;
     this.cancelGuide();
     this.seating=null;
     this.center=this.raw;

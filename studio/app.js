@@ -656,10 +656,12 @@ function renderFrame(now) {
   const local=alignment.correct(camera.read(now),settings.reach);
   // Keep the local filter on the camera's clock. External samples must
   // neither refresh old shoulders nor resume from an unrelated head pose.
-  const webcam=vts.connected&&camera.active?continuity.sample(local,now-camera.lastFace,now):local;
-  const {live,external}=vts.sample(now,camera.active?webcam:null,camera.lastFace);
+  const blending=vts.connected||vts.handingOff;
+  const webcam=camera.active&&blending?continuity.sample(local,now-camera.lastFace,now):local;
+  const fallback=camera.active?webcam:vts.handingOff?demo(time):null;
+  const {live,external}=vts.sample(now,fallback,camera.lastFace);
   const trackingFace=!!external||tracking==='live';
-  const trackingInput=camera.active||vts.connected;
+  const trackingInput=camera.active||blending;
   const lastFace=external?vts.lastFace:camera.lastFace;
   showGuide(now);
   const nodes=camera.nodes(now);
@@ -675,7 +677,7 @@ function renderFrame(now) {
     (external?.closedL!==undefined||external?.closedR!==undefined||camera.guide?.step!=='eyes'));
   if(external)$('trackingCheck').hidden=true;
   else showTracking(vts.connected?local:corrected,now);
-  const stable=camera.active&&!vts.connected?continuity.sample(corrected,now-lastFace,now):corrected;
+  const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
   const base=trackingInput?{...(stable||rest)}:demo(time);
   if(paused)Object.assign(base,rest);
   const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');

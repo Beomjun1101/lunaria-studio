@@ -682,6 +682,25 @@ test('VTube Studio only overrides face input on Maltese and releases stale or di
   assert.equal(state.packet.goal.yaw,.5);
   assert.ok(!JSON.stringify([...storage]).includes('temporary-example'));
   assert.ok(!JSON.stringify(state.packet).includes('temporary-example'));
+  // Losing the socket must leave the active camera and the OBS sender
+  // intact. Both viewports receive the same handoff over four clock ticks.
+  socket.onclose();
+  next();
+  assert.equal(state.packet.goal.yaw,.5);
+  for(let n=0;n<3;n++){
+    const yaw=state.packet.goal.yaw;
+    next();
+    assert.ok(state.packet.goal.yaw<yaw&&state.packet.goal.yaw>-.32);
+    assert.equal(state.packet.hands,hands);
+  }
+  next();
+  assert.equal(state.packet.goal.yaw,-.32);
+  ui.vtsToggle.onclick();
+  socket.onopen();
+  socket.reply('Authentication',{authenticated:true});
+  socket.reply('FaceFound',{found:true});
+  frame();next();
+  assert.equal(state.packet.goal.yaw,.5);
   ui.avatarPicker.value='lunaria';await ui.avatarPicker.onchange();next();
   assert.equal(socket.closed,true);
   assert.equal(ui.vtsPanel.hidden,true);

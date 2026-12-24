@@ -39,8 +39,12 @@ function aperture(points,aspect,[first,last,...pairs]){
   return {gap,projected,width};
 }
 
-function closure(state,eye,other,score,dt){
-  if(!eye || other && (eye.width<other.width*.45 || eye.projected<other.projected*.38))return 0;
+function usable(eye,other){
+  return eye&&(!other||eye.width>=other.width*.45&&eye.projected>=other.projected*.38);
+}
+
+function closure(state,eye,score,dt){
+  if(!eye)return 0;
   const {gap}=eye;
   const blend=Number.isFinite(score)?clamp(score):null;
   // Learn each resting aperture and blendshape floor separately. Never
@@ -76,14 +80,21 @@ export class Eyelids {
     this.last=-Infinity;
   }
 
-  measure(points,aspect,scores,timeMs){
+  measure(points,aspect,scores,timeMs,covered){
     if(!points||!Number.isFinite(aspect)||aspect<=0)return {closedL:0,closedR:0};
     if(timeMs-this.last>1500)this.reset();
     const dt=Number.isFinite(timeMs)?Math.max(0,Math.min(120,timeMs-this.last)):0;
     if(Number.isFinite(timeMs))this.last=Math.max(timeMs,this.last);
-    const l=aperture(points,aspect,left),r=aperture(points,aspect,right);
-    let closedL=closure(this.left,l,r,scores?.closedL,dt);
-    let closedR=closure(this.right,r,l,scores?.closedR,dt);
+    const a=covered?.[0]?null:aperture(points,aspect,left);
+    const b=covered?.[1]?null:aperture(points,aspect,right);
+    // A narrow but finite far eye can fail the same checks as a lost
+    // contour. Exclude it from training and use the profile path below.
+    const l=usable(a,b)?a:null,r=usable(b,a)?b:null;
+    let closedL=closure(this.left,l,scores?.closedL,dt);
+    let closedR=closure(this.right,r,scores?.closedR,dt);
+    // Blendshapes for a hand-covered lid cannot corroborate a blink or
+    // establish a new resting aperture on either side.
+    if(covered?.[0]||covered?.[1])return {closedL,closedR};
     // A fast blink often reaches only the closing edge between two
     // captures. Use bilateral muscle evidence even when the landmarks
     // lag by one sample. Never turn a one-sided wink into a blink.

@@ -3,7 +3,8 @@ const clamp=x=>Math.min(1,Math.max(0,x));
 // Wrist estimates can trail a fast hand, especially when the pose detector
 // runs less often. A distant or hidden wrist provides no identity evidence.
 function visible(wrist) {
-  return wrist && [wrist.x,wrist.y,wrist.confidence].every(Number.isFinite) && wrist.confidence>.3;
+  return wrist && [wrist.x,wrist.y,wrist.confidence].every(Number.isFinite) && wrist.confidence>.3 &&
+    (wrist.age==null||wrist.age<=165);
 }
 
 function support(hand,wrist) {
@@ -31,6 +32,10 @@ export class HandTracker {
       const w=wrists?.[i];
       if(!t || !visible(w) || now-t.time>155)return false;
       const dt=now-t.time;
+      // A long interval may contain a complete crossing before we have a
+      // velocity estimate. The last body frame cannot break this tie.
+      if(dt>0 && w.age>=dt*.75 && Math.hypot(w.x-t.x,w.y-t.y)<.08 &&
+          (dt>65||!b&&Math.hypot(a.x-t.x,a.y-t.y)>.15))return true;
       return Math.hypot(t.vx,t.vy)*dt>.15 &&
         (w.age>=dt*.75 || Math.hypot(w.x-t.x,w.y-t.y)<.065);
     });
@@ -50,7 +55,8 @@ export class HandTracker {
     const rows=b?[profile(a),profile(b)]:[profile(a)];
     // A good prediction for either hand also identifies the other, even
     // when one of the two just came back from an occlusion.
-    const guide=.075+2.9*(1-Math.max(...rows.map(row=>row.fit)));
+    const mismatch=1-Math.max(...rows.map(row=>row.fit));
+    const guide=.075+2.9*mismatch;
     const [first,second]=rows.map(({hand,hints,distance})=>{
       const cost=tracks.map((t,i)=>{
         const side=i?1:-1;
@@ -66,8 +72,25 @@ export class HandTracker {
           return .55+.25*Math.min(2,Math.max(0,-hand.x*side))+1.15*label-guide*hints[i];
         }
         if(singleUnguided && !tracks[1-i] && t.conflicts>=2 && label>.7)return Infinity;
-        const weight=Math.max(Math.min(.29,.025+distance[i]),Math.min(.68,t.uncertainty*1.4));
-        return Math.min(2.2,distance[i])+weight*label+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
+        // A single palm stopping over the last position of its hidden
+        // partner should stay on the moving arm. Compare the stop and
+        // velocity predictions, and discount a stale rival. Drop the
+        // preference when the other palm returns or pose evidence wins.
+        const other=tracks[1-i];
+        const stale=!b && other && t.time<other.time && now-other.time<145 && other.conflicts<2;
+        const stopped=!b && other && t.time>other.time ? Math.hypot(hand.x-t.x,hand.y-t.y)+.08:Infinity;
+        // Trust a consistent trajectory even when a label flips. Across
+        // a long gap with no good match, soften the extrapolated distance.
+        // At very low capture rates two hands can exchange positions
+        // between consecutive frames. If their apparent sizes are
+        // distinct, use disparity only to support a matching label.
+        const disparity=other && label>.7 && [t.size,other.size,hand.size].every(Number.isFinite)
+          ? clamp((Math.abs(hand.size-t.size)-Math.abs(hand.size-other.size)-.025)/.05):0;
+        const gap=clamp((now-t.time-70)/60)*Math.max(clamp(2*mismatch),disparity);
+        const weight=Math.max(Math.min(.29,.025+distance[i]),Math.min(.68,t.uncertainty*1.4),
+          stale?.65:0,(.63+.62*disparity)*gap);
+        const motion=Math.min(2.2,distance[i],stopped)*(1-.56*gap);
+        return motion+(stale?.11:0)+weight*label+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
       });
       return {hand,hints,delta:cost[0]-cost[1]};
     });
@@ -96,7 +119,7 @@ export class HandTracker {
       // A fast reversal makes a linear forecast less trustworthy, even if
       // it happens to land exactly on the other hand.
       const uncertainty=dt>0&&dt<200 ? Math.hypot(vx-t.vx,vy-t.vy)*dt : 0;
-      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,vx,vy,time:now,conflicts,uncertainty};
+      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,size:h.size,vx,vy,time:now,conflicts,uncertainty};
       return h;
     });
   }

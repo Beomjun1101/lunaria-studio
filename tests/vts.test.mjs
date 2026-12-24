@@ -304,7 +304,7 @@ function connectedFace(t){
   const frame=values=>ws.respond({defaultParameters:Object.entries(values).map(([name,value])=>({name,value}))},
     latest('InputParameterList'));
   const read=local=>vts.sample(now,local,local?now:-Infinity).live;
-  return {advance,frame,found,read,ui,vts};
+  return {advance,frame,found,read,ui,vts,disconnect:()=>ws.onclose()};
 }
 
 test('Partial VTS frames preserve all unmeasured local axes, including one eye and mouth shape',t=>{
@@ -399,4 +399,48 @@ test('Losing only yaw eases it back without delaying other live VTS parameters',
   assert.equal(mid.closedL,0);
   advance(63);
   assert.equal(read(local).yaw,-.4);
+});
+
+test('A dropped socket hands off to webcam angles without masking new speech, winks or hands',t=>{
+  const {frame,read,advance,disconnect,vts}=connectedFace(t);
+  frame({FaceAngleX:24,FaceAngleZ:15,EyeOpenLeft:0,MouthOpen:1});
+  assert.equal(read(null).yaw,.8);
+  advance(32);
+  disconnect();
+  assert.ok(!vts.connected&&!vts.active);
+  const local={...rest,yaw:-.6,roll:-.2,closedR:1,jaw:.1,hands:[null,null]};
+  let result=read(local);
+  assert.equal(result.yaw,.8);
+  assert.equal(result.roll,.5);
+  assert.equal(result.hands,local.hands);
+  assert.equal(result.closedL,0);
+  assert.equal(result.closedR,1);
+  assert.equal(result.jaw,.1);
+  for(const dt of [31,32,32]){
+    advance(dt);
+    const last=result;
+    result=read(local);
+    assert.ok(result.yaw<last.yaw&&result.yaw>local.yaw);
+  }
+  advance(31);
+  assert.deepEqual(read(local),local);
+  assert.equal(vts.handingOff,false);
+  assert.equal(read(local),local);
+});
+
+test('VTS preserves one short eye closure between renders, not a stale one or an old session',t=>{
+  const {frame,read,advance,found}=connectedFace(t);
+  frame({EyeOpenRight:0});
+  advance(32);frame({EyeOpenRight:1,MouthOpen:.4});
+  const blink=read(rest);
+  assert.equal(blink.closedR,1);
+  assert.equal(blink.closedL,0);
+  assert.equal(blink.jaw,.4);
+  assert.equal(read(rest).closedR,0);
+  advance(32);frame({EyeOpenLeft:0});
+  advance(128);frame({EyeOpenLeft:1});
+  assert.equal(read(rest).closedL,0);
+  advance(32);frame({EyeOpenLeft:0});
+  found(false);
+  assert.equal(read(rest).closedL,0);
 });

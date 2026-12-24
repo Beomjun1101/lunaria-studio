@@ -58,7 +58,7 @@ class VoiceNoiseReduction extends AudioWorkletProcessor {
     this.decay=Math.exp(-hop/(.13*sampleRate));
     this.close=1-Math.exp(-hop/(.08*sampleRate));
     this.fadeStep=1/(.015*sampleRate);
-    this.frames=this.pos=this.mix=this.speechHold=0;
+    this.frames=this.pos=this.mix=this.speechHold=this.fricativeHold=0;
   }
 
   analyse(){
@@ -93,9 +93,25 @@ class VoiceNoiseReduction extends AudioWorkletProcessor {
         background+=noise[k];
         if(k*hz>=210)peak=Math.max(peak,energy[k]);
       }
-      const speaking=current>1e-22&&(current>2.65*background||peak>.115*current);
-      this.speechHold=speaking ? .22 : Math.max(0,this.speechHold-hop/sampleRate);
-      const tailGuard=Math.min(1,this.speechHold/.11);
+      // A 96 kHz device puts twice as much broadband energy into each
+      // FFT bin. Do not let a fan repeatedly trigger the vowel guard.
+      const concentration=.115*Math.max(1,hz/(48000/size));
+      const speaking=current>1e-22&&(current>2.65*background||peak>concentration*current);
+      const elapsed=hop/sampleRate;
+      // A weak final syllable can follow a breath or a short pause.
+      this.speechHold=speaking ? .53 : Math.max(0,this.speechHold-elapsed);
+      const tailGuard=Math.min(1,this.speechHold/.17);
+      // An initial fricative can precede any voiced energy. Compare a
+      // whole treble band to this room. Open only the high frequencies
+      // for a short interval, leaving steady low frequencies suppressed.
+      let treble=0,ambient=0;
+      const top=Math.min(hop,Math.ceil(10500/hz));
+      for(let k=Math.ceil(4000/hz);k<=top;k++){
+        treble+=power[k];
+        ambient+=noise[k];
+      }
+      this.fricativeHold=treble>1.75*ambient+1e-22 ? .07 : Math.max(0,this.fricativeHold-elapsed);
+      const highGuard=Math.max(tailGuard,Math.min(1,this.fricativeHold/.035));
       // Distinguish persistent rumble from a low sustained note.
       const low=noise[Math.round(60/hz)];
       const rumble=low>1.12*noise[Math.ceil(120/hz)]&&low>3*noise[Math.round(230/hz)];
@@ -114,9 +130,11 @@ class VoiceNoiseReduction extends AudioWorkletProcessor {
         hold[k]=Math.max(protect,hold[k]*this.decay);
         // Even in a band labelled entirely as noise, retain part of the
         // signal. Low rumble can be reduced more than the speech region.
-        const floor=voice ? .44 : .28;
-        // Protect trailing fricatives and soft vowels after louder syllables.
-        const guard=hzHere>=80&&hzHere<=10000 ? tailGuard*.94 : 0;
+        // Keep the onset of a quiet vowel audible before the detector
+        // has enough evidence, leaving the lowest hum bins alone.
+        const vowelBand=k>=3&&hzHere>=165&&hzHere<=750;
+        const floor=vowelBand ? .76 : voice ? .44 : .28;
+        const guard=hzHere>=80&&hzHere<=20000 ? (hzHere>=3500?highGuard:tailGuard)*.94 : 0;
         const target=Math.max(guard,floor+(1-floor)*hold[k]);
         gain[k]+=(target-gain[k])*(target>gain[k] ? .96 : this.close);
       }
@@ -131,7 +149,11 @@ class VoiceNoiseReduction extends AudioWorkletProcessor {
     fft(re,im,true);
     // Two half-overlapping sine windows sum to unity after synthesis.
     for(let i=0;i<hop;i++){
-      this.output[i]=this.tail[i]+re[i]*windowFn[i]/size;
+      // Removing cancelling bands can raise a peak above full scale.
+      // Round only the final 2% on the wet path. Dry bypass stays exact.
+      const wet=this.tail[i]+re[i]*windowFn[i]/size;
+      const excess=Math.abs(wet)-.98;
+      this.output[i]=excess>0 ? Math.sign(wet)*(.98+excess/(1+50*excess)) : wet;
       this.tail[i]=re[i+hop]*windowFn[i+hop]/size;
       this.dry[i]=input[i];
       input[i]=input[i+hop];

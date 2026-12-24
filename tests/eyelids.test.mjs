@@ -130,3 +130,16 @@ test('A foreshortened eye follows a corroborated blink in profile',()=>{
   assert.deepEqual(lids.measure(points,aspect,{...shut,yaw:.61},60),shut);
   assert.deepEqual(lids.measure(points,aspect,{closedL:0,closedR:1,yaw:.61},106),{closedL:0,closedR:1});
 });
+
+test('A finite but unreliable far-eye span follows only a corroborated profile blink',()=>{
+  for(const [side,corners] of [[1,[362,263]],[-1,[33,133]]]){
+    const lids=new Eyelids(),yaw=.73*side;
+    lids.measure(face(),aspect,open,0);
+    const points=face(.015,.015,{yaw});
+    const [a,b]=corners.map(i=>points[i]);
+    for(const axis of ['x','y','z'])b[axis]=a[axis]+(b[axis]-a[axis])*.34;
+    assert.deepEqual(lids.measure(points,aspect,{yaw,closedL:.31,closedR:.37},40),shut);
+    const wink=side===1?{closedL:0,closedR:1}:{closedL:1,closedR:0};
+    assert.deepEqual(lids.measure(points,aspect,{yaw,...wink},80),wink);
+  }
+});
