@@ -41,16 +41,16 @@ export function puppyEye(c,parts,p,i,only=''){
   if(wants('brow')){
     c.save();
     // The visible brow sits in the gap between the fringe and the lash.
-    // Use the same ivory, highlight and shaded edge as the painted bob.
+    // Warm ivory stays distinct from the white hair at broadcast scale.
     // It follows a cheek raise, never the closing of an ordinary blink.
     c.translate(-7-2*accent,-65-12*brow+16*accent);
     c.rotate(-.17*Math.tanh(5*brow)*p.frown-.08*brow+.042*smile);
     const tail=-47-2*accent,arch=-17.6-.9*accent;
     const hair=c.createLinearGradient(0,-10,0,6);
-    hair.addColorStop(0,'#fbf8f7');
-    hair.addColorStop(.44,'#f4efeb');
-    hair.addColorStop(.82,'#eddfda');
-    hair.addColorStop(1,'#e6d3d0');
+    hair.addColorStop(0,'#f7eacf');
+    hair.addColorStop(.44,'#efddbd');
+    hair.addColorStop(.82,'#e2c9ac');
+    hair.addColorStop(1,'#d7b59b');
     c.fillStyle=hair;
     c.beginPath();
     c.moveTo(tail,6);
@@ -60,7 +60,7 @@ export function puppyEye(c,parts,p,i,only=''){
     c.closePath();
     c.lineJoin='round';
     c.lineWidth=3.2;
-    c.strokeStyle='#b18f8a';
+    c.strokeStyle='#ab897c';
     c.stroke();
     c.fill();
     c.restore();

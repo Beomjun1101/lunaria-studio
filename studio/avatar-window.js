@@ -11,22 +11,17 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     !/Android|iPhone|iPad|iPod/i.test(window.navigator?.userAgent||'');
   const top=$('topAvatar'),separate=$('separateAvatar');
   const quick=$('quickWindow');
-  quick.hidden=!floats&&!popup;
+  // Only the desktop renderer can preserve alpha across other applications.
+  // PiP and popups are explicit previews in the broadcast dialog.
+  quick.hidden=!hosted&&!local?.native;
   const help=$('windowHelp'),copy=$('copyStudio');
-  const popupKey='lunaria.popupFallback';
-  let retryPopup=false,cancelOpening;
-  // Embedded browsers can expose the Chrome API but discard the window.
-  // Remember only that failure for this tab, not the user's normal settings.
-  try{retryPopup=popup&&window.sessionStorage?.getItem(popupKey)==='1';}catch{}
-  function preferPopup(value){
-    retryPopup=value;
-    try{
-      if(value)window.sessionStorage?.setItem(popupKey,'1');
-      else window.sessionStorage?.removeItem(popupKey);
-    }catch{}
-  }
+  let cancelOpening,localPending=false;
   function explain(message){
     $('windowIssue').textContent=message;
+    $('windowHint').textContent=hosted?
+      '이 사이트의 로컬 네트워크 접근을 허용해 주세요. 투명 출력이 꺼져 있다면 프로젝트 폴더에서 '+$('gameLauncher').textContent+' 실행 후 다시 눌러 주세요.':
+      '이 운영체제용 루나리아 실행 파일로 스튜디오를 열어 주세요.';
+    copy.hidden=!hosted;
     copy.textContent='스튜디오 주소 복사';
     help.hidden=false;
   }
@@ -89,12 +84,16 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     }catch{panel.request=null;}
     if(win.innerWidth!==panel.available.width||win.innerHeight!==panel.available.height)measurePiP(panel);
   });
-  const bridge=gameOverlay(window,manual=>{
+  const bridge=gameOverlay(window,(manual,reason)=>{
     owner=frame=null;
     if(local?.mirrorActive)void local.toggleDesktop();
     update(false);onChange();
-    toast(manual?'투명 창을 닫았어요.':'투명 창 연결이 끊겼어요. 연결 도우미를 확인하세요.');
-  },retrying=>toast(retrying?'투명 창을 다시 연결하고 있어요.':'투명 창이 다시 연결됐어요.'));
+    if(manual)toast('투명 창을 닫았어요.');
+    else explain(reason==='no-paint'?'아바타가 투명 창에 그려지지 않아 연결을 종료했어요.':'투명 출력 연결이 끊겼어요.');
+  },retrying=>toast(retrying?'투명 창을 다시 연결하고 있어요.':'투명 창이 다시 연결됐어요.'),()=>{
+    update(false);
+    toast('아바타만 화면에 띄웠어요. 위치와 크기는 방송 배치에서 조절하세요.');
+  });
   function update(sync=true){
     if(sync){
       if(local?.desktopActive&&(output||opening))close();
@@ -102,19 +101,22 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       bridge.syncLocal(!!local?.mirrorActive);
       if(previous!==bridge.active){owner=frame=null;onChange();}
     }
-    const active=!!output||bridge.active||local?.desktopActive===true;
+    const native=bridge.active||!!local?.desktopActive;
+    const active=!!output||native;
+    const busy=opening||localPending;
     $('closeAvatarWindow').hidden=!output;
     $('onair').setAttribute('data-window',active?'active':'off');
     $('gameGuide').hidden=bridge.active;
     game.textContent=bridge.active?'투명 창 닫기':opening?'연결 중…':'게임 위에 투명 창 띄우기';
-    game.disabled=opening;
-    top.disabled=separate.disabled=opening||bridge.active||local?.desktopActive===true;
-    quick.disabled=top.disabled||(!output&&$('avatarPicker').disabled===true);
-    quick.setAttribute('aria-pressed',String(!!output));
-    $('quickWindowLabel').textContent=output?'아바타 창 닫기':opening?'여는 중…':
-      retryPopup?'별도 창 열기':'화면에 띄우기';
-    quick.title=output?'아바타 창 닫기':floats&&!retryPopup?
-      '설치 없이 아바타를 항상 위에 띄우기':'설치 없이 아바타를 별도 브라우저 창에 띄우기';
+    game.disabled=busy;
+    top.disabled=separate.disabled=busy||native;
+    quick.disabled=busy||(!native&&$('avatarPicker').disabled===true);
+    quick.setAttribute('aria-pressed',String(native));
+    quick.setAttribute('aria-busy',String(busy||bridge.waiting));
+    $('quickWindowLabel').textContent=localPending&&native?'내리는 중…':
+      busy||bridge.waiting?'띄우는 중…':native?'화면에서 내리기':'화면에 띄우기';
+    quick.title=bridge.waiting?'투명 출력 취소':native?'화면에서 아바타 내리기':
+      '게임과 다른 앱 위에 배경과 테두리 없이 아바타만 표시';
   }
   function close(){
     attempt++;
@@ -175,25 +177,45 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     if(output)close();
     const token=++attempt;
     opening=true;
-    status.hidden=true;
+    status.hidden=help.hidden=true;
     update();
     try{
       if(await bridge.start()&&token===attempt){
         $('broadcast').close();
         onChange();
-        toast(bridge.legacy?'이전 도우미입니다. 자동 복구를 쓰려면 방송 후 도우미를 업데이트하세요.':'투명 창을 열었어요. 크기는 스튜디오의 크기 슬라이더로 조절하세요.');
+        if(!bridge.waiting)toast('투명 출력에 연결했어요. 위치와 크기는 방송 배치에서 조절하세요.');
       }
     }catch(error){
       if(token!==attempt)return;
-      status.textContent=error.message==='update'?'투명 창 도우미를 최신 버전으로 바꾼 뒤 다시 실행하세요.':
-        error.message==='busy'?'다른 탭에서 투명 창을 사용 중이에요. 그 창을 먼저 닫아 주세요.':
-        '도우미를 실행한 뒤 다시 눌러 주세요. 브라우저에서 이 사이트의 로컬 네트워크 접근도 허용해 주세요.';
+      const busy=error.message==='busy';
+      const message=error.message==='update'?'투명 출력 실행 파일을 최신 버전으로 업데이트해 주세요.':
+        busy?'다른 탭에서 투명 출력을 사용 중이에요. 그 탭에서 먼저 내려 주세요.':
+        '이 컴퓨터의 투명 출력에 연결하지 못했어요.';
+      status.textContent=message;
       status.hidden=false;
-      $('gameGuide').open=true;
-      if(!$('broadcast').open)toast(status.textContent);
+      $('gameGuide').open=!busy;
+      if(!$('broadcast').open){
+        if(busy)toast(message);
+        else explain(message);
+      }
     }finally{if(token===attempt){opening=false;update();}}
   }
-  async function open(floating,shortcut=false){
+  async function openLocal(){
+    if(output)close();
+    const token=++attempt;
+    const closing=local.desktopActive;
+    help.hidden=true;
+    localPending=true;
+    update(false);
+    try{
+      const ok=await local.toggleDesktop();
+      if(!ok&&token===attempt){
+        if(closing)toast('화면에서 아바타를 내리지 못했어요. 다시 눌러 주세요.');
+        else explain('이 컴퓨터에서 투명 출력을 시작하지 못했어요.');
+      }
+    }finally{localPending=false;update();}
+  }
+  async function open(floating){
     if(opening||bridge.active||local?.desktopActive)return;
     if(output?.floating===floating&&!output.win.closed){
       output.win.focus();$('broadcast').close();return;
@@ -206,25 +228,9 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       // Must run directly in the user gesture, before any network request.
       const {width,height,left,top}=bounds(framing().layout);
       if(floating){
-        try{
-          const request=()=>pip.requestWindow({width,height,preferInitialWindowPlacement:true});
-          win=shortcut?await readyWindow(request):await request();
-        }catch(error){
-          if(token!==attempt)return;
-          if(!shortcut||!popup)throw error;
-          // A denied PiP request may consume this click. In that case the
-          // next click opens the popup directly, without requesting PiP again.
-          preferPopup(true);
-          if(window.navigator?.userActivation?.isActive===false){
-            explain('항상 위 창이 열리지 않았어요. 아래 ‘별도 창 열기’를 한 번 더 눌러 주세요.');
-            return;
-          }
-          floating=false;
-        }
-      }
-      if(!floating){
-        const request=()=>window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
-        win=shortcut?await readyWindow(request):request();
+        win=await readyWindow(()=>pip.requestWindow({width,height,preferInitialWindowPlacement:true}));
+      }else{
+        win=await readyWindow(()=>window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`));
       }
       if(!win||win===window||win.closed)throw Error('Blocked');
       if(token!==attempt){win.close();return;}
@@ -241,7 +247,6 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       doc.body.replaceChildren(canvas);
       const prior=output;
       output={win,canvas,floating};
-      if(floating&&retryPopup)preferPopup(false);
       if(floating){
         measurePiP(output);
         win.addEventListener('resize',()=>{
@@ -258,39 +263,27 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       owner=null;
       win.addEventListener('pagehide',()=>{
         if(output?.win!==win)return;
-        const empty=shortcut&&!frame&&floating&&popup&&(!win.innerWidth||!win.innerHeight);
         output=owner=frame=null;
-        if(empty){
-          preferPopup(true);
-          explain('항상 위 창이 바로 닫혔어요. 아래 ‘별도 창 열기’를 눌러 주세요.');
-        }
         update();onChange();
       },{once:true});
       win.addEventListener('keydown',e=>{if(e.key==='Escape'&&output?.win===win)close();});
       prior?.win.close();
-      if(!shortcut)$('broadcast').close();
+      $('broadcast').close();
       onChange();
-      if(shortcut&&!floating){
-        try{win.focus?.();}catch{}
-        toast('아바타를 별도 창에 띄웠어요. 이 창은 항상 위에 고정되지 않아요.');
-      }
     }catch{
       if(token!==attempt)return;
       if(output?.win===win&&win){output=owner=frame=null;}
       if(win&&win!==window&&win!==output?.win)win.close();
-      if(!shortcut)$('broadcast').close();
-      if(shortcut)explain(floating?'이 브라우저에서 항상 위 창을 열 수 없어요.':
-        '별도 창을 열지 못했어요. 이 사이트의 팝업을 허용하고 다시 눌러 주세요.');
-      else if(!floating)toast('이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
+      $('broadcast').close();
+      if(!floating)toast('이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
       else toast(popup?'항상 위 창을 열 수 없어요. 방송 출력에서 별도 창을 선택하세요.':
         '이 브라우저에서는 아바타 창을 열 수 없어요. Chrome에서 시도해 주세요.');
     }finally{if(token===attempt){opening=false;update();}}
   }
   game.onclick=transparent;
   quick.onclick=()=>{
-    if(quick.disabled)return;
-    if(output)return close();
-    return open(floats&&!retryPopup,true);
+    if(quick.disabled||quick.hidden)return;
+    return local?.native?openLocal():transparent();
   };
   top.onclick=()=>open(true);
   separate.onclick=()=>open(false);

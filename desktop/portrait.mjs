@@ -52,7 +52,7 @@ function layoutLine(raw){
 export function createPortrait(origin,child){
   const prefix='/output/'+randomBytes(32).toString('hex')+'/';
   const pipe=child.stdin;
-  let image,imageAt,waiting,closed=false,ready=false,last='',pending='',blocked=false;
+  let image,imageAt,waiting,closed=false,ready=false,painted=false,last='',pending='',blocked=false;
   function write(line){
     if(closed||pipe.destroyed||pipe.writableEnded)return;
     if(blocked){pending=line;return;}
@@ -87,6 +87,7 @@ export function createPortrait(origin,child){
        req.headers.cookie||(req.headers.origin&&req.headers.origin!==origin))return res.writeHead(404).end();
     const key=req.url.slice(prefix.length);
     if(key==='frame'){
+      if(ready&&req.headers['x-lunaria-painted']==='1')painted=true;
       waiting?.writeHead(409).end();
       waiting=res;
       res.on('close',()=>{if(waiting===res)waiting=null;});
@@ -121,5 +122,5 @@ export function createPortrait(origin,child){
     deliver();
     return 204;
   }
-  return {prefix,accept,receive,close,get ready(){return ready;}};
+  return {prefix,accept,receive,close,get ready(){return ready;},get painted(){return painted;}};
 }

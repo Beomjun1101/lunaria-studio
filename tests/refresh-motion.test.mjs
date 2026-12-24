@@ -56,7 +56,7 @@ function assertUpdated(rig,profile){
   for(const chain of [...rig.pin,...rig.earrings,...rig.pearls,rig.fringe,rig.waist,rig.pendant]){
     assert.equal(chain.solve,fresh.fringe.solve);
   }
-  for(const layer of profile.index?[rig.frontHair]:[rig.sweptHair,rig.rearHair]){
+  for(const layer of profile.index?[rig.frontHair,rig.napeHair]:[rig.sweptHair,rig.rearHair]){
     assert.equal(layer.guides[0].chain.solve,fresh.fringe.solve);
     assert.ok(Number.isFinite(layer.gain));
   }

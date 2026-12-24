@@ -17,10 +17,73 @@ export function lockWeight(u,v){
   return tip*ease(1-Math.abs(u-centre)/.105);
 }
 
+// The undercut has its own curved outline. Paint it once, behind the
+// collar and cheeks, so that only reflected light shows below the bob.
+function bobDepth(parts,context){
+  const layer=(width,height)=>{
+    const c=document.createElement('canvas');
+    c.width=width;c.height=height;
+    return c.getContext('2d',context);
+  };
+  const c=layer(520,380);
+  c.translate(260,220);
+  const cut=new Path2D(
+    'M-211 -211 Q0 -222 211 -211 C246 -160 261 -31 214 47 '+
+    'Q200 70 170 88 Q191 65 193 46 Q164 109 108 122 Q133 103 139 90 '+
+    'Q107 130 64 140 Q81 128 86 120 Q0 147 -86 121 Q-78 133 -64 138 '+
+    'Q-110 131 -149 82 Q-137 104 -113 122 Q-168 108 -193 52 Q-188 74 -169 88 '+
+    'C-251 42 -271 -96 -211 -211Z');
+  const shade=c.createLinearGradient(-244,0,244,0);
+  for(const [t,color] of [[0,'#f6ede6'],[.08,'#ded0ce'],[.23,'#c1acb2'],[.5,'#a28996'],
+    [.77,'#c3aeb5'],[.93,'#e4d6d4'],[1,'#faf2ed']])shade.addColorStop(t,color);
+  c.fillStyle=shade;c.fill(cut);
+  c.save();c.clip(cut);
+  const rim=c.createLinearGradient(0,46,0,147);
+  rim.addColorStop(0,'rgba(104,70,91,.22)');
+  rim.addColorStop(.48,'rgba(208,175,177,.04)');
+  rim.addColorStop(1,'rgba(255,239,220,.54)');
+  c.fillStyle=rim;c.fillRect(-260,-220,520,380);
+  for(const side of [-1,1]){
+    c.save();c.scale(side,1);
+    const strand=(path,color)=>{c.fillStyle=color;c.fill(new Path2D(path));};
+    strand('M234 -130 Q273 22 129 126 Q240 25 234 -130','#fff8f1aa');
+    strand('M212 -81 Q232 56 139 105 Q201 49 212 -81','#fcf0e98f');
+    strand('M204 -48 Q203 73 102 133 Q178 78 204 -48','#8564726e');
+    strand('M176 9 Q161 100 77 143 Q144 92 176 9','#fff1e954');
+    strand('M119 33 Q109 110 64 145 Q97 105 119 33','#84667454');
+    strand('M151 17 Q150 101 77 140 Q126 97 151 17','#fcf0e963');
+    strand('M235 -46 Q231 36 164 90 Q222 36 235 -46','#79536275');
+    c.restore();
+  }
+  c.restore();
+  c.strokeStyle='#926f73';c.lineWidth=2.5;c.lineJoin='round';c.stroke(cut);
+  parts.nape=c.canvas;
+
+  // Cast contact shadows onto hair only, feathering them out before the
+  // moving ear tips. The roots remain fixed in the same fringe coordinates.
+  const hair=layer(560,598),contact=layer(560,598);
+  hair.drawImage(parts.fringe,0,0,560,598);
+  contact.filter='blur(8px)';
+  for(const [i,ear] of [parts.left,parts.right].entries()){
+    contact.drawImage(ear,280+earX(i)+(i?-9:9),60,earWidth,295);
+  }
+  contact.filter='none';
+  const shadow=contact.createLinearGradient(0,60,0,327);
+  shadow.addColorStop(0,'rgba(102,63,74,.28)');
+  shadow.addColorStop(.42,'rgba(107,65,81,.49)');
+  shadow.addColorStop(1,'rgba(108,72,96,0)');
+  contact.globalCompositeOperation='source-in';
+  contact.fillStyle=shadow;contact.fillRect(0,0,560,598);
+  hair.globalCompositeOperation='source-atop';
+  hair.drawImage(contact.canvas,0,0);
+  parts.fringe=hair.canvas;
+}
+
 // Coordinates are local to the face. Both eyelid halves follow the
 // same projection as the cheeks, even at maximum yaw.
 export function makeMaltese(parts,software=false){
   const context={willReadFrequently:software};
+  bobDepth(parts,context);
   // The lace, bow and bell share an image. Anchor the ribbon at its
   // knot, keeping the rigid metal on its own pendulum.
   const lace=parts.lace;
@@ -139,6 +202,7 @@ export function makeMaltese(parts,software=false){
     paint(express(rest,style));
     c.scale(.31,.31);
     c.translate(322,85);
+    c.drawImage(parts.nape,-260,207);
     c.drawImage(face,-250,0);
     c.drawImage(shadow,-280,-73,560,598);
     c.drawImage(parts.fringe,-280,-79,560,598);
@@ -166,7 +230,19 @@ export function knitPoint(rig,u,v){
 }
 
 export function drawMaltese(draw,rig,head,front,garment){
-  if(!front)return;
+  if(!front){
+    // Use skull space here. The nose's positive parallax and the jaw's
+    // speech motion must never reach the back of the head.
+    draw('nape',16,14,(u,v)=>{
+      const d=rig.napeHair?.offset(u,v);
+      const depth=1-.46*(2*u-1)**2;
+      const x=(520*u-260)*(1-.035*rig.yaw**2)-rig.yaw*(14+27*depth);
+      const y=380*v-220-rig.nod*17*depth;
+      return {x:rig.origin.x+rig.cos*x-rig.sin*y+(d?.x??0),
+        y:rig.origin.y+rig.sin*x+rig.cos*y+(d?.y??0)};
+    });
+    return;
+  }
   draw('knit',36,56,(u,v)=>knitPoint(rig,u,v));
   garment?.(rig);
   if(rig.settings.accessory!==0){
@@ -265,8 +341,11 @@ export function drawMaltese(draw,rig,head,front,garment){
       const extra=x-clamp(x,-340,340)-far*(x-side*earInset)*.23;
       const drag=((rig.earTips?.[i]??0)-(rig.earSwing?.[i]??0))*rig.settings.earrings/75;
       const bend=swing+drag*ease((v-.28)/.67)*.78;
-      const drop=-15*(1-Math.cos(bend))*v-ear*108*v*v;
-      const across=extra+Math.sin(bend)*68*v*v+side*ear*v*12;
+      // The hanging fold clears the temple gradually. A turn brings the
+      // near ear forward while the far one wraps around the crown.
+      const flare=ease((v-.11)/.74)*(1-.38*far);
+      const drop=-15*(1-Math.cos(bend))*v-ear*90*v*v-10*flare;
+      const across=extra+Math.sin(bend)*68*v*v+side*(ear*v*12+30*flare);
       return {x:pt.x+across*rig.cos-drop*rig.sin,
         y:pt.y+across*rig.sin+drop*rig.cos};
     });

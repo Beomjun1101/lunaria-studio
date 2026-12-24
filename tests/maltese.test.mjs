@@ -67,14 +67,20 @@ test('Maltese hair and ears stay inside Cubism sampling bounds during head turns
   }
 });
 
-test('A single front bob frames the ears and tucks in at the jaw',()=>{
+test('A short nape fills behind the jaw while the front bob still tucks in and the ears clear the temples',()=>{
   const r=new Rig();
   r.step(rest,1/32,0,{avatar:1});
   const head=(x,y)=>r.head(x,y);
-  drawMaltese(()=>assert.fail('unexpected rear layer'),r,head,false);
-  const layers=[];
+  const layers=[],parts={};
+  drawMaltese((key,w,h,project)=>{
+    layers.push(key);parts[key]=project;
+  },r,head,false);
+  assert.deepEqual(layers,['nape']);
+  const hem=parts.nape(.5,.94);
+  assert.ok(hem.y>r.chin.y+18&&hem.y<r.profile.pendant[1]-40);
   drawMaltese((key,w,h,project)=>{
     layers.push(key);
+    parts[key]=project;
     if(key!=='fringe')return;
     for(const u of [.23,.77]){
       const end=project(u,1),mid=project(u,.60);
@@ -84,6 +90,37 @@ test('A single front bob frames the ears and tucks in at the jaw',()=>{
   },r,head,true);
   assert.deepEqual(layers.slice(-3),['fringe','left','right']);
   assert.ok(!layers.includes('long'));
+  for(const [key,side] of [['left',-1],['right',1]]){
+    // At the ear tip the edge facing the temple is outside the bob.
+    const tip=parts[key](side<0?.45:.55,.87);
+    const temple=parts.fringe(side<0?.035:.965,.49);
+    assert.ok(side*(tip.x-temple.x)>12);
+  }
+});
+
+test('The rear bob counters face turns, ignores speech, and follows its own sway control',()=>{
+  for(const yaw of [-1,0,1]){
+    const r=new Rig();
+    const config={avatar:1,breath:0,sway:100,rear:0,front:100,turn:70};
+    const nape=()=>{let layer;drawMaltese((_,w,h,p)=>{layer=p;},r,()=>assert.fail('facial deformation'),false);return layer;};
+    for(let i=0;i<64;i++)r.step({...rest,yaw},1/32,i/32,config);
+    const rear=nape()(.5,.93);
+    if(yaw)assert.ok((rear.x-r.origin.x)*yaw < -25);
+    const before=nape()(.22,.94);
+    r.pose.jaw=1;
+    assert.deepEqual(nape()(.22,.94),before);
+    assert.equal(Math.abs(r.napeHair.offset(.25,.92).x),0);
+    assert.notEqual(r.napeHair.guides[0].chain,r.frontHair.guides[0].chain);
+    let max=0;
+    for(let i=64;i<128;i++){
+      r.step({...rest,yaw},1/32,i/32,{...config,rear:100});
+      const {x,y}=r.napeHair.offset(.25,.92);
+      assert.ok(Math.hypot(x,y)<20);
+      max=Math.max(max,Math.abs(x));
+      assert.deepEqual(r.napeHair.offset(.25,0),{x:0,y:0});
+    }
+    assert.ok(max>1);
+  }
 });
 
 test('Blush eases in and fades independently of speech for both avatars',()=>{

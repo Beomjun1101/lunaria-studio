@@ -39,7 +39,7 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
       y:(waist-top)*rows/h-1440*renderScale,scale:renderScale}};
 }
 
-export function gameOverlay(host,disconnected,recovery=()=>{}){
+export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   let active=null,generation=0;
   const clock=()=>host.performance?.now()??performance.now();
   const post=(action,token,body,layout)=>host.fetch(endpoint+action,{
@@ -53,6 +53,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{}){
     generation++;
     const previous=active;
     active=null;
+    if(previous?.timer)clearTimeout(previous.timer);
     if(previous?.token)release(previous.token);
   }
   function attach(token){
@@ -70,13 +71,21 @@ export function gameOverlay(host,disconnected,recovery=()=>{}){
     const response=await post('open','start');
     if(response.status===409)throw Error('busy');
     if(!response.ok)throw Error('unavailable');
-    const {token,layout,receiver}=await response.json();
+    const {token,layout,receiver,confirmPaint}=await response.json();
     if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))throw Error('invalid');
     if(ticket!==generation){release(token);return false;}
     try{
       if(layout!==1)throw Error('update');
       attach(token);
       active.legacy=receiver!==2;
+      if(confirmPaint===true){
+        const session=active;
+        session.timer=setTimeout(()=>{
+          if(active!==session||!session.timer)return;
+          close();
+          disconnected(false,'no-paint');
+        },12000);
+      }
       return true;
     }catch(error){release(token);throw error;}
   }
@@ -119,6 +128,11 @@ export function gameOverlay(host,disconnected,recovery=()=>{}){
           close();disconnected(response.status===410);return;
         }
         if(!response.ok)throw Error();
+        if(frame.timer&&response.headers?.get('X-Overlay-Ready')==='1'){
+          clearTimeout(frame.timer);
+          frame.timer=null;
+          onPaint();
+        }
         if(frame.failures>=3)recovery(false);
         frame.outage=undefined;
         frame.failures=frame.retryAt=0;
@@ -137,5 +151,6 @@ export function gameOverlay(host,disconnected,recovery=()=>{}){
     }
     return active.canvas;
   }
-  return {start,syncLocal,close,present,target,get legacy(){return !!active?.legacy;},get active(){return !!active;}};
+  return {start,syncLocal,close,present,target,get waiting(){return !!active?.timer;},
+    get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

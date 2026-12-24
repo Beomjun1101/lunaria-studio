@@ -24,6 +24,7 @@ async function playback(...sequence){
       assert.equal(path,'frame');
       assert.equal(config.credentials,'omit');
       assert.equal(config.redirect,'error');
+      assert.equal(config.headers['X-Lunaria-Painted'],paints.some(v=>v!=='clear')?'1':undefined);
       if(!sequence.length)return {ok:false,status:410};
       const name=sequence.shift();
       events.push(name);

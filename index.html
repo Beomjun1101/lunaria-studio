@@ -30,7 +30,7 @@
     <div id="windowHelp" class="glass tools" hidden>
       <div>
         <strong id="windowIssue" role="status"></strong>
-        <p>다른 앱 위에 고정하려면 Chrome에서 스튜디오 주소를 열고 ‘화면에 띄우기’를 눌러 주세요.</p>
+        <p id="windowHint"></p>
         <button id="copyStudio" type="button">스튜디오 주소 복사</button>
       </div>
       <button id="dismissWindowHelp" type="button" aria-label="아바타 창 안내 닫기">×</button>
@@ -401,12 +401,13 @@
       <p class="hint" id="gameStatus" role="status" hidden></p>
       <button class="primary" id="gameStart">게임 위에 투명 창 띄우기</button>
       <details id="gameGuide">
-        <summary>처음 쓰시나요? 투명 창 도우미 설치 방법</summary>
+        <summary>투명 출력 연결 방법</summary>
         <ol>
-          <li><a href="https://github.com/Beomjun1101/lunaria-studio/archive/refs/heads/main.zip" target="_blank" rel="noopener noreferrer">도우미가 들어 있는 ZIP</a>을 받아 압축을 풀어요.</li>
-          <li><strong id="gameLauncher"></strong>를 실행하고 터미널과 이 탭을 열어 두세요.</li>
+          <li>투명 출력이 대기 중이면 바로 ‘화면에 띄우기’를 누르세요.</li>
+          <li>꺼져 있다면 루나리아 폴더에서 <strong id="gameLauncher"></strong>를 실행하세요. <a href="https://github.com/Beomjun1101/lunaria-studio#게임-위에-아바타-띄우기" target="_blank" rel="noopener noreferrer">기기별 안내</a></li>
+          <li>브라우저에 권한 요청이 뜨면 이 사이트의 로컬 네트워크 접근을 허용하세요.</li>
         </ol>
-        <p class="hint">Node.js 22.13 이상이 필요해요. Mac에서는 Swift도 필요해요. 도우미는 이 컴퓨터에서 아바타 화면만 받아요.</p>
+        <p class="hint">투명 출력에는 아바타와 배치 정보만 전달돼요. Mac에서는 메뉴 막대의 달 아이콘으로 클릭 통과를 조절할 수 있어요.</p>
       </details>
     </section>
     <details id="obsGuide">
@@ -432,10 +433,10 @@
     <button id="only" class="sub">녹색 배경으로 보기</button>
     <p class="hint">현재 화면을 OBS 창 캡처용으로 바꿔요. Esc 또는 화면 두 번 클릭으로 돌아와요.</p>
     <div id="avatarScreens">
-      <button class="sub" id="topAvatar" hidden>브라우저 항상 위 창</button>
-      <button class="sub" id="separateAvatar" hidden>별도 창 열기 · 다른 모니터로 이동</button>
+      <button class="sub" id="topAvatar" hidden>브라우저 미리보기 · 항상 위</button>
+      <button class="sub" id="separateAvatar" hidden>브라우저 미리보기 · 별도 창</button>
       <button class="sub" id="closeAvatarWindow" hidden>아바타 창 닫기</button>
-      <p id="windowNote" class="hint">브라우저에 따라 창 위치가 제한되거나 제목 표시줄이 보일 수 있어요.</p>
+      <p id="windowNote" class="hint">브라우저 미리보기에는 배경과 제목 표시줄이 보일 수 있어요. 게임 위에 아바타만 보이려면 스튜디오 하단의 ‘화면에 띄우기’를 사용하세요.</p>
     </div>
   </dialog>
   <script type="module" src="studio/app.js"></script>

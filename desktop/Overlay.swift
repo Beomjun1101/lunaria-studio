@@ -49,6 +49,96 @@ final class DragSurface: NSView {
     override func rightMouseDown(with event: NSEvent) { NSApp.terminate(nil) }
 }
 
+// A session-only menu for the hosted studio. No panel or WebKit instance
+// exists until the studio requests a real avatar. The viewer then supplies
+// its own menu until it closes. The bridge never receives a user-supplied URL.
+final class Standby: NSObject, NSApplicationDelegate {
+    private let bridge = Process()
+    private let lifetime = Pipe()
+    private var status: NSStatusItem!
+    private var signals: [DispatchSourceSignal] = []
+    private var stopping = false
+
+    init(node: URL, project: URL) {
+        bridge.executableURL = node
+        bridge.currentDirectoryURL = project
+        bridge.arguments = [project.appendingPathComponent("desktop/bridge.mjs").path]
+        var env = ProcessInfo.processInfo.environment
+        env["LUNARIA_STANDBY"] = "1"
+        bridge.environment = env
+        // EOF also lets the child detect an unexpected parent exit.
+        bridge.standardInput = lifetime
+        bridge.standardError = FileHandle.standardError
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        status.button?.title = "☾"
+        status.button?.toolTip = "루나리아 · 투명 출력 대기 중"
+        let menu = NSMenu()
+        menu.addItem(withTitle: "루나리아 · 투명 출력 대기 중", action: nil, keyEquivalent: "")
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "투명 출력 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        status.menu = menu
+
+        let output = Pipe()
+        bridge.standardOutput = output
+        bridge.terminationHandler = { [weak self] process in
+            DispatchQueue.main.async {
+                if self?.stopping == true {
+                    NSApp.reply(toApplicationShouldTerminate: true)
+                } else if process.terminationStatus != 0 {
+                    exit(process.terminationStatus)
+                } else {
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        do { try bridge.run() }
+        catch {
+            fputs("루나리아 투명 출력을 시작할 수 없어요. \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+        for number in [SIGTERM, SIGINT, SIGHUP] {
+            signal(number, SIG_IGN)
+            let source = DispatchSource.makeSignalSource(signal: number, queue: .main)
+            source.setEventHandler { NSApp.terminate(nil) }
+            source.resume()
+            signals.append(source)
+        }
+        // Pipe reads can split or combine lines. Handle both cases without
+        // interpreting any other child output as commands.
+        let reader = output.fileHandleForReading
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            var buffer = Data()
+            while let chunk = try? reader.read(upToCount: 4096), !chunk.isEmpty {
+                buffer.append(chunk)
+                while let end = buffer.firstIndex(of: 10) {
+                    let line = String(decoding: buffer[..<end], as: UTF8.self)
+                    buffer.removeSubrange(...end)
+                    switch line {
+                    case "LUNARIA_OVERLAY_OPEN", "LUNARIA_OVERLAY_CLOSED":
+                        DispatchQueue.main.async { [weak self] in
+                            self?.status.isVisible = line == "LUNARIA_OVERLAY_CLOSED"
+                        }
+                    default: print(line)
+                    }
+                }
+                if buffer.count > 8192 { buffer.removeAll() }
+            }
+        }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if !bridge.isRunning { return .terminateNow }
+        if !stopping {
+            stopping = true
+            bridge.terminate()
+        }
+        return .terminateLater
+    }
+}
+
 final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var layout: OverlayLayout?
     private var workSize: NSSize = .zero
@@ -68,6 +158,9 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
         panel.backgroundColor = .clear
         panel.isOpaque=false
         panel.hasShadow=false
+        // The transparent padding covers part of the game as well. Leave
+        // every click to the game unless the user explicitly enables dragging.
+        panel.ignoresMouseEvents=true
         // Stay above the game's floating panels without covering system menus.
         panel.level = .modalPanel
         panel.collectionBehavior = [.canJoinAllSpaces,.fullScreenAuxiliary,.ignoresCycle]
@@ -92,6 +185,7 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
         let menu=NSMenu()
         let lock=menu.addItem(withTitle:"마우스 클릭 통과", action:#selector(toggle(_:)),keyEquivalent:"")
         lock.target=self
+        lock.state = .on
         let reset=menu.addItem(withTitle:"스튜디오 위치로 복원",action:#selector(resetPosition),keyEquivalent:"")
         reset.target=self
         menu.addItem(withTitle:"아바타 창 닫기",action:#selector(NSApplication.terminate(_:)),keyEquivalent:"q")
@@ -139,12 +233,28 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { webView.reload() }
 }
 
-guard let line=readLine(),
-      line.range(of:#"^http://127\.0\.0\.1:[0-9]{1,5}/output/[a-f0-9]{64}/$"#,options:.regularExpression) != nil,
-      let source=URL(string:line+"#desktop"), source.scheme=="http",
-      source.host=="127.0.0.1",source.path.hasPrefix("/output/") else { exit(1) }
+let delegate: NSApplicationDelegate
+let args = CommandLine.arguments
+if args.count == 3 && args[1] == "--standby" {
+    let project = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
+        .deletingLastPathComponent().deletingLastPathComponent()
+    let node = URL(fileURLWithPath: args[2])
+    guard args[2].hasPrefix("/"), node.lastPathComponent == "node",
+          FileManager.default.isExecutableFile(atPath: node.path),
+          FileManager.default.isReadableFile(atPath: project.appendingPathComponent("desktop/bridge.mjs").path)
+    else {
+        fputs("Node.js와 루나리아의 desktop 폴더를 확인해 주세요.\n", stderr)
+        exit(1)
+    }
+    delegate = Standby(node: node, project: project)
+} else {
+    guard args.count == 1, let line=readLine(),
+          line.range(of:#"^http://127\.0\.0\.1:[0-9]{1,5}/output/[a-f0-9]{64}/$"#,options:.regularExpression) != nil,
+          let source=URL(string:line+"#desktop"), source.scheme=="http",
+          source.host=="127.0.0.1",source.path.hasPrefix("/output/") else { exit(1) }
+    delegate=Delegate(source)
+}
 let app=NSApplication.shared
-let delegate=Delegate(source)
 app.setActivationPolicy(.accessory)
 app.delegate=delegate
 app.run()

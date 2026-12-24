@@ -584,7 +584,8 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       });
     };
 
-    if(!active)draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
+    if(active)drawMaltese(draw,rig,head,false);
+    else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
     const under=arm=>Math.max(ease((arm.behind-.27)/.58),

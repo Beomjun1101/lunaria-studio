@@ -67,7 +67,7 @@ test('Ivory brows keep a visible centre during a blink and follow only the laugh
       const mid=(first,p)=>(first+3*p[1]+3*p[3]+p[5])/8;
       const width=mid(innerY,lower)-mid(startY,upper);
       assert.ok(width>=10&&width<=14);
-      assert.ok(colors.includes('#f4efeb'));
+      assert.deepEqual(colors,['#f7eacf','#efddbd','#e2c9ac','#d7b59b']);
       return {width,y};
     }
     const open=trace(0,0);

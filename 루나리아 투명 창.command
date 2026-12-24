@@ -2,7 +2,7 @@
 set -eu
 export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
 cd "${0:A:h}"
-if ! command -v node >/dev/null; then
+if ! node_path="$(command -v node)"; then
   echo 'Node.js 22.13 이상을 설치해 주세요.'
   exit 1
 fi
@@ -13,4 +13,4 @@ if [[ ! -x .local/LunariaOverlay || desktop/Overlay.swift -nt .local/LunariaOver
     exit 1
   }
 fi
-exec node desktop/bridge.mjs
+exec .local/LunariaOverlay --standby "$node_path"

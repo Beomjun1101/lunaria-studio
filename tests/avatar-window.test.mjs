@@ -5,7 +5,7 @@ import {runInNewContext} from 'node:vm';
 import {connectOutput} from '../studio/output-control.js';
 import {avatarWindow} from '../studio/avatar-window.js';
 
-test('The stage has a single browser shortcut and retains the full broadcast dialog',()=>{
+test('The stage has a single transparent output shortcut and retains the full broadcast dialog',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const dialog=html.match(/<dialog id="broadcast"[^>]*>[\s\S]*?<\/dialog>/)[0];
   const outside=html.replace(dialog,'');
@@ -44,108 +44,78 @@ function setup(floats,blocked=false){
   return {ui,view,win,log,nodes,slider,settings,events,host};
 }
 
-for(const pip of [true,false])test('Stage shortcut toggles a browser-only mirror with PiP '+pip,async()=>{
-  const {ui,view,win,log,nodes,settings}=setup(pip);
-  const layout={...settings};
-  const button=ui.quickWindow;
-  assert.equal(button.hidden,false);
-  assert.equal(button['aria-pressed'],'false');
-  await button.onclick();
-  assert.equal(log[0],pip?'float':'popup');
-  assert.equal(button['aria-pressed'],'true');
-  assert.equal(ui.quickWindowLabel.textContent,'아바타 창 닫기');
-  assert.equal(view.target({}),nodes[0]);
-  assert.deepEqual(nodes.map(n=>n.tag),['canvas']);
-  assert.equal(ui.closeAvatarWindow.hidden,false);
-  await button.onclick();
-  assert.ok(win.closed&&!view.active);
-  assert.equal(button['aria-pressed'],'false');
-  assert.equal(ui.quickWindowLabel.textContent,'화면에 띄우기');
-  assert.deepEqual(settings,layout);
-});
-
-test('Closing the browser window outside the studio releases the shortcut',async()=>{
-  const {ui,view,win}=setup(true);
-  ui.avatarPicker.disabled=true;
-  view.update(false);
-  assert.equal(ui.quickWindow.disabled,true);
-  ui.avatarPicker.disabled=false;
-  view.update(false);
-  await ui.quickWindow.onclick();
-  win.close();
-  assert.equal(view.active,false);
-  assert.equal(ui.quickWindow['aria-pressed'],'false');
-  assert.equal(ui.quickWindow.disabled,false);
-});
-
-for(const activation of [true,false])test('Denied PiP falls back to a popup with remaining activation '+activation,async()=>{
-  const {ui,view,log,host}=setup(true);
-  let requests=0;
-  host.documentPictureInPicture.requestWindow=async()=>{requests++;throw Error('denied');};
-  host.navigator={userActivation:{isActive:activation}};
-  await ui.quickWindow.onclick();
-  if(!activation){
-    assert.equal(view.active,false);
-    assert.equal(ui.windowHelp.hidden,false);
-    assert.match(ui.windowIssue.textContent,/한 번 더/);
-    assert.equal(ui.quickWindowLabel.textContent,'별도 창 열기');
+test('Only supported studios offer a desktop shortcut, even with browser previews available',async()=>{
+  for(const pip of [true,false]){
+    const {ui,view,log}=setup(pip);
+    assert.equal(ui.quickWindow.hidden,true);
     await ui.quickWindow.onclick();
+    assert.deepEqual(log,[]);
+    assert.equal(view.active,false);
+    assert.equal(ui.separateAvatar.hidden,false);
+    assert.equal(ui.topAvatar.hidden,!pip);
   }
-  assert.equal(requests,1);
-  assert.equal(log.filter(x=>x==='popup').length,1);
-  assert.ok(view.active);
-  assert.equal(ui.windowHelp.hidden,true);
-  view.close();
 });
 
-test('Hosted shortcut never contacts the companion even if popups are blocked',async()=>{
-  const {ui,view,calls}=companion();
+test('Quick output ignores browser PiP, popup permissions and the previous fallback setting',async()=>{
+  const {ui,calls,view,host,previews}=companion();
+  host.sessionStorage={getItem:()=> '1'};
+  assert.equal(ui.quickWindow.hidden,false);
+  ui.avatarPicker.disabled=true;
+  view.update();
+  assert.equal(ui.quickWindow.disabled,true);
+  await ui.quickWindow.onclick();
+  assert.deepEqual(calls,[]);
+  ui.avatarPicker.disabled=false;
+  view.update();
+  await ui.quickWindow.onclick();
+  assert.equal(ui.quickWindowLabel.textContent,'화면에서 내리기');
+  assert.equal(ui.quickWindow['aria-pressed'],'true');
+  assert.ok(view.active);
+  assert.deepEqual(calls,['open']);
+  assert.deepEqual(previews,[]);
+  ui.avatarPicker.disabled=true;
+  view.update();
+  assert.equal(ui.quickWindow.disabled,false);
+  await ui.quickWindow.onclick();
+  assert.equal(ui.quickWindowLabel.textContent,'화면에 띄우기');
+  assert.deepEqual(calls,['open','stop']);
+  assert.equal(view.active,false);
+});
+
+test('No native runtime gives a useful persistent message and never replaces alpha with a browser window',async()=>{
+  const {ui,view,calls,previews}=companion({missing:true});
+  ui.broadcast.close();
   await ui.quickWindow.onclick();
   assert.equal(view.active,false);
-  assert.deepEqual(calls,[]);
+  assert.deepEqual(calls,['open']);
+  assert.deepEqual(previews,[]);
   assert.equal(ui.windowHelp.hidden,false);
-  assert.match(ui.windowIssue.textContent,/팝업/);
+  assert.match(ui.windowIssue.textContent,/투명 출력/);
+  assert.match(ui.windowHint.textContent,/로컬 네트워크/);
+  assert.equal(ui.quickWindow['aria-pressed'],'false');
   ui.dismissWindowHelp.onclick();
   assert.equal(ui.windowHelp.hidden,true);
   assert.equal(ui.quickWindow.disabled,false);
 });
 
-test('An embedded browser can close a zero-sized PiP before its first frame',async()=>{
-  const {ui,view,host,log,win}=setup(true);
+for(const result of [null,{closed:true},'empty','denied'])test('Invalid explicit preview never triggers another window '+String(result),async()=>{
+  const {ui,view,host,log}=setup(true);
   const phantom={closed:false,innerWidth:0,innerHeight:0,close(){this.closed=true;}};
-  const stored=new Map();
-  host.sessionStorage={setItem:(k,v)=>stored.set(k,v),getItem:k=>stored.get(k)};
-  host.navigator={userActivation:{isActive:false}};
-  let requests=0;
-  host.documentPictureInPicture.requestWindow=async()=>{requests++;return phantom;};
-  const opening=ui.quickWindow.onclick();
-  setTimeout(()=>phantom.close(),2);
-  await opening;
-  assert.ok(!view.active&&!view.opening&&!ui.quickWindow.disabled);
-  assert.equal(ui.windowHelp.hidden,false);
-  assert.deepEqual(log,[]);
-  await ui.quickWindow.onclick();
-  assert.equal(view.target({}).tag,'canvas');
-  assert.equal(ui.quickWindow['aria-pressed'],'true');
-  assert.equal(requests,1);
-  win.close();
-  assert.equal(ui.quickWindowLabel.textContent,'별도 창 열기');
-  assert.deepEqual([...stored.values()],['1']);
-});
-
-for(const state of [null,{closed:true}])test('Invalid PiP result falls back without a phantom active state '+String(state),async()=>{
-  const {host,ui,log,view}=setup(true);
-  host.documentPictureInPicture.requestWindow=async()=>state;
-  await ui.quickWindow.onclick();
-  assert.equal(log[0],'popup');
-  assert.equal(view.active,true);
-  view.close();
+  host.documentPictureInPicture.requestWindow=async()=>{
+    if(result==='denied')throw Error('denied');
+    if(result==='empty'){setTimeout(()=>phantom.close(),2);return phantom;}
+    return result;
+  };
+  await ui.topAvatar.onclick();
+  assert.ok(!view.active&&!view.opening&&!ui.topAvatar.disabled);
+  assert.ok(!log.includes('popup'));
+  assert.equal(ui.quickWindow['aria-pressed'],'false');
 });
 
 test('A temporarily zero-sized real window can finish layout without a second window',async()=>{
   const {ui,win,view,log}=setup(true);
   win.innerWidth=win.innerHeight=0;
-  const starting=ui.quickWindow.onclick();
+  const starting=ui.topAvatar.onclick();
   setTimeout(()=>Object.assign(win,{innerWidth:314,innerHeight:277}),3);
   await starting;
   assert.equal(view.active,true);
@@ -153,18 +123,18 @@ test('A temporarily zero-sized real window can finish layout without a second wi
   view.close();
 });
 
-test('A timed-out PiP cannot take over the fallback or lock the controls',async t=>{
+test('A timed-out PiP cannot take over the studio or lock the controls',async t=>{
   t.mock.timers.enable({apis:['setTimeout']});
   const {ui,view,host,win}=setup(true);
   let resolve;
   host.documentPictureInPicture.requestWindow=()=>new Promise(r=>{resolve=r;});
-  const opening=ui.quickWindow.onclick();
+  const opening=ui.topAvatar.onclick();
   t.mock.timers.tick(2400);
   await opening;
-  assert.ok(!view.opening&&!ui.quickWindow.disabled&&view.active);
+  assert.ok(!view.opening&&!ui.topAvatar.disabled&&!view.active);
   const late={close(){this.closed=true;}};
   resolve(late);await Promise.resolve();
-  assert.ok(late.closed&&!win.closed&&view.active);
+  assert.ok(late.closed&&!win.closed&&!view.active);
   view.close();
 });
 
@@ -172,11 +142,11 @@ test('Closing during launch cancels a pending request and never starts a popup',
   const {ui,view,host,log,win}=setup(true);
   let resolve;
   host.documentPictureInPicture.requestWindow=()=>new Promise(r=>{resolve=r;});
-  const opening=ui.quickWindow.onclick();
+  const opening=ui.topAvatar.onclick();
   view.close();
   await opening;
   resolve(win);await Promise.resolve();
-  assert.ok(win.closed&&!view.active&&!ui.quickWindow.disabled);
+  assert.ok(win.closed&&!view.active&&!ui.topAvatar.disabled);
   assert.deepEqual(log,[]);
 });
 
@@ -297,7 +267,9 @@ test('A deferred PiP viewport and resizeTo-only browser account for the title ba
   const {ui,view,win,slider,settings,events}=setup(true);
   const model={};
   win.innerWidth=win.innerHeight=0;
-  await ui.topAvatar.onclick();
+  const opening=ui.topAvatar.onclick();
+  setTimeout(()=>Object.assign(win,{innerWidth:200,innerHeight:120}),2);
+  await opening;
   const canvas=view.target(model);
   Object.assign(win,{innerWidth:240,innerHeight:160,outerWidth:248,outerHeight:192});
   events.resize();
@@ -317,9 +289,9 @@ test('A deferred PiP viewport and resizeTo-only browser account for the title ba
   events.resize();
 });
 
-function companion({missing=false,hold=false,legacy=false}={}){
+function companion({missing=false,hold=false,legacy=false,confirmPaint=false}={}){
   const settings={placeX:.5,placeY:.9,placeSize:1},layouts=[];
-  const ui={},calls=[],notes=[],events=[],encodes=[];
+  const ui={},calls=[],notes=[],events=[],encodes=[],previews=[];
   let resume;
   const $=id=>ui[id]??={
     setAttribute(k,v){this[k]=v;},open:false,
@@ -329,7 +301,9 @@ function companion({missing=false,hold=false,legacy=false}={}){
   const host={
     location:{origin:'https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site'},
     document:{createElement:tag=>{assert.equal(tag,'canvas');return canvas();}},
-    open(){throw Error('Unexpected popup');},
+    open(){previews.push('popup');return null;},
+    documentPictureInPicture:{requestWindow(){previews.push('float');return null;}},
+    sessionStorage:{getItem:()=> '1'},
     async fetch(url,init){
       const action=url.split('/').at(-1);
       assert.equal(url,'http://127.0.0.1:18765/overlay/'+action);
@@ -342,19 +316,20 @@ function companion({missing=false,hold=false,legacy=false}={}){
       if(action==='open'){
         if(missing)throw Error('Connection refused');
         if(hold)await new Promise(done=>{resume=done;});
-        return Response.json({token:'b'.repeat(64),layout:legacy?undefined:1});
+        return Response.json({token:'b'.repeat(64),layout:legacy?undefined:1,confirmPaint});
       }
       if(action==='frame'){
         assert.equal(init.headers['Content-Type'],'image/png');
         assert.equal(init.body.type,'image/png');
         layouts.push(JSON.parse(init.headers['X-Lunaria-Layout']));
       }
-      return new Response(null,{status:204});
+      return new Response(null,{status:204,headers:{'X-Overlay-Ready':layouts.length>1?'1':'0'}});
     }
   };
+  host.top=host;
   $('broadcast').showModal();
   const view=avatarWindow($,note=>notes.push(note),()=>events.push(view.active),host,null,()=>({settings}));
-  return {ui,calls,view,notes,events,encodes,settings,layouts,resume:()=>resume()};
+  return {ui,calls,view,notes,events,encodes,settings,layouts,host,previews,resume:()=>resume()};
 }
 
 test('The production button sends only a separate alpha mirror, bounds pending work and drops stale frames',async()=>{
@@ -366,8 +341,8 @@ test('The production button sends only a separate alpha mirror, bounds pending w
   assert.equal(ui.gameStart.textContent,'투명 창 닫기');
   assert.equal(ui.closeAvatarWindow.hidden,true);
   assert.equal(ui.separateAvatar.disabled,true);
-  assert.equal(ui.quickWindow.disabled,true);
-  await ui.quickWindow.onclick();
+  assert.equal(ui.quickWindow.disabled,false);
+  assert.equal(ui.quickWindow['aria-pressed'],'true');
   assert.deepEqual(calls,['open']);
   const model={},first=view.target(model);
   assert.ok(first.width>0&&first.height>0&&first.width*first.height<=1048576);
@@ -391,7 +366,9 @@ test('The production button sends only a separate alpha mirror, bounds pending w
 
 test('A stopped session cannot be reopened by a late native start response',async()=>{
   const {ui,calls,view,resume}=companion({hold:true});
-  const opening=ui.gameStart.onclick();
+  const opening=ui.quickWindow.onclick();
+  await ui.quickWindow.onclick();
+  assert.deepEqual(calls,['open']);
   assert.equal(ui.gameStart.disabled,true);
   view.close();
   resume();
@@ -520,4 +497,58 @@ test('The desktop toggle in broadcast controls preserves the OBS address and fol
   assert.equal(ui.floating.textContent,'데스크톱 투명 창 열기');
   assert.equal(local.active,true);
   local.stop();
+});
+
+test('First paint confirms the desktop window and cancels its startup watchdog',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {ui,view,notes,calls,encodes}=companion({confirmPaint:true});
+  await ui.quickWindow.onclick();
+  assert.equal(ui.quickWindow['aria-busy'],'true');
+  const model={};
+  for(const ready of [false,true]){
+    view.target(model);view.present();
+    await encodes.shift()(new Blob(['frame'],{type:'image/png'}));
+    assert.equal(ui.quickWindow['aria-busy'],String(!ready));
+    assert.equal(notes.length,Number(ready));
+  }
+  t.mock.timers.tick(13000);
+  assert.ok(view.active);
+  assert.equal(ui.quickWindowLabel.textContent,'화면에서 내리기');
+  await ui.quickWindow.onclick();
+  assert.deepEqual(calls,['open','frame','frame','stop']);
+});
+
+test('An empty native window times out without opening a popup and is cancellable',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {ui,view,calls,previews}=companion({confirmPaint:true});
+  await ui.quickWindow.onclick();
+  await ui.quickWindow.onclick();
+  assert.equal(ui.windowHelp.hidden,true);
+  await ui.quickWindow.onclick();
+  t.mock.timers.tick(13000);
+  assert.deepEqual(calls,['open','stop','open','stop']);
+  assert.equal(ui.windowHelp.hidden,false);
+  assert.equal(ui.quickWindow['aria-pressed'],'false');
+  assert.deepEqual(previews,[]);
+  assert.ok(!view.active);
+});
+
+test('The local shortcut starts and stops the native mirror without any preview or extra media requests',async()=>{
+  const ui={},calls=[];
+  const $=id=>ui[id]??={setAttribute(k,v){this[k]=v;}};
+  const host={open(){assert.fail('popup');},document:{createElement:()=>({toBlob(){}})}};
+  const local={native:true,desktopActive:false,mirrorActive:false,
+    async toggleDesktop(){
+      calls.push(this.desktopActive?'stop':'start');
+      this.mirrorActive=this.desktopActive=!this.desktopActive;
+      view.update();
+      return true;
+    }};
+  const view=avatarWindow($,()=>{},()=>{},host,local);
+  await ui.quickWindow.onclick();
+  assert.ok(view.active&&view.target({}));
+  assert.equal(ui.quickWindow['aria-pressed'],'true');
+  await ui.quickWindow.onclick();
+  assert.ok(!view.active&&!ui.quickWindow.disabled);
+  assert.deepEqual(calls,['start','stop']);
 });

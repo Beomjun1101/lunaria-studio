@@ -139,6 +139,29 @@ test('Invalid formats, stale sessions and oversize frames cannot replace a good 
   assert.deepEqual(Buffer.from(await (await fetch(url+'frame')).arrayBuffer()),png());
 });
 
+test('Standby follows the viewer lifecycle and confirms only the first painted frame',async t=>{
+  const events=[];
+  const {open,post}=await fixture(t,{onWindow:value=>events.push(value)});
+  const {url,token}=await open();
+  assert.deepEqual(events,[true]);
+  const write=async()=> {
+    const result=await post('frame',token,png(100));
+    assert.equal(result.headers.get('Access-Control-Expose-Headers'),'X-Overlay-Ready');
+    return result.headers.get('X-Overlay-Ready');
+  };
+  assert.equal(await write(),'0');
+  await (await fetch(url+'frame')).arrayBuffer();
+  assert.equal(await write(),'0');
+  await (await fetch(url+'frame',{headers:{'X-Lunaria-Painted':'1'}})).arrayBuffer();
+  assert.equal(await write(),'1');
+  await post('stop',token);
+  assert.deepEqual(events,[true,false]);
+  const next=await open();
+  assert.equal((await post('frame',next.token,png(12))).headers.get('X-Overlay-Ready'),'0');
+  next.child.emit('exit');
+  assert.deepEqual(events,[true,false,true,false]);
+});
+
 test('A missing or failed desktop runtime never returns a writer token',async t=>{
   const unavailable=await fixture(t,{command:null});
   assert.equal((await unavailable.post('open')).status,503);

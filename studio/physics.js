@@ -376,6 +376,12 @@ const bob={width:560,height:598,cx:280,cy:506,guides:[
   [.49,.09,.58,14,8.5,46],[.60,.12,.56,11,9.5,57],
   [.74,.15,.54,13,8.3,55],[.82,.23,.90,17,7.4,46],[.89,.20,.98,23,6.9,36],[.95,.19,.79,18,8.1,42]
 ]};
+// Short layers at the nape are suspended from the back of the skull.
+// Their tips have less travel and settle later than the temple strands.
+const nape={width:520,height:380,cx:260,cy:220,guides:[
+  [.09,.15,.80,13,8,41],[.30,.18,.95,16,8.4,36],
+  [.69,.18,.96,15,7.9,38],[.91,.15,.79,12,8.5,42]
+]};
 const swept={width:1378*.526,height:1142*.526,cx:702*.526,cy:925*.526,guides:[
   [.16,.28,.64,10,8,48],[.33,.20,.61,8,9,57],[.49,.23,.66,10,8.3,47],
   [.66,.26,.62,8,9.1,56],[.81,.34,.68,10,7.2,42]
@@ -587,7 +593,7 @@ export class Rig {
     const near=this.arms.indexOf(this.nearest);
     this.arms=this.arms.map(old=>Object.assign(new Arm(old.side),old,{profile:this.profile}));
     this.nearest=this.arms[near];
-    for(const [key,layout] of [['frontHair',bob],['sweptHair',swept],['rearHair',rearLocks]]){
+    for(const [key,layout] of [['frontHair',bob],['napeHair',nape],['sweptHair',swept],['rearHair',rearLocks]]){
       const old=this[key];
       if(!old)continue;
       const layer=this[key]=new HairLayer(layout);
@@ -728,6 +734,7 @@ export class Rig {
     if(roots.extension){
       this.extension.solve(this.crown(...roots.extension),dt,Math.max(.94,damping),this.roll*.67,wind,.69);
       (this.frontHair??=new HairLayer(bob)).step(this,dt,time,damping,wind,settings.sway*settings.front/5400);
+      (this.napeHair??=new HairLayer(nape)).step(this,dt,time-.17,damping,wind*.65,settings.sway*settings.rear/5600);
     }else{
       (this.sweptHair??=new HairLayer(swept)).step(this,dt,time,damping,wind,settings.sway/70);
       (this.rearHair??=new HairLayer(rearLocks)).step(this,dt,time,damping,wind,settings.sway*settings.rear/4600);

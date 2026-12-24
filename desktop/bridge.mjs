@@ -11,7 +11,7 @@ const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const random=()=>randomBytes(32).toString('hex');
 const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop']);
 
-export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000}={}){
+export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{}}={}){
   let active;
   function end(session=active){
     if(!session||session!==active)return;
@@ -20,6 +20,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     clearTimeout(session.timer);
     session.portrait?.close();
     session.child?.kill();
+    if(session.portrait)onWindow(false);
   }
   function keepAlive(session){
     if(session.timer)session.timer.refresh();
@@ -45,7 +46,8 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       // context. Start the shorter idle watchdog only after the first PNG.
       session.startup=setTimeout(()=>end(session),startupMs).unref();
       session.portrait=createPortrait(origin,child);
-      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2}));
+      onWindow(true);
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2,confirmPaint:true}));
     }catch{
       end(session);
       res.writeHead(503).end();
@@ -82,7 +84,11 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(!session||token!==session.token)return res.writeHead(410).end();
     if(req.url==='/overlay/stop'){end(session);return res.writeHead(204).end();}
     const status=await session.portrait.accept(h,req);
-    if(status===204&&active===session)keepAlive(session);
+    if(status===204&&active===session){
+      keepAlive(session);
+      res.setHeader('Access-Control-Expose-Headers','X-Overlay-Ready');
+      res.setHeader('X-Overlay-Ready',session.portrait.painted?'1':'0');
+    }
     res.writeHead(status).end();
   });
   server.on('close',()=>end());
@@ -90,12 +96,20 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
 }
 
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const bridge=createBridge();
+  const bridge=createBridge({onWindow:open=>{
+    if(process.env.LUNARIA_STANDBY==='1')console.log(open?'LUNARIA_OVERLAY_OPEN':'LUNARIA_OVERLAY_CLOSED');
+  }});
   process.once('exit',()=>bridge.end());
   for(const signal of ['SIGINT','SIGTERM','SIGHUP'])process.once(signal,()=>process.exit(0));
+  if(process.env.LUNARIA_STANDBY==='1'){
+    // The menu process owns this pipe. Never outlive it after a crash.
+    process.stdin.once('end',()=>process.exit(0));
+    process.stdin.resume();
+  }
   bridge.server.on('error',()=>{
     console.error('투명 창 연결을 시작할 수 없어요. 이미 실행 중인지 확인하세요.');
+    process.stdin.pause();
     process.exitCode=1;
   });
-  bridge.listen(()=>console.log('루나리아 투명 창 준비 완료 · 스튜디오에서 “방송 출력 → 게임 위에 투명 창 띄우기”를 누르세요. 종료하려면 Control+C를 누르세요.'));
+  bridge.listen(()=>console.log('루나리아 투명 창 준비 완료 · 스튜디오 하단에서 “화면에 띄우기”를 누르세요. 종료하려면 Control+C를 누르세요.'));
 }

@@ -6,13 +6,16 @@ let stale;
 const clear=()=>ctx.clearRect(0,0,canvas.width,canvas.height);
 async function display(){
   ctx.globalCompositeOperation='copy';
-  let failures=0,connected=false;
+  let failures=0,connected=false,painted=false;
   for(;;){
     let image;
     try{
       // A lost long poll must not occupy the only read slot indefinitely.
       const signal=globalThis.AbortSignal?.timeout?.(connected?1800:4000);
-      const response=await fetch('frame',{cache:'no-store',credentials:'omit',redirect:'error',signal});
+      // Only acknowledge a decoded and drawn frame, never just a connected
+      // socket. The acknowledgment stays inside this read-only session.
+      const response=await fetch('frame',{cache:'no-store',credentials:'omit',redirect:'error',signal,
+        headers:painted?{'X-Lunaria-Painted':'1'}:{}});
       if(!response.ok){
         if(response.status<500&&response.status!==408&&response.status!==429)return;
         throw Error('Temporary frame transport error');
@@ -26,6 +29,7 @@ async function display(){
         ctx.globalCompositeOperation='copy';
       }
       ctx.drawImage(image,0,0);
+      painted=true;
       clearTimeout(stale);
       stale=setTimeout(clear,1200);
       failures=0;
