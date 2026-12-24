@@ -9,7 +9,33 @@ import {desktopAvailable,desktopCommand} from './runtime.mjs';
 
 const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const random=()=>randomBytes(32).toString('hex');
-const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status']);
+const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status','/overlay/ticks']);
+
+// The hidden studio may lose both requestAnimationFrame and timer callbacks.
+// A pulse has no payload besides a newline. It never renews the session:
+// only accepted PNGs can keep a window alive.
+function streamTicks(session,res){
+  session.ticks?.end();
+  session.ticks=res;
+  res.socket.setNoDelay(true);
+  res.writeHead(200,{'Content-Type':'application/octet-stream'});
+  const period=1000/32;
+  let timer,next=performance.now();
+  function pulse(){
+    if(res.destroyed||res.writableEnded||session.ticks!==res)return;
+    const now=performance.now();
+    if(now>=next){
+      if(!res.writableNeedDrain)res.write('\n');
+      next+=(1+Math.floor((now-next)/period))*period;
+    }
+    timer=setTimeout(pulse,Math.max(1,Math.ceil(next-performance.now()))).unref();
+  }
+  res.once('close',()=>{
+    clearTimeout(timer);
+    if(session.ticks===res)session.ticks=null;
+  });
+  pulse();
+}
 
 export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview}={}){
   let active;
@@ -18,6 +44,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     active=null;
     clearTimeout(session.startup);
     clearTimeout(session.timer);
+    session.ticks?.end();
     session.portrait?.close();
     preview?.clear();
     session.child?.kill();
@@ -48,7 +75,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       session.startup=setTimeout(()=>end(session),startupMs).unref();
       session.portrait=createPortrait(origin,child,preview?.publish);
       onWindow(true);
-      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2,confirmPaint:true}));
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2,confirmPaint:true,ticks:1}));
     }catch{
       end(session);
       res.writeHead(503).end();
@@ -93,6 +120,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     const session=active;
     if(!session||token!==session.token)return res.writeHead(410).end();
     if(req.url==='/overlay/stop'){end(session);return res.writeHead(204).end();}
+    if(req.url==='/overlay/ticks')return streamTicks(session,res);
     const status=await session.portrait.accept(h,req);
     if(status===204&&active===session){
       keepAlive(session);
@@ -115,7 +143,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
       let before={...preview.stats},last=Date.now();
       setInterval(()=>{
         const now=Date.now(),dt=(now-last)/1000;
-        console.log('FPS',...Object.keys(before).map(k=>((preview.stats[k]-before[k])/dt).toFixed(1)));
+        console.log('FPS',...Object.keys(before).map(k=>((preview.stats[k]-before[k])/dt).toFixed(1)),
+          'mean relay to OBS draw ack ms',preview.timing()?.toFixed(1)??'-');
         before={...preview.stats};last=now;
       },3000).unref();
     }

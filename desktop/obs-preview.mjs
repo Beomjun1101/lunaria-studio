@@ -12,8 +12,16 @@ const styles='html,body,canvas{display:block;width:100%;height:100%;margin:0;ove
 export function createObsPreview(key=randomBytes(32).toString('hex')){
   if(!/^[a-f0-9]{64}$/.test(key))throw Error('Invalid OBS preview address');
   const path='/obs/'+key+'/';
-  let latest,waiting,seq=0,expiry,lastPainted=0;
+  let latest,waiting,seq=0,expiry,lastPainted=0,deliveredSeq=0,deliveredAt=0;
   const stats={received:0,delivered:0,painted:0};
+  // The player's next read acknowledges its previous draw. Keep only
+  // aggregate timings, never historical frames or a client identifier.
+  let samples=0,totalMs=0;
+  function timing(){
+    const mean=samples?totalMs/samples:null;
+    samples=totalMs=0;
+    return mean;
+  }
   function send(status){
     if(!waiting)return;
     const res=waiting;
@@ -21,16 +29,19 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
     clearTimeout(expiry);
     if(status!==200)return res.writeHead(status).end();
     stats.delivered++;
+    deliveredSeq=seq;
+    deliveredAt=latest.time;
     res.writeHead(200,{'Content-Type':'image/png','X-Frame':String(seq),
       'X-Layout':latest.layout}).end(latest.data);
   }
   function publish(data,layout){
-    latest={data,layout,time:Date.now()};
+    latest={data,layout,time:performance.now()};
     seq++;stats.received++;
     send(200);
   }
   function clear(){
     latest=null;
+    deliveredSeq=0;
     seq++;
     send(204);
   }
@@ -47,13 +58,18 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
         waiting=res;
         res.on('close',()=>{if(waiting===res){waiting=null;clearTimeout(expiry);}});
         const prev=Number(h['x-last-frame']);
-        if(prev>lastPainted&&prev<=seq){stats.painted++;lastPainted=prev;}
-        if(latest&&seq!==prev&&Date.now()-latest.time<650)return send(200);
+        if(prev>lastPainted&&prev===deliveredSeq){
+          stats.painted++;
+          lastPainted=prev;
+          samples++;
+          totalMs+=performance.now()-deliveredAt;
+        }
+        if(latest&&seq!==prev&&performance.now()-latest.time<650)return send(200);
         expiry=setTimeout(()=>send(204),1150);
         return;
       }
       default:return res.writeHead(404).end();
     }
   }
-  return {path,publish,receive,clear,stats};
+  return {path,publish,receive,clear,stats,timing};
 }

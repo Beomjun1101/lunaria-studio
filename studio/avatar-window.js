@@ -402,6 +402,6 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     return canvas;
   }
   function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
-  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,get viewport(){return frame?.viewport;},
+  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,syncTicks:bridge.syncTicks,get viewport(){return frame?.viewport;},
     get opening(){return opening||scene.pending;},get active(){return !!output||bridge.active;}};
 }

@@ -100,13 +100,52 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
 export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   let active=null,generation=0;
   const clock=()=>host.performance?.now()??performance.now();
-  const post=(action,token,body,layout)=>host.fetch(endpoint+action,{
+  const post=(action,token,body,layout,signal)=>host.fetch(endpoint+action,{
     method:'POST',credentials:'omit',redirect:'error',cache:action==='frame'?'default':'no-store',
     referrerPolicy:'no-referrer',mode:'cors',keepalive:action==='stop',
-    signal:AbortSignal.timeout(action==='open'?18000:action==='frame'?1200:4000),
+    signal:signal??AbortSignal.timeout(action==='open'?18000:action==='frame'?1200:4000),
     headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
   });
   const release=token=>post('stop',token).catch(()=>{});
+  function stopTicks(frame,stream=frame?.stream){
+    if(!stream||frame.stream!==stream)return;
+    frame.stream=null;
+    clearTimeout(stream.retry);
+    stream.controller.abort();
+  }
+  // Keep the normal frame worker as a fallback. The same frame clock
+  // gates both sources; coalesced reads never replay old pose updates.
+  function syncTicks(tick){
+    const frame=active;
+    if(!frame?.ticks||!host.document.hidden||typeof tick!=='function'){
+      stopTicks(frame);
+      return;
+    }
+    if(frame.stream){frame.stream.tick=tick;return;}
+    const stream=frame.stream={tick,controller:new AbortController(),attempts:0};
+    void readTicks(frame,stream);
+  }
+  async function readTicks(frame,stream){
+    if(frame.stream!==stream)return;
+    if(!host.document.hidden){stopTicks(frame);return;}
+    try{
+      const response=await post('ticks',frame.token,undefined,undefined,stream.controller.signal);
+      if(frame.stream!==stream)return;
+      if(!response.ok||!response.body?.getReader){stopTicks(frame,stream);return;}
+      const reader=response.body.getReader();
+      while(frame.stream===stream){
+        const {value,done}=await reader.read();
+        if(done||frame.stream!==stream||!host.document.hidden)break;
+        if(value?.length)stream.tick();
+      }
+    }catch{
+      if(frame.stream===stream&&host.document.hidden&&stream.attempts++<2){
+        stream.retry=setTimeout(()=>readTicks(frame,stream),500*stream.attempts);
+        return;
+      }
+    }
+    stopTicks(frame,stream);
+  }
   function discardNext(frame){
     frame.next?.bitmap?.close();
     frame.next=null;
@@ -115,6 +154,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     generation++;
     const previous=active;
     active=null;
+    stopTicks(previous);
     if(previous)discardNext(previous);
     previous?.encoder?.terminate();
     if(previous?.timer)clearTimeout(previous.timer);
@@ -166,12 +206,13 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     const response=await post('open','start');
     if(response.status===409)throw Error('busy');
     if(!response.ok)throw Error('unavailable');
-    const {token,layout,receiver,confirmPaint}=await response.json();
+    const {token,layout,receiver,confirmPaint,ticks}=await response.json();
     if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))throw Error('invalid');
     if(ticket!==generation){release(token);return false;}
     try{
       if(layout!==1)throw Error('update');
       attach(token);
+      active.ticks=ticks===1;
       active.legacy=receiver!==2;
       if(confirmPaint===true){
         const session=active;
@@ -306,6 +347,6 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     }
     return active.canvas;
   }
-  return {start,syncLocal,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
+  return {start,syncLocal,syncTicks,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
     get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

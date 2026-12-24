@@ -1053,8 +1053,15 @@ function drawFrame(now) {
   }
 }
 let backgroundClock;
+// A hidden tab can lose its timer budget even when the desktop receiver
+// still needs new frames. Both tick sources share FrameClock, so arrivals
+// in the same 1/32 s slot paint only once. Never replay missed intervals.
+function onDesktopTick(){
+  if(document.hidden&&model&&popout.active)renderFrame(performance.now());
+}
 function syncClock(){
   const live=output.active||recording||popout.active||gameScene.active||sharing.active;
+  popout.syncTicks(document.hidden&&popout.active&&model?onDesktopTick:null);
   if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;
@@ -1066,7 +1073,11 @@ function syncClock(){
   }
 }
 document.addEventListener('visibilitychange',syncClock);
-window.addEventListener('pagehide',()=>{backgroundClock?.terminate();backgroundClock=null;});
+window.addEventListener('pagehide',()=>{
+  popout.syncTicks(null);
+  backgroundClock?.terminate();
+  backgroundClock=null;
+});
 
 try {
   resize();

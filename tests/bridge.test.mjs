@@ -90,6 +90,23 @@ test('OBS can read a separate validated portrait without claiming desktop frames
   assert.equal(preview.stats.delivered,1);
 });
 
+test('OBS timing counts each delivered draw once, ignoring repeated and invented sequence numbers',async t=>{
+  const preview=createObsPreview();
+  const {base}=await fixture(t,{preview});
+  const read=async id=>{
+    const res=await fetch(base+preview.path+'frame',{headers:{'X-Last-Frame':String(id)}});
+    await res.arrayBuffer();
+  };
+  const send=()=>preview.publish(png(3),'{}');
+  send();await read(77);
+  assert.equal(preview.timing(),null);
+  send();await read(1);
+  assert.ok(Number.isFinite(preview.timing()));
+  send();await read(1);
+  assert.equal(preview.timing(),null);
+  assert.equal(preview.stats.painted,1);
+});
+
 test('Only the exact hosted origin can preflight or open an overlay on loopback',async t=>{
   const {base,post,children}=await fixture(t);
   const preflight=(extra={})=>fetch(base+'/overlay/open',{method:'OPTIONS',headers:{
