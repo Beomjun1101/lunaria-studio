@@ -378,7 +378,7 @@ const bob={width:560,height:598,cx:280,cy:506,guides:[
 ]};
 // Short layers at the nape are suspended from the back of the skull.
 // Their tips have less travel and settle later than the temple strands.
-const nape={width:520,height:380,cx:260,cy:220,guides:[
+const nape={width:520,height:380,cx:260,cy:220,behind:true,guides:[
   [.09,.15,.80,13,8,41],[.30,.18,.95,16,8.4,36],
   [.69,.18,.96,15,7.9,38],[.91,.15,.79,12,8.5,42]
 ]};
@@ -392,28 +392,56 @@ const rearLocks={width:530,height:1448,cx:265,cy:466,guides:[
   [.65,.24,.98,8,8.1,42],[.81,.26,.96,14,7.4,37],[.96,.28,.99,16,6.3,28]
 ]};
 class HairLayer {
-  constructor({width,height,cx,cy,guides}){
+  constructor({width,height,cx,cy,guides,behind=false}){
+    this.behind=behind;
     this.guides=guides.map(([u,start,end,reach,drag,bend],i)=>{
       const length=(end-start)*height;
       const chain=new Strand(length>310?6:4,length,5200,drag,bend);
       // Roots are measured in each texture, in the same space as its renderer.
       const x=width*u-cx,y=height*start-cy;
-      return {u,start,end,reach,chain,x:702+x/.526,y:925+y/.526,phase:i*2.31+u};
+      // The shorter cheek wisps spring back before the curled under-layer.
+      const rate=clamp(17*Math.sqrt(320/length)*(bend/45),9,22);
+      return {u,start,end,reach,chain,x:702+x/.526,y:925+y/.526,phase:i*2.31+u,
+        rate,flex:{x:0,y:0,vx:0,vy:0}};
     });
   }
   step(rig,dt,time,damping,wind,gain){
-    this.gain=Math.tanh(gain);
-    for(const {x,y,u,chain,phase} of this.guides){
-      const root=rig.crown(x,y);
+    // Leave room at maximum sway for the overlap of neighbouring tips.
+    this.gain=.90*Math.tanh(gain/.87);
+    // Sample the filtered pose once per physics tick. Bounded velocity
+    // keeps a lost or reacquired face from throwing the tips across an eye.
+    const {yaw,nod,roll,shift,lift}=rig;
+    const last=this.last??rig;
+    const turn=(yaw-last.yaw)/dt,tilt=(roll-last.roll)/dt;
+    const lateral=((shift-last.shift)*.002)/dt+.54*tilt+(this.behind?-.08:.18)*turn;
+    const vertical=(.22*(nod-last.nod)+.003*(lift-last.lift))/dt;
+    this.last={yaw,nod,roll,shift,lift};
+    const drag=clamp(1.08*damping,1.13,1.82);
+    for(const g of this.guides){
+      const {x,y,u,start,chain,phase,rate,flex}=g;
+      const root=this.behind?rig.napeRoot(u,start):rig.crown(x,y);
       // A shared slow breeze sets the direction. A delayed second force
       // lets the ends ripple and settle at different times after a turn.
-      const a=time*(1.28+.78*u)+phase;
+      const a=time*(1.28+.78*u)+phase+.47*Math.sin(time*1.06+phase);
       const b=time*(2.18+.57*u)-phase*.7;
       const lag=.23+chain.length*.00076;
-      const gust=wind*.73+540*Math.sin(a)+180*Math.sin(b);
-      const tip=wind*.73+540*Math.sin(a-lag)+180*Math.sin(b-lag*1.6);
+      const air=(.99+.22*Math.sin(time*.87-2.8*u))*(1+.40*ease((360-chain.length)/100));
+      const gust=wind*.73+air*(630*Math.sin(a)+205*Math.sin(b));
+      const tip=wind*.73+air*(630*Math.sin(a-lag)+205*Math.sin(b-lag*1.6));
       const carry=.76-.25*Math.abs(2*u-1)+.12*Math.cos(phase);
       chain.solve(root,dt,Math.max(.91,damping)*1.18,rig.roll*.68,gust,carry,tip);
+      // A hanging chain straightens under gravity. The curved ends also
+      // flex in depth, flaring out on a nod and settling in their own time.
+      const side=2*u-1;
+      const bounce=-Math.tanh(vertical+.62*side*tilt);
+      const sweep=-Math.tanh(lateral)-.43*side*bounce;
+      const flutter=air*(.109*Math.sin(a-lag+.96)+.041*Math.sin(b-lag));
+      flex.vx+=rate*dt*(rate*(sweep-flex.x)-drag*flex.vx);
+      flex.vy+=rate*dt*(rate*(bounce-flex.y)-drag*flex.vy);
+      flex.x+=flex.vx*dt;
+      flex.y+=flex.vy*dt;
+      g.sweep=.54*flex.x;
+      g.lift=.54*flex.y+flutter;
     }
   }
   sample(g,v){
@@ -421,16 +449,18 @@ class HairLayer {
     if(!f||!this.gain)return {x:0,y:0};
     const d=g.chain.offset(f,1);
     const scale=this.gain*f*g.reach;
-    const x=scale*Math.tanh(d.x/(g.chain.length*.108));
+    const x=scale*Math.tanh(d.x/(g.chain.length*.108)+f*g.sweep);
     // Curved ends lift a little as they swing away from the cheek.
-    return {x,y:scale*.42*Math.tanh(d.y/(g.chain.length*.085))+x*(1-2*g.u)*.14};
+    return {x,y:scale*(.42*Math.tanh(d.y/(g.chain.length*.085))+f*g.lift)+x*(1-2*g.u)*.14};
   }
   offset(u,v){
     const list=this.guides;
     let j=1;
     while(j<list.length-1&&u>list[j].u)j++;
     const a=list[j-1],b=list[j];
-    const w=ease((u-a.u)/(b.u-a.u));
+    // Limit the slope between guides when adjacent locks swing apart.
+    const k=clamp((u-a.u)/(b.u-a.u));
+    const w=lerp(k,ease(k),.38);
     const left=this.sample(a,v),right=this.sample(b,v);
     return {x:lerp(left.x,right.x,w),y:lerp(left.y,right.y,w)};
   }
@@ -598,11 +628,15 @@ export class Rig {
       if(!old)continue;
       const layer=this[key]=new HairLayer(layout);
       layer.gain=old.gain;
+      layer.last=old.last;
       for(const g of layer.guides){
         const prev=old.guides?.find(a=>a.u===g.u);
         if(prev?.chain.points.length!==g.chain.points.length)continue;
         g.chain.points=prev.chain.points;
         g.chain.ready=prev.chain.ready;
+        Object.assign(g.flex,prev.flex);
+        g.sweep=prev.sweep??0;
+        g.lift=prev.lift??0;
       }
     }
     this.lids=Object.fromEntries(['closedL','closedR'].map(key=>
@@ -810,7 +844,7 @@ export class Rig {
   }
 
   // Project the convex face using a separate depth for the nose and cheeks.
-  crown(u, v) {
+  crown(u, v, includeJaw=true) {
     const x = (u - 702) * .526, y = (v - 925) * .526;
     const dog=this.profile===avatars.maltese;
     const depth = Math.max(0, 1 - (x/(dog?233:238))**2 - ((y + (dog?137:123))/255)**2);
@@ -819,7 +853,7 @@ export class Rig {
     const shape=dog?this.malteseShape(u,v):null;
     const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9)
       +(shape?.x??0);
-    const jaw = 10 * this.pose.jaw * ease((v - 874)/195);
+    const jaw = includeJaw ? 10 * this.pose.jaw * ease((v - 874)/195) : 0;
     const dy = y + (shape?.y??0) + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
     const cos = this.cos, sin = this.sin;
     return {x:this.origin.x + cos * dx - sin * dy, y:this.origin.y + sin * dx + cos * dy};
@@ -838,8 +872,8 @@ export class Rig {
     return visible*clamp(pin)*(local+.42*(1-side)*this.fringeMove);
   }
 
-  head(u, v, hair=true) {
-    const p = this.crown(u,v);
+  head(u, v, hair=true, includeJaw=true) {
+    const p = this.crown(u,v,includeJaw);
     if(hair)p.x += this.bangs(u,v);
     return p;
   }
@@ -901,9 +935,13 @@ export class Rig {
     // links so inner and outer edges both advance through tight bends.
     const tangent=(strand.angle(v-.17)+2*strand.angle(v)+strand.angle(v+.17))/4;
     const lean=lerp(-this.roll,.16*Math.tanh(tangent*amount*2.1),ease(v*1.55));
+    // The long front locks share the outer layer's nod impulse, but use
+    // their own sway control and keep the attachment at the temple fixed.
+    const flex=this.rearHair?.guides.at(i?-1:0)?.lift??0;
+    const curl=amount*ease(v)*flex;
     return {
-      x:root.x+x*Math.cos(lean)+side*curve+tip.x+side*11*Math.sin(v*4.6)-this.yaw*29*v+side*9*v,
-      y:root.y+644*v+tip.y*.84-x*Math.sin(lean)
+      x:root.x+x*Math.cos(lean)+side*curve+tip.x+side*11*Math.sin(v*4.6)-this.yaw*29*v+side*9*v-side*9*curl,
+      y:root.y+644*v+tip.y*.84-x*Math.sin(lean)+18*curl
     };
   }
 
@@ -926,17 +964,40 @@ export class Rig {
     };
   }
 
+  // Back-of-skull parallax is shared by the visible bob and its anchors.
+  napeRoot(u,v){
+    const depth=1-.46*(2*u-1)**2;
+    const x=(520*u-260)*(1-.035*this.yaw**2)-this.yaw*(14+27*depth);
+    const y=380*v-220-this.nod*17*depth;
+    return {x:this.origin.x+this.cos*x-this.sin*y,y:this.origin.y+this.sin*x+this.cos*y};
+  }
+
   fringePoint(x,y,point){
     // The lower bob bends inward beneath the cheek. Follow that curve
     // back to the side chains instead of inheriting the short bangs.
     const v=(y+79)/598;
-    const u=.5+x*(1+.32*ease((v-.59)/.33))/560;
-    const d=this.frontHair?.offset(u,v);
-    return d?{x:point.x+d.x,y:point.y+d.y}:point;
+    // Two tips overlap at each cheek in the artwork. Bend the lower
+    // section onto the longer outer guide without cutting a mesh seam.
+    const cheek=.5+x*(1+.32*ease((v-.59)/.33)*ease((260-Math.abs(x))/130))/560;
+    const layer=this.frontHair;
+    if(!layer)return point;
+    const inset=.088*ease((v-.48)/.24);
+    const d=layer.offset(clamp(cheek,inset,1-inset),v);
+    const under=ease((v-.80)/.19);
+    if(under){
+      // Blend displacements, not UVs. Passing through intermediate
+      // guides would squeeze the tips together on a fast turn.
+      const side=ease((x+124)/248);
+      const left=layer.sample(layer.guides[1],v);
+      const right=layer.sample(layer.guides.at(-2),v);
+      d.x=lerp(d.x,lerp(left.x,right.x,side),under);
+      d.y=lerp(d.y,lerp(left.y,right.y,side),under);
+    }
+    return {x:point.x+d.x,y:point.y+d.y};
   }
 
   rear(x,y) {
-    const p = this.crown((x - 552) / .526 + 702, (y - 466) / .526 + 925);
+    const p = this.crown((x - 552) / .526 + 702, (y - 466) / .526 + 925,false);
     const t = clamp((y-274)/1160);
     const root = 1 - ease((y-225)/630);
     // The two sides share the center of the back sheet. Let that center

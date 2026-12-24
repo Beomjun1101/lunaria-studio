@@ -289,3 +289,19 @@ test('Maltese sockets and bob meshes stay oriented through fast reversals',()=>{
     },r,(x,y)=>r.head(x,y),front);
   }
 });
+
+test('The curled lower bob stays unfolded through tracking jumps and missed frames',()=>{
+  const r=new Rig();
+  const settings={avatar:1,turn:100,damping:0,sway:100,front:100,rear:100};
+  let t=0;
+  for(let i=0;i<320;i++){
+    const dt=(i%54===0?3:1)/32;
+    t+=dt;
+    const goal={...rest,yaw:Math.sign(Math.sin(i/4)),pitch:Math.sign(Math.cos(i/5)),
+      roll:Math.cos(i/2),x:Math.sin(i/3),y:Math.cos(i/2),jaw:Math.abs(Math.sin(i/4))};
+    r.step(goal,dt,t,settings);
+    drawMaltese((name,cols,rows,project)=>{
+      if(name==='fringe')checkMesh('bob frame '+i,cols,rows,project,20);
+    },r,r.head.bind(r),true);
+  }
+});

@@ -120,7 +120,7 @@ export function bindLunaria(core){
     // the live displacement (body shift, breathing and delayed neck).
     const dx=rig.origin.x-552-33*rig.yaw-125*rig.roll;
     const dy=rig.origin.y-466-16*rig.nod;
-    function head(u,v,hair=true){
+    function head(u,v,hair=true,includeJaw=true){
       const sx=u*cols/1378,sy=v*rows/1142;
       const x=Math.min(cols-1,Math.floor(sx)),y=Math.min(rows-1,Math.floor(sy));
       const a=sx-x,b=sy-y,i=stride*y+2*x;
@@ -128,7 +128,7 @@ export function bindLunaria(core){
         return (1-b)*((1-a)*p[j]+a*p[j+2])+b*((1-a)*p[j+stride]+a*p[j+stride+2]);
       }
       const jawT=Math.max(0,Math.min(1,(v-874)/195));
-      const jaw=10*pose.jaw*jawT*jawT*(3-2*jawT);
+      const jaw=includeJaw?10*pose.jaw*jawT*jawT*(3-2*jawT):0;
       const shape=core.profile?.id==='maltese'?rig.malteseShape(u,v):null;
       const turn=shape?.x??0,lift=jaw+(shape?.y??0);
       // The square 1576 px model leaves space above the crown and

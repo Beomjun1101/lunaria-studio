@@ -235,11 +235,8 @@ export function drawMaltese(draw,rig,head,front,garment){
     // speech motion must never reach the back of the head.
     draw('nape',16,14,(u,v)=>{
       const d=rig.napeHair?.offset(u,v);
-      const depth=1-.46*(2*u-1)**2;
-      const x=(520*u-260)*(1-.035*rig.yaw**2)-rig.yaw*(14+27*depth);
-      const y=380*v-220-rig.nod*17*depth;
-      return {x:rig.origin.x+rig.cos*x-rig.sin*y+(d?.x??0),
-        y:rig.origin.y+rig.sin*x+rig.cos*y+(d?.y??0)};
+      const base=rig.napeRoot(u,v);
+      return {x:base.x+(d?.x??0),y:base.y+(d?.y??0)};
     });
     return;
   }
@@ -258,9 +255,9 @@ export function drawMaltese(draw,rig,head,front,garment){
       }));
     }
   }
-  const project=(x,y)=>{
+  const project=(x,y,includeJaw=true)=>{
     const v=925+(y-427)/.526;
-    const pt=head(702+x/.526,Math.max(0,v));
+    const pt=head(702+x/.526,Math.max(0,v),true,includeJaw);
     const dy=Math.min(0,v)*.526;
     return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
   };
@@ -305,7 +302,8 @@ export function drawMaltese(draw,rig,head,front,garment){
     const tuck=tip*(1-ease((Math.abs(x)-114)/153));
     const sideX=x*(1-.46*tuck-.059*tip);
     const sideY=y+tip*(11-24*ease((Math.abs(x)-156)/113))-12*ease((v-.92)/.08);
-    const base=project(sideX,sideY);
+    // Speech moves the jaw beneath the bob, never the cut or its shadow.
+    const base=project(sideX,sideY,false);
     const pt=rig.fringePoint(x,y,base);
     // Keep the side strands out of the eye opening during a fast reversal.
     // Only damp inward swing at the temple; the eye never chases the hair.

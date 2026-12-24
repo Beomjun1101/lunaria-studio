@@ -570,7 +570,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     if(driver){
       try{frame=driver(rig);}catch(error){if(staged)throw error;fallback();}
     }
-    const head=frame?.head??((u,v,hair)=>rig.head(u,v,hair));
+    const head=frame?.head??rig.head.bind(rig);
     // The eyes, brows, lips and tracking markers sit on the skull.
     // Only the illustrated head layer should inherit the fringe motion.
     rig.trackedHead=(u,v)=>head(u,v,false);
