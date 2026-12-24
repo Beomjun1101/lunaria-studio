@@ -235,9 +235,12 @@ export class ExpressionMixer {
     const pose={...input,joy};
     // A real wink or blink still closes completely. A broad laugh lifts
     // the lower lids, while relaxed smiles keep both irises visible.
-    const wink=ease((Math.abs(input.closedL-input.closedR)-.12)/.25);
-    const laugh=ease((joy-.56)/.22)*(1-wink);
-    const squeeze=lerp(.48*joy+.38*joy*eyes,1,laugh);
+    const wink=ease((Math.abs(input.closedL-input.closedR)-.12)/.25)*
+      (1-ease((eyes-.28)/.40));
+    // Preserve the actual asymmetric eyelid pose, including the open
+    // side, throughout the smile. Explicit laugh keys are mixed later.
+    const laugh=ease((joy-.56)/.22);
+    const squeeze=lerp(.48*joy+.38*joy*eyes,1,laugh)*(1-wink);
     for(const key of ['closedL','closedR'])pose[key]+=squeeze*(1-pose[key]);
     const room=1-.7*ease(Math.max(Math.abs(input.pitch),Math.abs(input.roll)));
     const pulse=(this.lift-this.settle)*room;

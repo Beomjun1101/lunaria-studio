@@ -37,14 +37,19 @@ function visibleJaw(raw,center,profile){
   return Math.max(model,visible);
 }
 
+// Use the same per-eye travel during fitting and playback. The two resting
+// apertures, and the range of a wink versus a full blink, can differ.
+function lidTravel(raw,key,lids){
+  const range=lids?.[key];
+  return range?clamp((raw[key]-range.open)/(range.shut-range.open)):clamp(raw[key]);
+}
+
 export function normalize(raw, center, mount='front', profile) {
   const relative = (key, factor) => clamp((raw[key]-center[key])*factor,-1,1);
   const gesture=key=>!raw.mouthCovered&&Number.isFinite(raw[key])?clamp(raw[key]):0;
   const blink=key=>{
     if(!raw.eyeMeasured)return ease((raw[key]-Math.min(.2,center[key])-.035)/.51);
-    const range=profile?.lids?.[key];
-    if(!range)return clamp(raw[key]);
-    return clamp((raw[key]-range.open)/(range.shut-range.open));
+    return lidTravel(raw,key,profile?.lids);
   };
   const {yaw,roll}=angles(raw,center,mount);
   const gain=yawGain(yaw,profile);
@@ -187,6 +192,7 @@ class Guide {
     if(!keepBaseline&&this.baseline?.length)this.baseline=[];
     this.samples=[];
     this.misses=0;
+    this.paused=false;
     this.state={step:this.state.step,progress:0,hint};
   }
   skipEyes(){
@@ -232,8 +238,24 @@ class Guide {
     const wink=step==='winkL'||step==='winkR';
     if(wink){
       const [shut,open]=step==='winkL'?['closedL','closedR']:['closedR','closedL'];
-      if(!raw.eyeMeasured||raw[shut]<.52||raw[shut]-raw[open]<.28)
-        return this.reset(raw[open]>.62?'반대쪽 눈을 조금 더 떠 주세요.':'한쪽 눈만 편하게 감아 주세요.');
+      if(!raw.eyeMeasured)return this.reset('양쪽 눈이 모두 보이도록 정면을 봐 주세요.');
+      const peak=lidTravel(raw,shut,this.lids),other=lidTravel(raw,open,this.lids);
+      const contrast=peak-other;
+      if(peak<.51 || contrast<.27 || other>.54){
+        // Brief noise can pause a correct hold. Never advance on it or
+        // retain progress across an open face, paired blink or wrong eye.
+        if(this.samples.length&&time-this.last<=300&&this.misses<2&&
+            peak>=.38&&contrast>=.17&&other<=.54){
+          this.misses++;
+          this.paused=true;
+          this.state={step,progress:this.state.progress,hint:'윙크를 잠깐 더 유지해 주세요.'};
+          return;
+        }
+        const side=step==='winkL'?'왼쪽':'오른쪽';
+        return this.reset(contrast<-.20?'반대쪽이에요. 내 '+side+' 눈만 감아 주세요.':
+          other>.54?'반대쪽 눈을 조금 더 떠 주세요.':'내 '+side+' 눈만 감고 잠시 유지해 주세요.');
+      }
+      this.misses=0;
     }
     if(step==='puff'){
       if(raw.jaw>(cheek ? .18 : .10)||raw.smile>.40||raw.tongue>.25)
@@ -307,7 +329,7 @@ class Guide {
     }else if(wink){
       const [shut,open]=step==='winkL'?['closedL','closedR']:['closedR','closedL'];
       this.winks??={};
-      this.winks[shut]={peak:sample[shut],other:sample[open]};
+      this.winks[shut]={peak:lidTravel(sample,shut,this.lids),other:lidTravel(sample,open,this.lids)};
     }else if(step==='closed'){
       this.closed=sample.jaw+.012;
       if(Number.isFinite(sample.lipGap))this.lipRest=clamp(sample.lipGap,0,.027);
@@ -370,9 +392,14 @@ function correctWink(target,profile){
   const [shut,open]=target.closedL>target.closedR?['closedL','closedR']:['closedR','closedL'];
   const wink=profile.winks[shut];
   if(!wink)return;
-  const weight=ease((target[shut]-target[open]-.26)/.32)*ease((target[shut]-.42)/.35);
-  target[open]=Math.max(0,target[open]-Math.min(.32,.86*wink.other)*weight);
-  target[shut]=lerp(target[shut],clamp(target[shut]/Math.max(.75,wink.peak)),weight);
+  // Match the measured one-sided hold, even if the user can't squeeze
+  // that eye as far as during a paired blink. Leave paired blinks alone.
+  const contrast=target[shut]-target[open];
+  const weight=ease((contrast-.14)/(Math.min(.48,wink.peak-wink.other)-.14))*
+    ease((target[shut]-.30)/(Math.min(.72,wink.peak)-.30))*
+    (1-ease((target[open]-.54)/.15));
+  target[open]=Math.max(0,target[open]-.90*wink.other*weight);
+  target[shut]=lerp(target[shut],clamp(target[shut]/wink.peak),weight);
 }
 
 // Predict over the *display* interval. Model inference can already have
@@ -594,7 +621,7 @@ export class TrackingFilter {
       this.seating=null;
     }
     const target=normalize(raw,this.center??raw,this.mount,this.profile);
-    if(raw.eyeMeasured&&!raw.eyeCovered)correctWink(target,this.profile);
+    if(fresh&&raw.eyeMeasured&&!raw.eyeCovered&&!raw.eyeMissing)correctWink(target,this.profile);
     const fitting=this.#guide?.state.step==='puff';
     const fit=fitting?this.#guide.cheekBase:this.profile?.cheeks;
     const parted=partedLips(raw,this.center??raw,this.profile);
@@ -624,6 +651,14 @@ export class TrackingFilter {
     const high=Math.max(target.closedL,target.closedR);
     const snap=raw.eyeMeasured && !raw.eyeCovered && low>.50 && high>.61 &&
       high-low<.34 && elapsed<170 && low-Math.max(this.pose.closedL,this.pose.closedR)>.28;
+    // Bridge a single weak observation only while the very same wink
+    // is still asymmetric. Playback frames cannot extend this deadline.
+    const side=target.closedL>target.closedR?'closedL':'closedR';
+    const canWink=fresh&&raw.eyeMeasured&&!raw.eyeCovered&&!raw.eyeMissing&&low<.32&&high-low>.22;
+    if(!canWink||this.winkSide!==side)this.winkUntil=-Infinity;
+    this.winkSide=side;
+    if(canWink&&high>=.76)this.winkUntil=time+clamp(this.period*1.5,80,200);
+    if(canWink&&high>=.43&&time<this.winkUntil&&this.shut[side])target[side]=1;
     for(const key of eyelids){
       const held=elapsed<360&&this.shut[key];
       this.shut[key]=!!raw.eyeMeasured&&(snap||target[key]>=(held?.54:.76));

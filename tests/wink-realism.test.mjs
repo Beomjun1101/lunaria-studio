@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Eyelids} from '../studio/eyelids.js';
 import {TrackingFilter} from '../studio/camera.js';
-import {rest} from '../studio/physics.js';
+import {rest,BlinkGate,ExpressionMixer,Rig} from '../studio/physics.js';
 
 // Camera-space lid gaps relative to each eye's own neutral aperture.
 function frame(l,r,aspect,yaw){
@@ -21,6 +21,167 @@ function frame(l,r,aspect,yaw){
   }
   return points;
 }
+
+test('A wink with strong cheek cross-talk protects the open side from the first capture',()=>{
+  for(const side of ['closedL','closedR'])for(const hz of [8,16,32]){
+    const other=side==='closedL'?'closedR':'closedL';
+    const lids=new Eyelids(),filter=new TrackingFilter();
+    let time=0;
+    function push(a,b,u,v){
+      const gap={[side]:a,[other]:b};
+      const measured=lids.measure(frame(gap.closedL,gap.closedR,16/9,.22),16/9,
+        {[side]:u,[other]:v,yaw:.22},time);
+      filter.push({...rest,...measured,eyeMeasured:true},time);
+      const live=filter.read(time);
+      time+=1000/hz;
+      return live;
+    }
+    push(1,1,.02,.02);
+    for(const [a,b,u,v] of [[.11,.60,.85,.64],[.29,.57,.73,.60],[.28,.55,.82,.56]]){
+      const p=push(a,b,u,v);
+      assert.equal(p[side],1);
+      assert.ok(p[other]<.23,`${side} at ${hz} Hz closed the open lid to ${p[other]}`);
+    }
+    const both=push(.14,.15,.87,.85);
+    assert.equal(both.closedL,1);
+    assert.equal(both.closedR,1);
+  }
+});
+
+test('A weaker asymmetric wink needs corroboration, then reaches contact even with no saved fit',()=>{
+  for(const hz of [6,16,32])for(const left of [true,false]){
+    const lids=new Eyelids(),filter=new TrackingFilter();
+    const side=left?'closedL':'closedR',other=left?'closedR':'closedL';
+    let now=0;
+    function push(a,b,u,v,covered){
+      const gap={[side]:a,[other]:b};
+      const measured=lids.measure(frame(gap.closedL,gap.closedR,4/3,-.3),4/3,
+        {[side]:u,[other]:v,yaw:-.3},now,covered);
+      filter.push({...rest,...measured,eyeMeasured:true,eyeCovered:!!covered},now);
+      const live=filter.read(now);
+      now+=1000/hz;
+      return live;
+    }
+    push(1,1,.10,.10);
+    for(const args of [[.44,.70,.49,.32],[.50,.86,.55,.28]]){
+      assert.ok(push(...args)[side]<.9);
+      for(let i=0;i<8;i++){
+        const p=push(...args);
+        if(i>=1){assert.equal(p[side],1);assert.ok(p[other]<.16);}
+      }
+      for(let i=0;i<5;i++)push(1,1,.1,.1);
+      assert.ok(push(...args)[side]<.9);
+      push(...args,[true,false]);
+      assert.ok(push(...args)[side]<.9);
+      for(let i=0;i<5;i++)push(1,1,.1,.1);
+    }
+    const partial=push(.60,.61,.27,.26);
+    assert.ok(Math.abs(partial.closedL-partial.closedR)<.04&&partial[side]<.7);
+  }
+});
+
+test('A cheeky smile cannot squeeze the other eye shut during a webcam wink',()=>{
+  for(const side of ['closedL','closedR']){
+    const other=side==='closedL'?'closedR':'closedL';
+    const gate=new BlinkGate(),mixer=new ExpressionMixer(),rig=new Rig();
+    for(let i=0;i<32;i++){
+      const p=gate.sample({...rest,[side]:1,[other]:.13,jaw:.55,smile:1},i*31.25);
+      const live=mixer.sample(mixer.react(p,1/32),'happy',1/32);
+      rig.step(live,1/32,i/32,{avatar:1});
+      assert.ok(rig.pose[other]<.17);
+      if(i>=5)assert.equal(rig.pose[side],1);
+    }
+  }
+});
+
+test('Brief asymmetric noise during a held wink does not reopen the eye or count as a new wink',()=>{
+  for(const side of ['closedL','closedR'])for(const hz of [8,16,32]){
+    const other=side==='closedL'?'closedR':'closedL';
+    const filter=new TrackingFilter();
+    let time=0;
+    const sample=(closed,open)=>{
+      filter.push({...rest,eyeMeasured:true,[side]:closed,[other]:open},time);
+      const live=filter.read(time);
+      time+=1000/hz;
+      return live;
+    };
+    sample(0,0);
+    for(let i=0;i<8;i++)assert.ok(sample(.47,.18)[side]<.5);
+    for(let i=0;i<12;i++){
+      const live=sample(i%3===2?.47:.95,.18);
+      assert.equal(live[side],1);
+      assert.ok(live[other]<.22);
+    }
+    for(let i=0;i<hz;i++)sample(.47,.18);
+    assert.ok(sample(.47,.18)[side]<.50);
+    for(let i=0;i<4;i++)sample(.01,.02);
+    assert.ok(sample(.01,.02)[side]<.05);
+  }
+});
+
+function startWinkFit(hz,open,shut){
+  const filter=new TrackingFilter();
+  filter.beginGuide(undefined,true);
+  let now=0;
+  const push=(change={})=>{
+    filter.push({...rest,eyeMeasured:true,...open,...change},now);
+    const pose=filter.read(now);
+    now+=1000/hz;
+    return pose;
+  };
+  const hold=change=>{
+    let p;
+    for(let i=0;i<Math.ceil(.75*hz)+2;i++)p=push(change);
+    return p;
+  };
+  hold({});hold({yaw:-.4});hold({yaw:.4});hold(shut);
+  assert.equal(filter.guide.step,'winkL');
+  return {filter,push,hold};
+}
+
+test('Each accepted Maltese wink reaches full closure on replay in its own calibrated range',()=>{
+  for(const hz of [8,16,32]){
+    const {filter,hold}=startWinkFit(hz,{closedL:.05,closedR:.12},{closedL:.92,closedR:.68});
+    const l={closedL:.58,closedR:.27},r={closedL:.21,closedR:.45};
+    hold(l);
+    assert.equal(filter.guide.step,'winkR');
+    hold(r);
+    assert.equal(filter.guide.step,'closed');
+    hold({});hold({puff:.9});hold({jaw:.5});hold({smile:.7});
+    assert.equal(filter.guide.step,'done');
+    for(const [side,other,p] of [['closedL','closedR',l],['closedR','closedL',r]]){
+      hold({});
+      const wink=hold(p);
+      assert.equal(wink[side],1);
+      assert.ok(wink[other]<.10);
+      const neutral=hold({});
+      assert.ok(neutral.closedL<.01&&neutral.closedR<.01);
+      const both=hold({closedL:.92,closedR:.68});
+      assert.equal(both[side],1);
+      assert.equal(both[other],1);
+    }
+  }
+});
+
+test('A brief near miss pauses wink progress but a wrong side or both closed clears it',()=>{
+  for(const hz of [8,16,32]){
+    const {filter,push,hold}=startWinkFit(hz,{}, {closedL:.98,closedR:.98});
+    const good={closedL:.60,closedR:.18},weak={closedL:.41,closedR:.20};
+    for(const invalid of [{closedR:.97},{closedL:.95,closedR:.90},{eyeCovered:true},{}]){
+      push(good);push(good);
+      const prior=filter.guide.progress;
+      assert.ok(prior>0);
+      push(weak);
+      assert.equal(filter.guide.progress,prior);
+      push(invalid);
+      assert.equal(filter.guide.progress,0);
+    }
+    hold(weak);
+    assert.equal(filter.guide.progress,0);
+    for(let i=0;i<2*hz&&filter.guide.step==='winkL';i++)push(i%4===3?weak:good);
+    assert.equal(filter.guide.step,'winkR');
+  }
+});
 
 test('A cheek lift on the open side of a wink never latches a bilateral blink',()=>{
   for(const side of ['closedL','closedR'])for(const aspect of [16/9,9/16])for(const yaw of [0,-.6,.6]){
