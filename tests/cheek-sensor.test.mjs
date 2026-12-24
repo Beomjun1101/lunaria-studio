@@ -116,7 +116,7 @@ test('Partially obscured scan rows still give the same centred width',t=>{
   assert.ok(Math.abs(sample(sensor,{shadow:true,left:.019})-base-.019)<.004);
 });
 
-test('The lower laptop mount still measures both cheeks through the tongue sensor pitch range',t=>{
+test('The lower laptop mount still measures both cheeks through the supported pitch range',t=>{
   mockCanvas(t);
   const sensor=new CheekSensor();
   for(const pitch of [-.56,.56,.60]){

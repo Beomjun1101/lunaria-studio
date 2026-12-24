@@ -80,6 +80,29 @@ test('A weaker asymmetric wink needs corroboration, then reaches contact even wi
   }
 });
 
+test('A slow laptop camera keeps the wink between actual samples and releases on reopening',()=>{
+  for(const side of ['closedL','closedR'])for(const step of [160,200,225]){
+    const other=side==='closedL'?'closedR':'closedL';
+    const filter=new TrackingFilter('lap'),delay=212;
+    const open={...rest,eyeMeasured:true};
+    const wink={...open,[side]:.92,[other]:.08};
+    filter.push(open,0,delay);
+    for(let n=1;n<=5;n++){
+      const arrival=n*step+delay;
+      filter.push(n===3?{...wink,[side]:.48}:wink,n*step,arrival);
+      for(let t=arrival;t<arrival+step;t+=1000/32){
+        const p=filter.read(t);
+        assert.ok(p[side]>.98,`${side} at ${step} ms, frame ${n} faded to ${p[side]}`);
+        assert.ok(p[other]<.13);
+      }
+    }
+    filter.push(open,6*step,6*step+delay);
+    assert.ok(filter.read(6*step+delay+40)[side]<.35);
+    filter.push(wink,7*step,7*step+delay);
+    assert.ok(filter.read(7*step+delay+425)[side]<.01);
+  }
+});
+
 test('A cheeky smile cannot squeeze the other eye shut during a webcam wink',()=>{
   for(const side of ['closedL','closedR']){
     const other=side==='closedL'?'closedR':'closedL';

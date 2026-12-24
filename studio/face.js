@@ -249,35 +249,6 @@ const shapes = [
   [.48,'ah-medium'],[.75,'smile'],[1,'ah']
 ];
 
-// A common mouth shape in local face coordinates. The upper rim stays
-// pinned while the tip rounds out, then tucks back behind the same lip.
-export function drawTongue(c,amount,x,y,scale=1){
-  if(!amount)return;
-  const t=ease(amount);
-  const w=25+5*t,h=2+32*t;
-  c.save();
-  c.translate(x,y);
-  c.scale(scale,scale);
-  c.globalAlpha*=ease(amount/.60);
-  c.lineJoin=c.lineCap='round';
-  const pink=c.createLinearGradient(0,0,0,h);
-  pink.addColorStop(0,'#cb6872');
-  pink.addColorStop(.23,'#f68f97');
-  pink.addColorStop(.74,'#ffa4a9');
-  pink.addColorStop(1,'#f7979e');
-  c.fillStyle=pink;
-  c.beginPath();c.moveTo(-w,0);
-  c.quadraticCurveTo(0,3,w,0);
-  c.bezierCurveTo(w*.88,h*.57,w*.48,h,0,h);
-  c.bezierCurveTo(-w*.48,h,-w*.88,h*.57,-w,0);
-  c.fill();c.strokeStyle='#cf7780';c.lineWidth=1.25;c.stroke();
-  c.beginPath();c.moveTo(0,1);c.quadraticCurveTo(-1,h*.2,0,h*.48);
-  c.strokeStyle='rgba(188,76,92,.23)';c.lineWidth=1.35;c.stroke();
-  c.beginPath();c.moveTo(-w-2,-.6);c.quadraticCurveTo(0,3,w+2,-.6);
-  c.strokeStyle='#994957';c.lineWidth=2.1;c.stroke();
-  c.restore();
-}
-
 export function drawMouth(ctx, parts, pose) {
   const jaw = clamp(pose.jaw);
   const round = clamp(pose.round * 1.5);
@@ -290,10 +261,9 @@ export function drawMouth(ctx, parts, pose) {
   ctx.translate(703,941 + jaw * 11);
   // Blend a continuous lower lip curve instead of inverting the texture
   // through zero height when a smile changes to a pout.
-  const lipsAlpha=1-ease((pose.tongue||0)/.84);
   const down=ease((pose.frown-.26)/.55)*ease((.21-jaw)/.16);
   if(down>0){
-    ctx.globalAlpha=down*lipsAlpha;
+    ctx.globalAlpha=down;
     ctx.beginPath();
     ctx.moveTo(-width*.42,4*down);
     ctx.quadraticCurveTo(0,-10*down,width*.42,4*down);
@@ -309,7 +279,7 @@ export function drawMouth(ctx, parts, pose) {
   const t = b > a ? ease((jaw-a)/(b-a)) : 0;
   const paint = (name, alpha) => {
     if (alpha <= 0) return;
-    ctx.globalAlpha=alpha*(1-down)*lipsAlpha;
+    ctx.globalAlpha=alpha*(1-down);
     const [center,aperture,scale]=lips[name];
     const h = aperture ? gap/aperture : name==='neutral' ? 33 : 24+112*jaw;
     const w = width*scale;
@@ -329,7 +299,6 @@ export function drawMouth(ctx, parts, pose) {
   blend(first,1-t);
   blend(last,t);
   ctx.restore();
-  drawTongue(ctx,pose.tongue,703,940,1.67);
 }
 
 // A small moving facial texture is projected onto the same mesh as the skin.

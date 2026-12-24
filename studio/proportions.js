@@ -14,7 +14,7 @@ export function proportions(settings={}){
   if(width===1&&height===1&&bodyWidth===1&&bodyHeight===1&&shoulders===1&&eye===1&&gap===1&&mouth===1)
     return null;
   // Cancel the face aspect change on the painted irises. The vertical
-  // counter-scale also keeps the mouth opening and the tongue together.
+  // counter-scale preserves the proportions of the mouth opening too.
   const unit=Math.sqrt(width*height);
   // On a narrow face take the width as the size reference. Use less
   // extra growth at the widest spacing, without a dead zone on the slider.

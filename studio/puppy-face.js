@@ -232,68 +232,26 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
   c.restore();
 }
 
-// Keep the edges nearly parallel as they pass over the lower lip. The
-// round tip, rather than the mouth corners, carries the downward motion.
-function tongueTip(c,w,root,tip,t){
-  c.save();
-  c.translate(0,root);
-  c.globalAlpha*=ease(t/.46);
-  // A short, diffused shadow at the point of contact with the chin.
-  c.save();
-  c.translate(0,tip*.94);
-  c.scale(w*1.16,tip*.32);
-  const shade=c.createRadialGradient(0,0,.14,0,0,1);
-  shade.addColorStop(0,'rgba(154,60,56,.24)');
-  shade.addColorStop(1,'rgba(154,60,56,0)');
-  c.fillStyle=shade;c.fillRect(-1,-1,2,2);
-  c.restore();
-  c.beginPath();
-  c.moveTo(-w,0);
-  c.quadraticCurveTo(0,-1.8,w,0);
-  c.bezierCurveTo(w*.90,tip*.15,w*.97,tip*.34,w*.86,tip*.54);
-  c.bezierCurveTo(w*.74,tip*.81,w*.39,tip,0,tip);
-  c.bezierCurveTo(-w*.39,tip,-w*.74,tip*.81,-w*.86,tip*.54);
-  c.bezierCurveTo(-w*.97,tip*.34,-w*.90,tip*.15,-w,0);
-  const pink=c.createLinearGradient(0,0,0,tip);
-  pink.addColorStop(0,'#983548');
-  pink.addColorStop(.22,'#e56678');
-  pink.addColorStop(.54,'#fc8493');
-  pink.addColorStop(.81,'#ffa4a5');
-  pink.addColorStop(1,'#f58c8a');
-  c.fillStyle=pink;c.fill();
-  c.strokeStyle='#b54c60';c.lineWidth=1.8;c.stroke();
-  c.clip();
-  c.beginPath();c.moveTo(-1.55,0);
-  c.quadraticCurveTo(-2.4,tip*.27,.75,tip*.61);
-  c.quadraticCurveTo(.2,tip*.26,1.7,0);
-  c.fillStyle='rgba(151,42,64,.44)';c.fill();
-  oval(c,-w*.34,tip*.68,w*.20,tip*.047,'rgba(255,239,215,.49)');
-  c.restore();
-}
-
-// Keep one lip contour throughout speech, pursing and tongue extension.
+// Keep one lip contour throughout speech and pursing.
 export function puppyMouth(c,parts,p){
-  const tongue=ease(p.tongue||0);
-  const release=ease(tongue/.78);
-  const jaw=lerp(clamp(p.jaw),.23+.10*clamp(p.jaw),release);
-  const smile=clamp(p.smile), round=ease(p.round*1.3)*(1-tongue);
-  // Puffed cheeks purse relaxed lips without cancelling speech or the tongue.
-  const purse=ease(p.puff||0)*(1-ease(jaw/.34))*(1-tongue);
+  const jaw=clamp(p.jaw);
+  const smile=clamp(p.smile), round=ease(p.round*1.3);
+  // Puffed cheeks purse relaxed lips without cancelling speech.
+  const purse=ease(p.puff||0)*(1-ease(jaw/.34));
   const grin=smile-.96*p.frown;
   const joy=clamp(p.joy||0);
   const speaking=lerp(20+smile*14+ease(jaw/.7)*(12-8*joy)-4*joy,15+7*jaw,round);
   const width=lerp(speaking,Math.min(speaking,22.5),ease((jaw-.50)/.37));
-  const w=lerp(lerp(width,13.5,purse),34,tongue);
-  // A small smile opens onto a rounded tongue instead of stretching
-  // sideways. Fade the extra height out before reaching the speech cap.
-  const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round)*(1-tongue);
+  const w=lerp(width,13.5,purse);
+  // Give small smiles extra height, fading out before the speech cap.
+  const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round);
   // Quiet syllables otherwise disappear into the outline at broadcast
   // scale. The extra opening tapers to zero at the existing rig cap.
   const low=jaw*(1-clamp(jaw/.87))**2;
-  const h=jaw*(26+42*jaw+9*round)+11*part+61*low*(1-joy)*(1-purse)*(1-release);
-  const cornerLift=5.8*smile*(1-ease(jaw/.43))*(1-purse)*(1-release);
+  const h=jaw*(26+42*jaw+9*round)+11*part+61*low*(1-joy)*(1-purse);
+  const cornerLift=5.8*smile*(1-ease(jaw/.43))*(1-purse);
   const arch=grin*(6+3*smile+cornerLift+2*jaw)*(1-.68*round)*(1-.38*part);
-  const arc=lerp(lerp(arch,.8,purse),-.7,release);
+  const arc=lerp(arch,.8,purse);
   c.save();
   c.translate(250,429+jaw*7-3*joy-2*purse);
   // Keep one lip line from rest into speech. The old flat closed-mouth
@@ -304,7 +262,7 @@ export function puppyMouth(c,parts,p){
   const topY=.25*rim+.75*upper,bottomY=.25*rim+.75*lower;
   if(grin>0&&jaw<.35){
     c.save();
-    c.globalAlpha*=.60*ease(grin/.5)*(1-ease(jaw/.35))*(1-purse)*(1-tongue);
+    c.globalAlpha*=.60*ease(grin/.5)*(1-ease(jaw/.35))*(1-purse);
     c.drawImage(parts.lip,0,parts.lip.height*.5,parts.lip.width,parts.lip.height*.5,
       -w*.79,arc*.41,w*1.58,9);
     c.restore();
@@ -343,12 +301,11 @@ export function puppyMouth(c,parts,p){
   shadow.addColorStop(1,'#fd9e96');
   c.fillStyle=shadow;c.fill();
   c.strokeStyle='#8e4041';c.lineWidth=2.85-.85*jaw;c.lineJoin='round';c.stroke();
-  // Clip while the lip path is current. The corner highlights below
-  // each start a new path and used to hide the tongue of a small smile.
+  // Clip the inner mouth before the corner highlights start a new path.
   if(jaw>.01){
     c.save();
     c.clip();
-    c.globalAlpha*=ease(jaw/.10)*(1-tongue);
+    c.globalAlpha*=ease(jaw/.10);
     oval(c,0,h*(.54-.10*part)+arc*.2,w*.85,h*(.34+.05*part),'#ffaaa0');
     oval(c,0,h*(.43-.11*part)+arc*.2,w*.44,h*.12,'#ffb9ae');
     if(round<1){
@@ -361,11 +318,6 @@ export function puppyMouth(c,parts,p){
     for(const side of [-1,1]){
       oval(c,side*w,rim,1.95,1.65,'rgba(151,65,57,'+cornerLift*.19+')');
     }
-  }
-  if(tongue){
-    const root=topY+1+2.6*release;
-    const length=Math.max(3,bottomY-root)+38*tongue;
-    tongueTip(c,w*(.58+.10*tongue),root,length,tongue);
   }
   c.restore();
 }

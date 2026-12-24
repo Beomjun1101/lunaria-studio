@@ -169,7 +169,6 @@ const camera = createCamera(decoder,(state,message)=>{
     updateJoints(null,false);
     lastFitState='';
     $('faceLibrary').hidden=$('performance').hidden=true;
-    showTongue(false);
   }
   if(!connected){
     check=null;
@@ -219,12 +218,11 @@ const prompts={
   puff:['양 볼을 빵빵하게 부풀려 주세요','입을 다물고 양쪽 볼에 공기를 넣은 채 유지하세요.'],
   open:['입을 크게 벌려 주세요','정면을 보며 “아” 하듯 입을 열어 주세요.'],
   smile:['활짝 웃어 주세요','카메라를 보며 입꼬리를 올려 주세요.'],
-  tongue:['혀를 살짝 내밀어 주세요','정면을 보며 혀끝을 아랫입술 밖으로 내밀고 잠시 유지하세요.'],
   done:['표정 보정 완료','고개를 돌리고 눈을 감아 보세요. 왼눈과 오른눈 상태를 따로 확인할 수 있어요.']
 };
 const guideSteps=['front','left','right','eyes','closed','open','smile'];
 const skipLabels={eyes:'눈 보정만 건너뛰기',winkL:'왼쪽 윙크 건너뛰기',winkR:'오른쪽 윙크 건너뛰기',
-  puff:'볼 보정만 건너뛰기',tongue:'혀 보정만 건너뛰기',done:'확인'};
+  puff:'볼 보정만 건너뛰기',done:'확인'};
 const calibrationKey=()=>'lunaria.fit.'+mount;
 let lastFitState='';
 function updateFaceLibrary(loaded,step){
@@ -252,44 +250,6 @@ $('loadFace').onclick=()=>{
   if(!camera.restoreCalibration?.(readJSON(calibrationKey())))return toast('보정값을 불러올 수 없어요. 표정을 다시 맞춰 주세요.');
   check=null;blinks.reset();continuity=new motion.HeadContinuity();showGuide();
 };
-const tonguePrompts=['','입을 가볍게 다물어 주세요.','혀를 내밀지 않고 “아” 하듯 입을 열어 주세요.','혀끝을 아랫입술 밖으로 내밀어 주세요.'];
-function showTongue(loaded,guide){
-  const panel=$('tonguePanel');
-  panel.hidden=current!=='maltese';
-  if(panel.hidden)return;
-  const enabled=$('autoTongue').checked;
-  const state=loaded&&camera.tongueState;
-  const active=!!state?.step&&guide?.step!=='tongue';
-  const fit=$('fitTongue');
-  fit.hidden=!enabled||!state||!!state.unavailable||!!(guide&&guide.step!=='done');
-  fit.disabled=!active&&tracking!=='live';
-  const label=active?'보정 취소':state?.fitted?'다시 맞추기':'메롱 맞추기';
-  if(fit.textContent!==label)fit.textContent=label;
-  const bar=$('tongueProgress');
-  bar.hidden=!active;
-  if(active&&bar.value!==state.progress)bar.value=state.progress;
-  const message=!enabled?'자동 인식을 껐어요. 표정 조합과 단축키는 계속 쓸 수 있어요.':
-    !state?'웹캠 연결과 함께 윙크와 볼, 혀를 차례로 맞춰요. 얼굴은 이 기기에서만 분석해요.':
-    state.unavailable?'이 환경에서는 혀를 분석할 수 없어요. 표정 조합이나 단축키를 사용하세요.':
-    active?state.step+' / 3 · '+(tracking!=='live'?'얼굴을 정면으로 보여 주세요.':state.hint||tonguePrompts[state.step]):
-    guide?.retryOpen?'이전 단계는 완료됐어요. 입을 벌린 모습만 다시 확인할게요.':
-    guide?.step==='tongue'?'입을 다물고 벌린 상태와 비교하고 있어요.':
-    guide?.withTongue&&guide.step!=='done'?'마지막에 혀를 내밀어 메롱 인식까지 맞춰요.':
-    state.weak?'입 주변이 잘 보이도록 카메라에 조금 더 가까이 와 주세요.':
-    state.fitted?'메롱 보정 완료 · 이번 웹캠 연결에만 적용돼요.':
-    '자동 인식 중 · 말할 때 메롱이 섞이면 이곳에서 다시 맞춰 주세요.';
-  if($('tongueHint').textContent!==message)$('tongueHint').textContent=message;
-}
-$('autoTongue').onchange=()=>{
-  const enabled=$('autoTongue').checked;
-  writeSetting('lunaria.autoTongue',String(enabled));
-  camera.setTongueEnabled?.(enabled);
-  if(camera.active)showGuide();else showTongue(false,null);
-};
-$('fitTongue').onclick=()=>{
-  camera.toggleTongueFit?.();
-  showGuide();
-};
 let guideCompletedAt=null;
 function showGuide(now=null){
   if(!camera.active)return;
@@ -304,7 +264,6 @@ function showGuide(now=null){
       guide=null;
     }
   }
-  showTongue(loaded,guide);
   updateFaceLibrary(loaded,guide?.step);
   $('faceGuide').hidden=!guide;
   $('status').hidden=!!guide;
@@ -322,7 +281,6 @@ function showGuide(now=null){
   }
   const done=step==='done';
   const [title,help]=guide.retryCheeks?['볼에 힘을 빼 주세요','두 볼의 평소 윤곽을 다시 확인해요. 입을 다물고 정면을 봐 주세요.']:
-    guide.retryOpen?['입을 살짝 벌려 주세요','혀끝을 아랫니 뒤에 둔 채로 잠시 유지하세요.']:
     guide.restoring&&!done?['정면을 보고 잠시 멈춰 주세요','현재 정면을 확인한 뒤 저장한 보정값을 적용해요.']:prompts[step];
   const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
   const count=guide.restoring?1:guide.count??guideSteps.length;
@@ -331,14 +289,11 @@ function showGuide(now=null){
     progress>0&&!hint?'인식 중 · 잠시 유지하세요':hint&&progress>0?'잠시 멈춤':'동작을 기다려요';
   set('guideCount',done?count+' / '+count:index+' / '+count+' · '+note);
   set('skipGuide',skipLabels[step]??'건너뛰기');
-  const retry=step==='tongue'&&!guide.retryOpen||step==='puff'&&!guide.retryCheeks;
-  $('retryReference').hidden=!retry;
-  if(retry)set('retryReference',step==='puff'?'평소 볼 너비 다시 맞추기':'입 벌림 다시 맞추기');
+  $('retryReference').hidden=step!=='puff'||!!guide.retryCheeks;
   const onTarget=(turning&&holding||step==='puff'&&progress>0&&!hint)&&tracking==='live'&&now-camera.lastFace<210;
   set('guideTitle',onTarget?'좋아요, 그대로 유지하세요':title);
   set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 정면에서 다시 시작해 주세요.':
-    onTarget?(step==='puff'?'양 볼의 변화가 잡혔어요. 잠깐만 유지해 주세요.':'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.'):hint||
-      (step==='open'&&guide.withTongue?'혀를 입안에 두고 “아” 하듯 입을 열어 주세요.':help));
+    onTarget?(step==='puff'?'양 볼의 변화가 잡혔어요. 잠깐만 유지해 주세요.':'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.'):hint||help);
   if($('guideProgress').value!==progress)$('guideProgress').value=progress;
 }
 $('skipGuide').onclick=()=>{if(!camera.skipEyes?.())camera.cancelGuide();showGuide();};
@@ -478,7 +433,7 @@ $('resetShape').onclick=()=>{
 const poses=[...$('expressions').querySelectorAll('button'),...$('extraPoses').querySelectorAll('button')];
 // Keep the rehearsal separate from the active expression. Only committed
 // values and currently held keys enter the mixer or the output window.
-const mixControls={closedL:$('mixLeft'),closedR:$('mixRight'),puff:$('mixPuff'),tongue:$('mixTongue')};
+const mixControls={closedL:$('mixLeft'),closedR:$('mixRight'),puff:$('mixPuff')};
 const mixPanel=$('faceMix');
 let appliedMix;
 function mixDraft(){
@@ -528,7 +483,7 @@ function useDefault(name,save=false){
   const pose=poses.some(b=>b.dataset.pose===name)?name:'happy';
   defaultPose.value=pose;
   selectPose(pose);
-  if(save){
+  if(save||(name&&name!==pose)){
     writeSetting(preference(),pose);
   }
 }
@@ -638,9 +593,6 @@ function restoreProfile(id){
   mixPanel.hidden=$('mixKeyHelp').hidden=!dog;
   if(!dog)mixPanel.open=false;
   camera.setCalibrationAvatar?.(current);
-  $('autoTongue').checked=readSetting('lunaria.autoTongue')!=='false';
-  camera.setTongueEnabled?.($('autoTongue').checked);
-  showTongue(camera.active,camera.guide);
   lastFitState='';
   vts.select(current);
   settings.avatar=profile.index;
@@ -665,7 +617,7 @@ function restoreProfile(id){
   layout({...placement,...readJSON(layoutKey)},false);
   useDefault(readSetting(preference()));
   // Warm up only the new avatar. Later expression changes still crossfade.
-  Object.assign(rig.pose,{tongue:0,puff:0},mixer.sample(rest,selected,1));
+  Object.assign(rig.pose,{puff:0},mixer.sample(rest,selected,1));
   keymap.restore(dog);
   resize();
 }
@@ -676,7 +628,6 @@ $('reset').onclick = ()=>{
   $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
   $('eyeCorrection').checked=true;blinks.reset();
   redrawFaces();
-  if(current==='maltese'){$('autoTongue').checked=true;$('autoTongue').onchange();}
   looks();keymap.reset();resize();
   greeting.reset();
   shake.reset();
@@ -867,24 +818,31 @@ function showTracking(pose,now){
   if(tracking==='reconnecting')return;
   if(!camera.active){check=null;return;}
   check??={count:0,held:0,left:0,right:0,lastUpdate:-Infinity};
-  const recent=now-camera.lastFace<200;
-  if(pose&&recent&&camera.lastFace!==check.sample){
-    check.sample=camera.lastFace;
+  // Count transitions on the camera clock. At 5 Hz many display ticks
+  // fall between closed and open. A repaint must not erase the contact.
+  const sample=camera.lastFace,age=now-sample;
+  const recent=age<320;
+  if(age>=430||sample-check.sample>=430){
+    check.left=check.right=0;
+    check.shut=false;
+  }
+  if(pose&&recent&&sample!==check.sample){
+    check.sample=sample;
     check.left=pose.yaw<-.36?check.left+1:0;
     check.right=pose.yaw>.36?check.right+1:0;
     if(check.left>=2)check.sawLeft=true;
     if(check.right>=2)check.sawRight=true;
     if(Math.min(pose.closedL,pose.closedR)>.75&&!check.shut){
       check.shut=true;
-      check.since=now;
+      check.since=sample;
     }
     if(check.shut){
       if(Math.max(pose.closedL,pose.closedR)<.30){
-        if(now-check.since<480)check.count++;
+        if(sample-check.since<480)check.count++;
         check.shut=false;
-      }else check.held=Math.max(check.held,now-check.since);
+      }else check.held=Math.max(check.held,sample-check.since);
     }
-  }else if(!recent){check.left=check.right=0;check.shut=false;}
+  }
   if(now-check.lastUpdate<160)return;
   check.lastUpdate=now;
   for(const [id,value] of [['leftCheck',check.sawLeft],['rightCheck',check.sawRight]]){
@@ -976,7 +934,7 @@ function drawFrame(now) {
   const base=trackingInput?{...(stable||rest)}:lostInput?{...rest}:demo(time);
   if(paused)Object.assign(base,rest);
   const dog=current==='maltese';
-  if(paused||!dog){delete base.puff;delete base.tongue;}
+  if(paused||!dog)delete base.puff;
   const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');
   const expression = settings.emotion/80;
   const eyes=$('eyeStatus');
@@ -984,7 +942,7 @@ function drawFrame(now) {
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
     const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR)+
-      (dog&&live.puff>.45?' · 볼 빵빵':'')+(dog&&live.tongue>.42?' · 메롱':'')+
+      (dog&&live.puff>.45?' · 볼 빵빵':'')+
       (now-lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;
   }

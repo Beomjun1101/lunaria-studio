@@ -16,8 +16,7 @@ const codes=Array.from('ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890',c=>(c>='A'?'Key':'
 const mixes=new Map([
   ['mixLeft',['closedL','왼눈 윙크']],
   ['mixRight',['closedR','오른눈 윙크']],
-  ['mixPuff',['puff','볼 빵빵']],
-  ['mixTongue',['tongue','혀 내밀기']]
+  ['mixPuff',['puff','볼 빵빵']]
 ]);
 export function mixIds(){return [...mixes.keys()];}
 const motion=pose=>pose==='laugh'||pose==='wave'||pose==='shake'||mixes.has(pose);
@@ -34,6 +33,11 @@ export function savedBindings(saved){
   // Retire the old fourth V slot, but retain explicit four-key maps.
   if(Array.isArray(saved)&&[3,4].includes(saved.length)&&saved.every(k=>typeof k==='string')){
     return defaults.map((b,i)=>({...b,code:saved[i]}));
+  }
+  // Discard only discontinued bindings. Keep the other keys and hold modes.
+  if(Array.isArray(saved)){
+    const active=saved.filter(b=>b?.pose!=='tongue'&&b?.pose!=='mixTongue');
+    if(active.length!==saved.length)return active;
   }
   return saved??defaults;
 }

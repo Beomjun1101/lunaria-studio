@@ -9,6 +9,63 @@ const open={...rest,jaw:.35};
 const near=(actual,expected,tolerance=.001)=>assert.ok(
   Math.abs(actual-expected)<tolerance,`${actual} differs from ${expected}`);
 
+test('A slow camera holds a vowel across a dropped 5 Hz capture and uneven worker replies',()=>{
+  for(const series of [
+    [[200,212],[400,212],[800,212],[1000,212]],
+    [[170,190],[380,212],[650,330],[970,285],[1240,260],[1490,275]]
+  ]){
+    const f=new TrackingFilter();
+    f.push(rest,0,170);
+    let last;
+    for(const [time,lag] of series){
+      const arrival=time+lag;
+      if(last!==undefined){
+        for(let t=last;t<arrival;t+=interval)near(f.read(t).jaw,.7267);
+        near(f.read(arrival-.01).jaw,.7267);
+      }
+      f.push({...open,lipGap:.095},time,arrival);
+      near(f.read(arrival).jaw,.7267);
+      last=arrival;
+    }
+    f.push({...rest,lipGap:.006},last+10,last+222);
+    assert.equal(f.read(last+222).jaw,0);
+  }
+});
+
+test('A sustained lip gap rejects jaw score chatter and one missing contour, not a measured closure',()=>{
+  const f=new TrackingFilter();
+  f.push({...rest,lipGap:.006},0,170);
+  let time=0;
+  const sample=pose=>{
+    time+=200;
+    f.push({...rest,...pose},time,time+212);
+    return f.read(time+212).jaw;
+  };
+  const readings=[];
+  for(let i=0;i<20;i++){
+    const jaw=sample({jaw:i%2?.35:.21,lipGap:i%2?.095:.093});
+    if(i>=10)readings.push(jaw);
+  }
+  assert.ok(Math.max(...readings)-Math.min(...readings)<.03);
+  assert.ok(Math.min(...readings)>.55);
+  near(sample({}),readings.at(-1));
+  assert.equal(sample({lipGap:.006}),0);
+  assert.ok(sample({jaw:.5,lipGap:.19})>.95);
+  assert.equal(sample({lipGap:.006}),0);
+});
+
+test('The slow vowel hold expires without fresh observations and cannot extend a blink',()=>{
+  const f=new TrackingFilter();
+  f.push(rest,0,212);
+  f.push({...open,eyeMeasured:true,closedL:1,closedR:1},200,412);
+  f.push(open,400,612);
+  f.push({occluded:true},600,812);
+  near(f.read(1011).jaw,.7267);
+  assert.equal(f.read(1011).closedL,0);
+  assert.ok(f.read(1054).jaw<.01);
+  assert.equal(f.read(1056),null);
+});
+
 test('Held vowels survive one missed inference or occluded face at 8–32 Hz with delayed replies',()=>{
   for(const hz of rates)for(const missing of [true,false])for(const delay of [0,95,125]){
     const f=new TrackingFilter(),period=1000/hz;

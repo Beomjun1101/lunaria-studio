@@ -69,10 +69,6 @@ export function express(pose, style) {
       // A resting smile leaves speech, gaze and both eyelids under camera control.
       return {...pose, smile:.72+.28*pose.smile, frown:0,
         browR:.12+.88*pose.browR, browL:.12+.88*pose.browL};
-    case 'tongue':
-      return {...pose,tongue:1,jaw:.12,round:0,smile:.45,frown:0,wide:0,
-        closedL:.22+.78*pose.closedL,closedR:.22+.78*pose.closedR,
-        browL:.06+.45*pose.browL,browR:.1+.45*pose.browR};
     case 'wink':
       return {...pose, closedL:1, smile:.88, roll:pose.roll * .62 - .5, browR:.48, frown:0};
     case 'shy':
@@ -128,7 +124,7 @@ class Fade {
   }
 }
 
-const details=['closedL','closedR','puff','tongue'];
+const details=['closedL','closedR','puff'];
 const strength=x=>Number.isFinite(x)?clamp(x):0;
 
 // These controls add to a live expression without inheriting a whole
@@ -138,18 +134,12 @@ function combineFace(result,amount){
     result[k]=lerp(result[k],1,amount[k]);
   }
   const puff=Math.max(strength(result.puff),amount.puff);
-  const tongue=Math.max(strength(result.tongue),amount.tongue);
   if(puff){
     result.puff=puff;
     // Seal a relaxed mouth, but retain intentional open vowels.
-    const seal=puff*(1-tongue)*(1-ease((result.jaw-.14)/.31));
+    const seal=puff*(1-ease((result.jaw-.14)/.31));
     result.jaw*=1-seal;
     result.round=lerp(result.round,.35,seal);
-  }
-  if(tongue){
-    result.tongue=tongue;
-    result.jaw=lerp(result.jaw,.12,tongue);
-    result.round*=1-tongue;
   }
   return result;
 }
@@ -160,7 +150,6 @@ export class ExpressionMixer {
   layers=['happy','surprise','wink','shy','sleepy','pout','curious','flustered','sad'].map(style=>({
     style,fade:new Fade(.46),brow:new Fade(.46),lip:new Fade(.46)
   }));
-  tongueFade=new Fade(.30);
   accents=Object.fromEntries(details.map(k=>[k,{x:0,v:0}]));
   preview(selected,amounts){
     const levels=Object.fromEntries(details.map(k=>[k,strength(amounts?.[k])]));
@@ -172,7 +161,7 @@ export class ExpressionMixer {
     for(const k of details){
       const state=this.accents[k],value=strength(target?.[k]);
       // Critically damped. Keep velocity when a key is released mid-fade.
-      const rate=k.startsWith('closed')?29:k==='puff'?17:21;
+      const rate=k.startsWith('closed')?29:17;
       const decay=Math.exp(-rate*dt),error=state.x-value;
       const tangent=state.v+rate*error;
       state.x=clamp(value+(error+tangent*dt)*decay);
@@ -208,7 +197,10 @@ export class ExpressionMixer {
         round:lerp(round,pose.round,visual*(1-.38*ease(jaw/.28)))
       };
     }
-    return {...pose,jaw:lerp(pose.jaw,this.lastMouth.jaw,weight),
+    // A fading microphone may still carry the previous closed vowel.
+    // Keep the current camera opening as the floor throughout that fade.
+    const jaw=tracked?Math.max(pose.jaw,this.lastMouth.jaw):this.lastMouth.jaw;
+    return {...pose,jaw:lerp(pose.jaw,jaw,weight),
       round:lerp(pose.round,this.lastMouth.round,weight)};
   }
 
@@ -260,7 +252,6 @@ export class ExpressionMixer {
     const browTime=shortcut?seconds*.46/.54:seconds;
     const lipTime=shortcut?seconds*.46/.58:seconds;
     const presetTime=shortcut?seconds*.46/.62:seconds;
-    const tongueTime=shortcut?seconds*.30/.52:seconds;
     const result={...pose};
     let blush=0;
     for(const layer of this.layers){
@@ -290,19 +281,9 @@ export class ExpressionMixer {
       result.browR=lerp(result.browR,.27,wave*.6);
     }
 
-    // Part the lips first and keep the tongue attached to the top lip.
-    // Fade the entire mouth as a unit so live vowels never show through.
     const levels=this.accentLevels(accents,seconds);
-    if(levels.puff||levels.tongue||levels.closedL||levels.closedR||result.puff||result.tongue)
+    if(levels.puff||levels.closedL||levels.closedR||result.puff)
       combineFace(result,levels);
-    const tongue=this.tongueFade.sample(selected==='tongue',tongueTime);
-    if(tongue){
-      const styled=express(result,'tongue');
-      for(const key of channels)if(styled[key]!==result[key]){
-        result[key]=lerp(result[key],styled[key],tongue);
-      }
-      result.tongue=Math.max(result.tongue||0,tongue);
-    }
     // Give even a tap time to read as a smile. Eyes reopen first, the
     // cheeks and lip corners relax next, and the shoulders settle last.
     const pressed=action==='laugh';
@@ -328,7 +309,6 @@ export class ExpressionMixer {
     const phase=2*Math.PI*1.55*t+.26*Math.sin(4*t);
     const bounce=.5+.5*Math.sin(phase-.69)*Math.exp(-.56*Math.max(0,t-1));
     const blend=(key,value,w)=>{result[key]=w===1?value:lerp(result[key]??0,value,w);};
-    if(result.tongue)result.tongue*=1-smile;
     if(result.puff)result.puff*=1-smile;
     blend('joy',1,smile);
     blend('smile',1,smile);
@@ -735,7 +715,6 @@ export class Rig {
     const previous=pose.blush||0;
     pose.blush=lerp(previous,heat,1-Math.exp(-dt*(heat>previous?4:1.95)));
     pose.joy=lerp(pose.joy??0,clamp(goal.joy||0),1-Math.exp(-dt*24));
-    pose.tongue=lerp(pose.tongue??0,strength(goal.tongue),1-Math.exp(-dt*30));
     const puff=pose.puff??0;
     pose.puff=lerp(puff,strength(goal.puff),1-Math.exp(-dt*(goal.puff>puff?23:16)));
     const turn = settings.turn / 70;

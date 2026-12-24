@@ -12,18 +12,41 @@ function memory(entries=[]){
 }
 function sample(storage=memory(),voice={mode:'vcclient',pitch:3,robot:false}){
   return capturePreset('말티즈 방송', {
-    avatar:'maltese',pose:'tongue',mount:'lap',scene:'alpha',attention:true,closeup:false,
+    avatar:'maltese',pose:'shy',mount:'lap',scene:'alpha',attention:true,closeup:false,
     voice,deviceId:'never-copy',nodes:{x:123},
     profile:{
       defaultPose:'happy',layout:{placeX:.911,placeY:.98,placeSize:1.25},
       motion:{emotion:86,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
         earrings:75,hairpin:65,damping:48,breath:60,reach:70,lipDelay:120,wardrobe:2,
         accessory:2,wideArms:true,eco:0,eyeCorrection:1},
-      shortcuts:[{code:'KeyG',pose:'tongue',hold:true},{code:'Digit1',pose:'wink',hold:false}],
+      shortcuts:[{code:'KeyG',pose:'shy',hold:true},{code:'Digit1',pose:'wink',hold:false}],
       joints:{'0eye':{x:10.5,y:0},'1elbow':{x:-73,y:104}}
     }
   },storage);
 }
+
+test('Older v1 imports lose retired controls without resetting unrelated keys or expressions',async()=>{
+  const p=sample();
+  p.pose='tongue';
+  p.profiles.lunaria.defaultPose='tongue';
+  p.profiles.lunaria.shortcuts[1].pose='tongue';
+  p.profiles.maltese.shortcuts.push({code:'KeyA',pose:'mixTongue',hold:true});
+  p.mix={closedL:.4,closedR:0,puff:.7,tongue:1};
+  const migrated=decodePreset(JSON.stringify(p));
+  assert.equal(migrated.pose,'happy');
+  assert.equal(migrated.profiles.lunaria.defaultPose,'happy');
+  assert.deepEqual(migrated.profiles.lunaria.shortcuts.map(b=>b.code),['KeyZ','KeyC']);
+  assert.deepEqual(migrated.profiles.maltese.shortcuts,sample().profiles.maltese.shortcuts);
+  assert.deepEqual(migrated.mix,{closedL:.4,closedR:0,puff:.7});
+  const storage=memory();
+  await restorePreset(storage,migrated,applied=>assert.deepEqual(applied,migrated));
+  assert.doesNotMatch(JSON.stringify([...storage.data]),/tongue/i);
+  p.mix.tongue=-1;
+  assert.throws(()=>decodePreset(JSON.stringify(p)));
+  p.mix.tongue=1;
+  p.profiles.maltese.shortcuts.at(-1).code='Escape';
+  assert.throws(()=>decodePreset(JSON.stringify(p)));
+});
 
 test('Head shake bindings travel per avatar without becoming a default expression',()=>{
   const p=sample();
@@ -48,7 +71,7 @@ test('Portable snapshot transfers both avatars, manual joints, expressions, keym
   assert.equal(preset.profiles.lunaria.defaultPose,'wink');
   assert.equal(preset.profiles.lunaria.joints['0shoulder'].x,31);
   assert.deepEqual(preset.profiles.lunaria.shortcuts.map(b=>b.code),['KeyG','KeyH','KeyJ']);
-  assert.equal(preset.pose,'tongue');
+  assert.equal(preset.pose,'shy');
   assert.equal(preset.voice.mode,'vcclient');
   const target=memory([['unrelated','unchanged'],['lunaria.presets.v1','[]']]);
   await restorePreset(target,preset,async data=>{
@@ -71,8 +94,8 @@ test('Portable ratios and committed face levels are scoped, bounded and backward
   assert.equal(p.profiles.lunaria.motion.faceWidth,91);
   assert.equal(p.profiles.lunaria.motion.eyeGap,100);
   assert.equal(p.profiles.maltese.motion.headSize,undefined);
-  p.profiles.maltese.shortcuts.push({code:'KeyA',pose:'mixTongue',hold:true});
-  p.mix={closedL:.7,closedR:0,puff:1,tongue:0};
+  p.profiles.maltese.shortcuts.push({code:'KeyA',pose:'mixPuff',hold:true});
+  p.mix={closedL:.7,closedR:0,puff:1};
   const encoded=JSON.stringify(p);
   assert.deepEqual(decodePreset(encoded),p);
   for(const change of [

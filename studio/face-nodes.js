@@ -154,20 +154,19 @@ function cheekLift(state,pose,score,points,aspect,time,dt){
 export class MouthGestures {
   last=-Infinity;
   puff=0;
-  tongue=0;
   sample(pose,scores,time,points,aspect){
     const elapsed=time-this.last;
     this.last=time;
     if(elapsed>1500||elapsed<0)this.floor=undefined;
     if(elapsed>240||elapsed<0||pose.mouthCovered){
-      this.puff=this.tongue=0;
-      this.pendingPuff=this.pendingTongue=false;
+      this.puff=0;
+      this.pendingPuff=false;
       this.liftSince=undefined;
       // Clear an active gesture on a dropped frame, but keep the learned
       // resting width through a short inference stall on a loaded webcam.
       if(elapsed>480||elapsed<0)this.neutral=undefined;
     }
-    if(pose.mouthCovered)return {puff:0,tongue:0};
+    if(pose.mouthCovered)return {puff:0};
     const dt=Math.min(125,Math.max(0,elapsed));
     const hasPuff=Number.isFinite(scores.cheekPuff);
     const score=hasPuff?clamp(scores.cheekPuff):0;
@@ -189,10 +188,6 @@ export class MouthGestures {
     else this.liftSince=undefined;
     const sustained=time-this.liftSince>=80?lift:0;
     const puff=Math.max(clamp((score-threshold)/(.62-threshold))*(1-speech),sustained);
-    // The bundled model has no tongueOut category. A microphone, open
-    // mouth and lip shape cannot establish that the tongue is showing.
-    const hasTongue=Number.isFinite(scores.tongueOut);
-    const tongue=hasTongue?clamp((scores.tongueOut-.20)/.60):0;
     const follow=(value,target,confirmed)=>{
       if(!confirmed&&!value)return 0;
       const tau=target>value?64:54;
@@ -200,9 +195,7 @@ export class MouthGestures {
       return next<.01?0:next;
     };
     this.puff=hasPuff?follow(this.puff,puff,this.pendingPuff):0;
-    this.tongue=hasTongue?follow(this.tongue,tongue,this.pendingTongue):0;
     this.pendingPuff=puff>.04||lift>.04;
-    this.pendingTongue=tongue>.04;
-    return {puff:this.puff,tongue:this.tongue};
+    return {puff:this.puff};
   }
 }

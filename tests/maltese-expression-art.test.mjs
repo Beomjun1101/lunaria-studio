@@ -64,7 +64,7 @@ test('Winks curl the closed lash without changing the other eye or binocular bli
     const wink=trace({[key]:1}),blink=trace({closedL:1,closedR:1});
     assert.ok(wink[1]<blink[1]-18);
     assert.deepEqual(trace({[key]:1},1-i),trace({},1-i));
-    assert.deepEqual(trace({[key]:1,puff:1,tongue:1}),wink);
+    assert.deepEqual(trace({[key]:1,puff:1,jaw:.72}),wink);
   }
 });
 
@@ -127,7 +127,7 @@ test('Quiet syllables clear the outline without raising the maximum illustrated 
   }
 });
 
-test('The lip line persists while a puff purses the lips and a tongue rolls over them',()=>{
+test('The lip line persists while a puff purses the lips and releases into speech',()=>{
   const measure=pose=>{
     const strokes=[],alphaStack=[];
     let x;
@@ -141,53 +141,43 @@ test('The lip line persists while a puff purses the lips and a tongue rolls over
     return strokes;
   };
   assert.ok(measure({puff:1})[0].width<measure({})[0].width*.55);
-  for(const puff of [0,1]){
+  for(const jaw of [.12,.55]){
+    const baseline=measure({jaw})[0].width;
     let last;
     for(let n=0;n<=64;n++){
-      const strokes=measure({puff,tongue:n/64,jaw:.12,closedR:1});
+      const strokes=measure({puff:n/64,jaw,closedR:1});
       const {width,alpha}=strokes[0];
       assert.equal(alpha,1);
       if(last)assert.ok(Math.abs(last-width)<1);
-      if(n===64)assert.ok(strokes.some(s=>s.width>22&&s.width<width));
+      if(jaw>.34)assert.equal(width,baseline);
       last=width;
     }
   }
 });
 
-test('An extended tongue clears the lower lip and keeps both corners and the chin visible',()=>{
+test('The mouth stays clear of the chin and the inner colour stays clipped at maximum lip size',()=>{
   const shape=proportions({mouthSize:1.2,faceWidth:1.1,faceHeight:.9});
-  function trace(pose){
-    const strokes=[],stack=[];
-    let y=0,clipped=false,path;
-    const ctx=paint({
-      save(){stack.push([y,clipped]);},
-      restore(){[y,clipped]=stack.pop();},
-      translate(_,dy){y+=dy;},
-      clip(){clipped=true;},
-      moveTo(x,dy){path={radius:Math.abs(x),top:y+dy,bottom:y+dy};},
-      bezierCurveTo(_a,b,_c,d,_e,f){path.bottom=Math.max(path.bottom,y+b,y+d,y+f);},
-      stroke(){strokes.push({...path,clipped});}
-    });
-    puppyMouth(ctx,{lip:{width:100,height:20}},{...rest,...pose});
-    assert.equal(stack.length,0);
-    return strokes;
-  }
-  assert.equal(trace({smile:1}).length,1);
-  for(const smile of [0,.72,1])for(const jaw of [.12,.55,1]){
+  for(const smile of [0,.72,1])for(const round of [0,.55,1]){
     let last;
-    for(let i=1;i<=64;i++){
-      const [lip,tip]=trace({tongue:i/64,jaw,smile,round:.55});
-      assert.equal(tip.clipped,false);
-      // Keep the stroke clear of the chin anchor at y=509, even if
-      // a raw test pose opens wider than the rig's .87 speech limit.
-      assert.ok(429+(tip.bottom-429)*shape.mouthY+4<509);
-      if(last)assert.ok(Math.abs(tip.bottom-last)<2.5);
-      if(i===64){
-        assert.ok(tip.bottom-lip.bottom>30);
-        assert.ok(tip.radius<lip.radius*.75);
-        assert.ok(tip.bottom-tip.top>tip.radius*1.6);
-      }
-      last=tip.bottom;
+    for(let i=0;i<=64;i++){
+      const stack=[],jaw=.87*i/64;
+      let y=0,clipped=false,rim,bottom,inner=0;
+      const ctx=paint({
+        save(){stack.push([y,clipped]);},
+        restore(){[y,clipped]=stack.pop();},
+        translate(_,dy){y+=dy;},
+        clip(){clipped=true;},
+        moveTo(_,dy){rim=dy;},
+        bezierCurveTo(_a,b,_c,d){bottom=y+.25*rim+.375*(b+d);},
+        stroke(){assert.equal(clipped,false);},
+        ellipse(){if(clipped)inner++;}
+      });
+      puppyMouth(ctx,{lip:{width:100,height:20}},{...rest,jaw,smile,round});
+      assert.equal(stack.length,0);
+      assert.ok(429+(bottom-429)*shape.mouthY+4<509);
+      if(jaw>.01)assert.ok(inner>=2);
+      if(last)assert.ok(Math.abs(bottom-last)<2.5);
+      last=bottom;
     }
   }
 });

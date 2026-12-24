@@ -3,7 +3,6 @@ import {HandTracker} from './hand-tracker.js';
 import {Eyelids} from './eyelids.js';
 import {faceAxes,mouthShape,MouthGestures} from './face-nodes.js';
 import {collectFaceNodes} from './node-view.js';
-import {TongueSensor} from './tongue-sensor.js';
 import {CheekSensor} from './cheek-sensor.js';
 
 const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
@@ -201,9 +200,6 @@ export class Detector {
   tracker = new HandTracker();
   eyelids = new Eyelids();
   mouthGestures = new MouthGestures();
-  setTongueEnabled(enabled){
-    this.tongueSensor=enabled?new TongueSensor():null;
-  }
   setCheekEnabled(enabled){
     if(enabled){this.cheekSensor??=new CheekSensor();return;}
     this.cheekSensor?.dispose();
@@ -317,14 +313,14 @@ export class Detector {
     });
   }
   scanPlan(time){
-    // At 6–9 Hz the usual 95/106 ms budgets run all three networks on
+    // At 5–9 Hz the usual 95/106 ms budgets run all three networks on
     // every frame. Stagger idle probes only after four empty hand scans.
     // A visible wrist or active hand always keeps the full scan cadence.
     const gap=time-this.lastScan;
-    const sparse=this.loaded!==false&&gap>=80&&gap<180;
+    const sparse=this.loaded!==false&&gap>=80&&gap<240;
     const idle=this.emptyHands>=4&&!this.visibleWrist(time);
     const skipPalm=idle&&(sparse?this.lastPalm===this.lastScan:time-this.lastPalm<(this.loaded?106:74));
-    const bodyInterval=idle&&sparse&&!skipPalm?180:this.loaded?95:this.poseModel?48:50;
+    const bodyInterval=idle&&sparse&&!skipPalm?Math.max(180,gap+1):this.loaded?95:this.poseModel?48:50;
     return {skipPalm,bodyInterval};
   }
   scanHands(frame,time){
@@ -483,11 +479,6 @@ export class Detector {
       const cheeks=this.cheekSensor.samplePair(frame,points,pose);
       if(cheeks)pose.cheekSignal=cheeks;
     }
-    if(this.tongueSensor){
-      const signal=this.tongueSensor.sample(frame,points,pose);
-      if(Number.isFinite(signal))pose.tongueSignal=signal;
-      if(this.tongueSensor.unavailable)pose.tongueUnavailable=true;
-    }
     for(const [i,key] of ['closedL','closedR'].entries()){
       const brow=i?'browR':'browL';
       if(eyes[i])this[key]={value:blink[key],brow:pose[brow],time:timestamp};
@@ -513,7 +504,6 @@ export class Detector {
   }
 
   release() {
-    this.setTongueEnabled(false);
     this.setCheekEnabled(false);
     this.faceModel.close();
     this.handModel.close();

@@ -213,28 +213,26 @@ test('Head shake button and assigned key layer one motion over the live face and
 test('Maltese webcam runs the expression guide inline and closes it without stopping the webcam',async()=>{
   const {state,ui,tick}=await studio([],new Map([['lunaria.avatar','maltese']]));
   ui.webcam.onclick();
-  const sequence=['front','left','right','eyes','winkL','winkR','closed','puff','open','smile','tongue'];
+  const sequence=['front','left','right','eyes','winkL','winkR','closed','puff','open','smile'];
   for(const [i,step] of sequence.entries()){
-    state.guide={step,withTongue:true,progress:0,index:i+1,count:sequence.length};
+    state.guide={step,progress:0,index:i+1,count:sequence.length};
     for(let j=0;j<50;j++)tick();
     assert.equal(ui.faceGuide.hidden,false);
     assert.equal(ui.guideProgress.value,0);
-    assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 11'));
+    assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 10'));
     assert.ok(ui.guideTitle.textContent.length>4);
-    assert.equal(ui.fitTongue.hidden,true);
-    assert.equal(ui.tongueProgress.hidden,true);
-    assert.equal(ui.retryReference.hidden,!['puff','tongue'].includes(step));
-    if(step==='puff'||step==='tongue'){
-      state.guide[step==='puff'?'retryCheeks':'retryOpen']=true;
+    assert.equal(ui.retryReference.hidden,step!=='puff');
+    if(step==='puff'){
+      state.guide.retryCheeks=true;
       tick();
       assert.equal(ui.retryReference.hidden,true);
-      assert.equal(ui.guideTitle.textContent,step==='puff'?'볼에 힘을 빼 주세요':'입을 살짝 벌려 주세요');
-      assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 11'));
+      assert.equal(ui.guideTitle.textContent,'볼에 힘을 빼 주세요');
+      assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 10'));
     }
   }
-  state.guide={step:'done',progress:1,count:11,index:11,withTongue:true};
+  state.guide={step:'done',progress:1,count:10,index:10};
   tick();
-  assert.equal(ui.guideCount.textContent,'11 / 11');
+  assert.equal(ui.guideCount.textContent,'10 / 10');
   for(let j=0;j<65;j++)tick();
   assert.equal(ui.faceGuide.hidden,true);
   assert.equal(ui.restartGuide.hidden,false);
@@ -603,51 +601,51 @@ test('Maltese rehearsal is private until apply, and simultaneous keys release in
   ui.mixClear.onclick();
   assert.equal(advance().closedL,0);
   assert.ok(!state.packet.goal.puff);
-  for(const [i,name] of ['mixRight','mixTongue','mixPuff'].entries()){
+  for(const [i,name] of ['mixRight','mixPuff'].entries()){
     ui.addShortcut.onclick();edit(ui,3+i,1,name);
     assert.equal(field(ui,3+i,2).disabled,true);
   }
-  const codes=[3,4,5].map(i=>field(ui,i).value);
+  const codes=[3,4].map(i=>field(ui,i).value);
   for(const code of codes)key('keydown',code);
   assert.equal(advance().closedR,1);
   assert.equal(state.packet.goal.closedL,0);
-  assert.equal(state.packet.goal.tongue,1);
   assert.equal(state.packet.goal.puff,1);
-  assert.doesNotMatch(JSON.stringify(state.packet),/mixRight|mixPuff|mixTongue|tongueSignal/);
+  assert.doesNotMatch(JSON.stringify(state.packet),/mixRight|mixPuff|tongue/i);
   key('keyup',codes[1]);
-  assert.ok(!advance().tongue);
+  assert.ok(!advance().puff);
   assert.equal(state.packet.goal.closedR,1);
-  assert.equal(state.packet.goal.puff,1);
-  key('keyup',codes[0]);key('keyup',codes[2]);
+  key('keyup',codes[0]);
   assert.equal(advance().closedR,0);
   assert.ok(!state.packet.goal.puff);
   ui.avatarPicker.value='lunaria';
   await ui.avatarPicker.onchange();
   assert.equal(ui.faceMix.hidden,true);
-  assert.equal(ui.tonguePanel.hidden,true);
   assert.ok(!field(ui,0,1).children.some(o=>o.value==='mixPuff'));
 });
 
-test('V is unbound, the tongue is a selectable pose, and X returns to a smile',async()=>{
-  const {ui,tick,state,key}=await studio();
+test('Retired defaults and key assignments fall back to smile without reassigning a key',async()=>{
+  const retained={code:'KeyX',pose:'happy',hold:false};
+  const storage=new Map([['lunaria.avatar','maltese'],['lunaria.defaultPose.v2.maltese','tongue'],
+    ['lunaria.keys.maltese',JSON.stringify([{code:'KeyV',pose:'tongue',hold:false},retained,
+      {code:'KeyB',pose:'mixTongue',hold:true}])]]);
+  const {ui,tick,state,key}=await studio([],storage);
   const advance=()=>{for(let i=0;i<24;i++)tick();};
-  assert.ok(!ui.tongueKey&&!ui.tongueCap);
-  assert.doesNotMatch(html,/data-pose="tongue"[^>]*aria-keyshortcuts/);
-  key('keydown','KeyV');
-  advance();
-  assert.ok(!state.packet.goal.tongue);
-  key('keyup','KeyV');
-  ui.extraPoses.querySelectorAll()[0].onclick();
-  advance();
-  assert.equal(state.packet.goal.tongue,1);
+  assert.doesNotMatch(html,/메롱|tongue/i);
+  assert.doesNotMatch(JSON.stringify(field(ui,0,1).children.map(o=>o.value)),/tongue/i);
+  assert.equal(storage.get('lunaria.defaultPose.v2.maltese'),'happy');
+  assert.deepEqual(JSON.parse(storage.get('lunaria.keys.maltese')),[retained]);
   assert.equal(ui.defaultPose.value,'happy');
+  ui.extraPoses.querySelectorAll()[0].onclick();
+  key('keydown','KeyV');key('keyup','KeyV');
+  advance();
+  assert.equal(ui.shortcuts.dataset.active,'shy');
   key('keydown','KeyX');key('keyup','KeyX');
   advance();
-  assert.ok(!state.packet.goal.tongue);
+  assert.ok(!('tongue' in state.packet.goal));
   assert.equal(ui.shortcuts.dataset.active,'happy');
 });
 
-test('Both avatars keep their first three bindings and can save the tongue as their default',async()=>{
+test('Both avatars keep their first three bindings and can choose separate defaults',async()=>{
   const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])],
     ['lunaria.keys.maltese',JSON.stringify(['KeyG','KeyH','KeyJ','KeyB'])]]);
   const {ui}=await studio([],store);
@@ -656,11 +654,11 @@ test('Both avatars keep their first three bindings and can save the tongue as th
   await ui.avatarPicker.onchange();
   assert.deepEqual(JSON.parse(store.get('lunaria.keys.maltese')).map(b=>b.code),['KeyG','KeyH','KeyJ']);
   assert.deepEqual(JSON.parse(store.get('lunaria.keys')).map(b=>b.code),['KeyV','KeyX','KeyC']);
-  ui.defaultPose.value='tongue';ui.defaultPose.onchange();
+  ui.defaultPose.value='shy';ui.defaultPose.onchange();
   const again=await studio([],store);
   for(let i=0;i<24;i++)again.tick();
-  assert.equal(again.ui.defaultPose.value,'tongue');
-  assert.equal(again.state.packet.goal.tongue,1);
+  assert.equal(again.ui.defaultPose.value,'shy');
+  assert.equal(again.state.packet.goal.blush,1);
   assert.equal(field(again.ui,0).value,'KeyG');
   assert.equal(field(again.ui,1).value,'KeyH');
   assert.equal(field(again.ui,2).value,'KeyJ');
@@ -673,7 +671,7 @@ test('Both avatars keep their first three bindings and can save the tongue as th
 test('Each slot can select any expression without changing the launch default or sending keyboard data',async()=>{
   const {ui,key,state,tick}=await studio();
   const options=[...ui.expressions.querySelectorAll(),...ui.extraPoses.querySelectorAll()];
-  assert.equal(options.length,11);
+  assert.equal(options.length,10);
   for(const [i,code] of ['KeyZ','KeyX','KeyC'].entries()){
     const offered=field(ui,i,1).children.map(o=>o.value);
     for(const b of options){
@@ -697,20 +695,20 @@ test('An extra shortcut persists, works while held, and deleting it restores the
   const {ui}=await studio([],store);
   ui.addShortcut.onclick();
   edit(ui,3,0,'Digit2');
-  edit(ui,3,1,'tongue');
+  edit(ui,3,1,'shy');
   edit(ui,3,2,'hold');
   const again=await studio([],store);
   const advance=()=>{for(let i=0;i<26;i++)again.tick();};
   assert.equal(field(again.ui,3).value,'Digit2');
   again.key('keydown','Digit2');
   advance();
-  assert.equal(again.state.packet.goal.tongue,1);
+  assert.equal(again.state.packet.goal.blush,1);
   assert.equal(again.happy['aria-pressed'],true);
   again.key('keyup','Digit2');advance();
-  assert.ok(!again.state.packet.goal.tongue);
+  assert.ok(!again.state.packet.goal.blush);
   again.key('keydown','Digit2');advance();
   field(again.ui,3,3).onclick();advance();
-  assert.ok(!again.state.packet.goal.tongue);
+  assert.ok(!again.state.packet.goal.blush);
   assert.equal(again.ui.keyRows.children.length,3);
   assert.ok(!again.ui.extraPoses.querySelectorAll()[0]['aria-keyshortcuts']);
 });
@@ -754,9 +752,9 @@ test('Per-avatar pose assignments, removing all keys, and resetting just the key
   edit(ui,1,1,'sad');
   ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
   assert.equal(field(ui,1,1).value,'happy');
-  edit(ui,1,1,'tongue');
+  edit(ui,1,1,'shy');
   const other=await studio([],store);
-  assert.equal(field(other.ui,1,1).value,'tongue');
+  assert.equal(field(other.ui,1,1).value,'shy');
   while(other.ui.keyRows.children.length)field(other.ui,0,3).onclick();
   const empty=await studio([],store);
   assert.equal(empty.ui.keyRows.children.length,0);

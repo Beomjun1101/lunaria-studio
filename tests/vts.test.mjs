@@ -86,9 +86,9 @@ test('Only named, finite numeric input values are passed to the rig',t=>{
   ws.respond({found:true});
   const names=['FaceAngleX','FaceAngleY','FaceAngleZ','FacePositionX','FacePositionY',
     'EyeOpenLeft','EyeOpenRight','EyeLeftX','EyeLeftY','EyeRightX','EyeRightY',
-    'MouthSmile','MouthOpen','Brows','BrowLeftY','BrowRightY','MouthX','TongueOut'];
+    'MouthSmile','MouthOpen','Brows','BrowLeftY','BrowRightY','MouthX','CheekPuff'];
   const entries=names.map((name,i)=>({name,value:i-6}));
-  ws.respond({defaultParameters:[...entries,{name:'MousePositionX',value:1},null,
+  ws.respond({defaultParameters:[...entries,{name:'TongueOut',value:1},{name:'MousePositionX',value:1},null,
     {name:'EyeOpenLeft',value:'1'},{name:'EyeRightY',value:false},{name:'FacePositionX',value:Infinity},
     {name:'__proto__',value:6},{name:'Other',value:3}]});
   assert.deepEqual(frames,[Object.fromEntries(entries.map(({name,value})=>[name,value]))]);

@@ -4,7 +4,7 @@ import {savedBindings,validBindings,mixIds} from './shortcuts.js';
 // browser storage, media tracks, device IDs, model URLs or tracked positions.
 const format='lunaria-studio',version=1,library='lunaria.presets.v1',maxBytes=64*1024;
 const avatars=['lunaria','maltese'];
-const poses=['natural','happy','wink','surprise','shy','sleepy','pout','curious','flustered','sad','tongue'];
+const poses=['natural','happy','wink','surprise','shy','sleepy','pout','curious','flustered','sad'];
 const targets=new Set([...poses,'laugh','wave','shake']);
 const malteseTargets=new Set([...targets,...mixIds()]);
 const commands=id=>id==='maltese'?malteseTargets:targets;
@@ -64,7 +64,7 @@ export function validScene(scene){
 function validate(p){
   const mix=p?.mix;
   if(!exact(p,'format','version','name','avatar','pose','mount','scene','attention','closeup','voice','profiles',...(mix===undefined?[]:['mix']))||
-    (mix!==undefined&&(p.avatar!=='maltese'||!exact(mix,'closedL','closedR','puff','tongue')||
+    (mix!==undefined&&(p.avatar!=='maltese'||!exact(mix,'closedL','closedR','puff')||
       !Object.values(mix).every(v=>within(v,0,1))))||
     p.format!==format||p.version!==version||!validName(p.name)||!avatars.includes(p.avatar)||
     !poses.includes(p.pose)||!['front','lap'].includes(p.mount)||typeof p.attention!=='boolean'||
@@ -73,10 +73,27 @@ function validate(p){
     throw Error('Invalid preset');
   return p;
 }
+// Earlier v1 snapshots included a retired pose and mix channel. Only
+// normalize parsed imports, keeping the current capture and restore strict.
+function readPreset(p){
+  if(p?.pose==='tongue')p.pose='happy';
+  if(exact(p?.mix,'closedL','closedR','puff','tongue')&&within(p.mix.tongue,0,1))delete p.mix.tongue;
+  for(const id of avatars){
+    const profile=p?.profiles?.[id];
+    if(profile?.defaultPose==='tongue')profile.defaultPose='happy';
+    const list=profile?.shortcuts;
+    if(!Array.isArray(list)||!list.some(b=>b?.pose==='tongue'||b?.pose==='mixTongue'))continue;
+    const legacy=new Set([...commands(id),'tongue']);
+    if(id==='maltese')legacy.add('mixTongue');
+    if(!validBindings(list,legacy)||list.some(b=>b.pose==='mixTongue'&&!b.hold))throw Error('Invalid preset');
+    profile.shortcuts=savedBindings(list);
+  }
+  return validate(p);
+}
 export function decodePreset(text){
   if(typeof text!=='string'||text.length>maxBytes||new TextEncoder().encode(text).length>maxBytes)
     throw Error('Preset too large');
-  return validate(JSON.parse(text));
+  return readPreset(JSON.parse(text));
 }
 
 // Use the same per-avatar slots as the live controls, without allowing
@@ -153,7 +170,7 @@ export function setupPresets($,{capture,apply,blocked}){
   function read(){
     const data=JSON.parse(window.localStorage.getItem(library)??'[]');
     if(!Array.isArray(data))throw Error('Invalid library');
-    return data.map(validate);
+    return data.map(readPreset);
   }
   function show(items,selected){
     select.replaceChildren(...items.map(p=>new Option(p.name,p.name)));

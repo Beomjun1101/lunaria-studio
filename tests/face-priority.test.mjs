@@ -28,7 +28,7 @@ function mock({local,loaded}){
 }
 
 test('Slow capture under load staggers idle palm/body probes and keeps every face frame',()=>{
-  for(const fps of [6,8,9])for(const loaded of [true,undefined]){
+  for(const fps of [5,6,8,9])for(const loaded of [true,undefined]){
     const {detector,calls,cover}=mock({local:true,loaded});
     for(let i=0;i<28;i++)detector.infer(frame,i*1000/fps);
     assert.equal(calls.faces.length,28);

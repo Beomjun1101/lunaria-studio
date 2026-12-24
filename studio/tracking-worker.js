@@ -80,10 +80,6 @@ self.onmessage=async ({data})=>{
       detector?.setCheekEnabled?.(data.enabled===true);
       return;
     }
-    if(type==='tongue'){
-      detector?.setTongueEnabled?.(data.enabled===true);
-      return;
-    }
     if(type==='mount'||type==='load'){
       mount=data.mount==='lap'?'lap':'front';
       if(type==='mount'){

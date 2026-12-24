@@ -13,13 +13,13 @@ const live=style=>gestureDemo(style,.25).map(h=>h&&{...h,confidence:.96});
 test('Head shake eases through two diminishing cycles and the rig settles at the live heading',()=>{
   for(const avatar of [0,1])for(const fps of [16,24,32,60]){
     const shake=new HeadShake(),rig=new Rig(),turns=[];
-    const input=Object.freeze({...rest,closedL:.8,tongue:.9,gazeX:.4,jaw:.19});
+    const input=Object.freeze({...rest,closedL:.8,puff:.9,gazeX:.4,jaw:.19});
     assert.equal(shake.sample(input,1/fps),input);
     shake.start();
     for(let n=1;n<=2*fps;n++){
       if(n===Math.round(.55*fps))shake.start();
       const frame=shake.sample(input,1/fps);
-      for(const key of ['closedL','tongue','gazeX','jaw'])assert.equal(frame[key],input[key]);
+      for(const key of ['closedL','puff','gazeX','jaw'])assert.equal(frame[key],input[key]);
       rig.step(frame,1/fps,n/fps,{avatar});
       turns.push(rig.yaw);
       assert.ok(Math.abs(rig.yaw)<.65&&Math.abs(rig.roll)<.04);
@@ -48,7 +48,7 @@ test('Head shake eases through two diminishing cycles and the rig settles at the
 
 test('The chin follows an arc, with delayed shoulder shifts and distinct reversals',()=>{
   const shake=new HeadShake();
-  const live={...rest,shoulderTilt:.035,shoulderShift:.1,tongue:.7};
+  const live={...rest,shoulderTilt:.035,shoulderShift:.1,puff:.7};
   shake.start();
   const trace=Array.from({length:44},()=>shake.sample(live,dt));
   const peak=key=>trace.reduce((n,v,i)=>v[key]<trace[n][key]?i:n,0);
@@ -56,7 +56,7 @@ test('The chin follows an arc, with delayed shoulder shifts and distinct reversa
   assert.ok(peak('yaw')<peak('roll'));
   assert.ok(trace[10].pitch>trace[6].pitch);
   assert.ok(Math.min(...trace.map(f=>f.x))<-.03);
-  assert.ok(trace.every(f=>f.tongue===live.tongue&&f.gazeX===live.gazeX));
+  assert.ok(trace.every(f=>f.puff===live.puff&&f.gazeX===live.gazeX));
   assert.equal(trace.at(-1),live);
   const peaks=trace.map((v,i)=>i>0&&i<trace.length-1&&
     (v.yaw-trace[i-1].yaw)*(trace[i+1].yaw-v.yaw)<0?i:0).filter(Boolean);

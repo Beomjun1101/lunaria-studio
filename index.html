@@ -80,19 +80,11 @@
           </div>
           <p id="guideHint"></p>
           <progress id="guideProgress" max="1" value="0" aria-label="현재 자세 측정 진행률"></progress>
-          <button type="button" id="retryReference" hidden>기준 다시 맞추기</button>
+          <button type="button" id="retryReference" hidden>평소 볼 너비 다시 맞추기</button>
         </div>
         <div class="row" id="fitControls">
           <button id="calibrate" hidden><i data-icon="focus"></i>정면 맞추기</button>
           <button id="restartGuide" hidden>표정 다시 맞추기</button>
-        </div>
-        <div id="tonguePanel" hidden>
-          <div class="row">
-            <label><input id="autoTongue" type="checkbox" checked autocomplete="off">웹캠 메롱 인식</label>
-            <button id="fitTongue" type="button" hidden>메롱 맞추기</button>
-          </div>
-          <p id="tongueHint" class="hint" role="status">입과 양 볼의 변화를 이 기기에서만 분석해요. 영상은 저장하지 않아요.</p>
-          <progress id="tongueProgress" max="1" value="0" aria-label="혀 동작 측정 진행률" hidden></progress>
         </div>
         <div id="faceLibrary" hidden>
           <div class="row"><button id="saveFace" class="sub">보정 저장</button><button id="loadFace" class="sub">보정 불러오기</button></div>
@@ -160,7 +152,6 @@
             <option value="curious">궁금함</option>
             <option value="flustered">당황</option>
             <option value="sad">슬픔</option>
-            <option value="tongue">메롱</option>
           </select>
         </div>
         <div class="choices" id="expressions">
@@ -171,7 +162,6 @@
         </div>
         <details id="extra"><summary>표정 더 보기</summary>
           <div id="extraPoses" class="choices">
-            <button data-pose="tongue" aria-pressed="false"><canvas></canvas>메롱</button>
             <button data-pose="shy" aria-pressed="false"><canvas></canvas>부끄러움</button>
             <button data-pose="sleepy" aria-pressed="false"><canvas></canvas>졸림</button>
             <button data-pose="pout" aria-pressed="false"><canvas></canvas>삐짐</button>
@@ -191,8 +181,6 @@
               <input data-mix type="range" id="mixRight" min="0" max="100" value="0" autocomplete="off">
               <label for="mixPuff">볼 빵빵 <output for="mixPuff">0%</output></label>
               <input data-mix type="range" id="mixPuff" min="0" max="100" value="0" autocomplete="off">
-              <label for="mixTongue">혀 내밀기 <output for="mixTongue">0%</output></label>
-              <input data-mix type="range" id="mixTongue" min="0" max="100" value="0" autocomplete="off">
             </div>
           </div>
           <p class="hint" id="mixMessage" role="status">조합을 적용하기 전까지는 미리보기에만 보여요.</p>
@@ -200,7 +188,7 @@
             <button type="button" id="mixClear">조합 해제</button>
             <button type="button" id="mixApply">조합 적용</button>
           </div>
-          <p class="hint">웹캠 표정에 원하는 동작을 더해요. 다른 표정을 선택하면 조합이 풀려요. 혀를 내밀어도 반응이 약하면 웹캠에서 ‘메롱 맞추기’를 눌러 주세요.</p>
+          <p class="hint">웹캠 표정에 원하는 동작을 더해요. 다른 표정을 선택하면 조합이 풀려요.</p>
         </details>
         <button class="sub" id="headShake" type="button" title="고개를 좌우로 두 번 흔들어요"><i data-icon="motion"></i>도리도리</button>
         <div id="shortcuts" aria-label="등록된 단축키"></div>

@@ -8,7 +8,7 @@ import {gestureDemo} from './gesture-fixtures.mjs';
 
 const settings={avatar:1,placeSize:.82,placeX:.91,hands:true};
 const packet=(stamp,goal={})=>({stamp,time:stamp/1000,goal:{...rest,...goal},settings,hands:[]});
-const stale=()=>({...packet(0,{closedL:1,closedR:1,jaw:.65,yaw:-.7,joy:1,tongue:1}),
+const stale=()=>({...packet(0,{closedL:1,closedR:1,jaw:.65,yaw:-.7,joy:1,puff:1}),
   hands:gestureDemo('flower',1)});
 
 test('The Maltese OBS rig releases an interrupted gesture, retains placement and resumes gently',()=>{

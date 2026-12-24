@@ -204,20 +204,32 @@ test('Large vocal and camera openings ease into the reference limit without flat
   }
 });
 
-test('Tongue fades from live speech, allows blinking, yields to laughter and returns to speech',()=>{
+test('A silent microphone fading out cannot close a newly measured vowel',()=>{
+  for(const fps of [16,24,32]){
+    const mixer=new ExpressionMixer();
+    for(let i=0;i<fps;i++)mixer.speak(rest,{jaw:0,round:0},1/fps,true);
+    for(const jaw of [.8,.8,.64,.64,.36,0]){
+      assert.equal(mixer.speak({...rest,jaw},null,1/fps,true).jaw,jaw);
+    }
+  }
+});
+
+test('A held vowel stays open across blinks and microphone pauses, yields to a laugh and resumes',()=>{
   for(const avatar of [0,1]){
-    const r=new Rig(),m=new ExpressionMixer();let previous=0;
+    const r=new Rig(),m=new ExpressionMixer();
     for(let i=0;i<112;i++){
       const action=i>=24&&i<53?'laugh':'';
-      const goal=m.sample({...eyes(i>=12&&i<16?1:0),jaw:.80},i<77?'tongue':'happy',1/32,action);
+      const live={...eyes(i>=12&&i<16?1:0),jaw:.80};
+      const speech=i%16<8?{jaw:.43,round:.24}:{jaw:0,round:0};
+      const goal=m.sample(m.speak(live,speech,1/32,true),'happy',1/32,action);
       r.step(goal,1/32,i/32,{avatar});
       const p=r.pose;
-      assert.ok(Math.abs(p.tongue-previous)<.21);
-      previous=p.tongue;
       if(i===15)assert.equal(p.closedL,1);
-      if([23,76].includes(i))assert.ok(p.tongue>.99&&Math.abs(p.jaw-.12)<.001);
-      if(i===52)assert.ok(p.tongue<.001&&p.closedL===1);
-      if(i===111)assert.ok(p.tongue<.001&&p.jaw>.73);
+      if((i>=10&&i<24)||i>=80)assert.ok(p.jaw>.75&&p.jaw<.752);
+      if(i===52){
+        assert.ok(Math.abs(p.jaw-.36)<.001);
+        assert.equal(p.closedL,1);
+      }
     }
   }
 });

@@ -7,7 +7,7 @@ const plugin={pluginName:'Lunaria Studio',pluginDeveloper:'Lunaria'};
 const allowed=new Set([
   'FaceAngleX','FaceAngleY','FaceAngleZ','FacePositionX','FacePositionY',
   'EyeOpenLeft','EyeOpenRight','EyeLeftX','EyeLeftY','EyeRightX','EyeRightY',
-  'MouthSmile','MouthOpen','Brows','BrowLeftY','BrowRightY','MouthX','TongueOut','CheekPuff'
+  'MouthSmile','MouthOpen','Brows','BrowLeftY','BrowRightY','MouthX','CheekPuff'
 ]);
 const unavailable='VTube Studio의 플러그인 API와 포트 8001, 브라우저의 로컬 네트워크 권한을 확인해 주세요.';
 const rejected='VTube Studio 승인을 받지 못했어요. 플러그인 설정을 확인한 뒤 다시 연결하세요.';

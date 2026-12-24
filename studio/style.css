@@ -75,12 +75,6 @@ section+section{border-top:1px solid var(--rule)}
 #guideHint{font-size:13px;color:#d5d3e2;line-height:1.5;word-break:keep-all;margin:6px 0 9px}
 #guideProgress{width:100%;height:6px;display:block;accent-color:#b9a8ff}
 #retryReference{margin-top:10px;font-size:14px;color:#ded5ff;text-decoration:underline;text-underline-offset:3px}
-#tonguePanel{border-top:1px solid var(--rule);padding:12px 0 2px;margin-top:14px}
-#tonguePanel .row{justify-content:space-between;min-height:29px}
-#tonguePanel label{display:flex;align-items:center;font-size:13px;cursor:pointer}
-#tonguePanel .hint{margin:5px 0;color:#c6c4da}
-#tongueProgress{width:100%;height:6px;accent-color:#8ce3d4;display:block;margin-top:9px}
-#fitTongue{padding:7px 10px;border-radius:8px;background:#302946;color:#d8cdff;font-size:12px}
 #calibrate,#restartGuide{width:100%;gap:7px;border-radius:9px;color:#d6ccfb;border:1px solid #ffffff22;margin-top:12px;min-height:36px;font-size:13px}
 #calibrate svg{width:16px}
 #cameraMount{display:grid;grid-template-columns:1fr 1.42fr;gap:3px;padding:3px;margin-top:13px;background:#0e0f19;border:1px solid #ffffff12;border-radius:11px}

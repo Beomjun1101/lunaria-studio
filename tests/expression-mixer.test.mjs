@@ -68,14 +68,10 @@ test('Keyboard crossfades preserve momentum and live eye, jaw and head input',()
   assert.deepEqual(release,express(rest,'happy'));
 });
 
-test('Shortcut transitions have finite durations independent of frame rate, including tongue and laugh',()=>{
+test('Shortcut transitions have finite durations independent of frame rate, including winks and laughs',()=>{
   for(const fps of [16,32,64]){
     const m=new ExpressionMixer();
     const step=(style,action='')=>m.sample(rest,style,1/fps,action,0,true);
-    for(let n=0;n<fps/2;n++)step('tongue');
-    const mid=step('tongue');
-    assert.ok(mid.tongue>.98);
-    for(let n=0;n<fps;n++)step('natural');
     const wink=Array.from({length:fps},()=>step('wink'));
     assert.equal(wink.findIndex(p=>p.closedL===1)+1,Math.ceil(.62*fps));
     for(let n=0;n<fps;n++)step('natural');

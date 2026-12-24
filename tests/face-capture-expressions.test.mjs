@@ -64,7 +64,6 @@ test('A puff needs more than one camera sample and lasts through a deliberate wi
       const raw=capture(d,t,{scores:{cheekPuff},...options});
       filter.push(raw,t);
       const live=filter.read(t);
-      assert.equal(live.tongue,0);
       assert.equal(live.puff,raw.puff);
       return live;
     };
@@ -87,45 +86,39 @@ test('A puff needs more than one camera sample and lasts through a deliberate wi
   }
 });
 
-test('Speech, a pucker and a smile cannot stand in for cheek or tongue evidence',()=>{
+test('Speech, a pucker and a smile cannot stand in for cheek evidence',()=>{
   const d=new Detector();
   for(let i=0;i<24;i++){
     const scores=i<8?{cheekPuff:.93,jawOpen:.70,mouthFunnel:.9}:
       i<16?{cheekPuff:.20,mouthPucker:.94}:{cheekPuff:.23,mouthSmileLeft:.95,mouthSmileRight:.9};
     const pose=capture(d,32*i,{gap:i<8?.24:0,scores});
-    assert.deepEqual([pose.puff,pose.tongue],[0,0]);
-  }
-});
-
-test('Only an explicit tongue score activates that channel. Covered lips and unavailable scores clear it',()=>{
-  const d=new Detector();
-  const scores={tongueOut:.91};
-  for(let n=0;n<9;n++){
-    const pose=capture(d,n*32,{gap:.09,scores});
     assert.equal(pose.puff,0);
-    if(n===8)assert.ok(pose.tongue>.95);
   }
-  assert.equal(capture(d,320,{gap:.09,scores:{tongueOut:NaN}}).tongue,0);
-  for(let n=11;n<20;n++)capture(d,n*32,{scores:{cheekPuff:.92}});
-  const blocked=capture(d,640,{covered:true,scores:{...scores,cheekPuff:1}});
-  assert.ok(blocked.mouthCovered);
-  assert.deepEqual([blocked.puff,blocked.tongue],[0,0]);
-  assert.equal(blocked.nodes.features.mouth,undefined);
-  assert.equal(capture(d,672,{scores:{cheekPuff:.95}}).puff,0);
 });
 
-test('Optional gestures expire on tracking loss and do not survive a reconnect or delayed result',()=>{
+test('Covered lips clear the puff and require fresh confirmation',()=>{
+  const d=new Detector();
+  for(let n=0;n<9;n++)capture(d,n*32,{scores:{cheekPuff:.92}});
+  assert.ok(capture(d,288,{scores:{cheekPuff:.92}}).puff>.9);
+  const blocked=capture(d,320,{covered:true,scores:{cheekPuff:1}});
+  assert.ok(blocked.mouthCovered);
+  assert.equal(blocked.puff,0);
+  assert.equal(blocked.nodes.features.mouth,undefined);
+  assert.equal(capture(d,352,{scores:{cheekPuff:.95}}).puff,0);
+});
+
+test('Cheek inflation expires on tracking loss and does not survive a reconnect or delayed result',()=>{
   const f=new TrackingFilter();
-  f.push({...rest,puff:1,tongue:.8},0);
+  f.push({...rest,puff:1},0);
   assert.equal(f.read(0).puff,1);
   f.push({occluded:true},100);
   const lost=f.read(310);
-  assert.deepEqual([lost.puff,lost.tongue],[0,0]);
+  assert.equal(lost.puff,0);
   const next=f.resumeCalibration();
   assert.equal(next.read(350),null);
-  next.push({...rest,puff:1,tongue:1},400,765);
-  assert.equal(next.read(765).tongue,0);
-  next.push({...rest,puff:NaN,tongue:Infinity},800);
+  next.push({...rest,puff:1},400,765);
+  assert.equal(next.read(765).puff,0);
+  next.push({...rest,puff:NaN},800);
   const recovered=next.read(800);
-  assert.deepEqual([recovered.puff,recovered.tongue],[0,0]);
+  assert.equal(recovered.puff,0);
 });

@@ -59,33 +59,24 @@ function harness(local=false){
   return {camera,video,streams,workers,detectors,frame};
 }
 
-test('Only confirmed tongue motion leaves capture, and switching off discards an in-flight signal',async()=>{
+test('An in-flight legacy worker signal cannot revive a removed expression',async()=>{
   const {camera,workers,frame}=harness();
   camera.setCalibrationAvatar('maltese');
   await camera.start();
   const [worker]=workers;
   worker.reply({type:'ready'});
-  assert.equal(worker.messages.at(-1).enabled,true);
   camera.cancelGuide();
-  const pose={...sample('front'),jaw:.16,tongueSignal:.92,nodes:{detail:{jaw:.16}}};
+  const pose={...sample('front'),jaw:.16,tongueSignal:.92,tongue:1,nodes:{detail:{jaw:.16}}};
   for(let i=1;i<=9;i++){
     await frame(32*i);
     worker.reply({type:'pose',time:32*i,pose});
     const result=camera.read(32*i);
+    assert.ok(result.jaw>0);
     assert.ok(!('tongueSignal' in result));
-    assert.ok(!JSON.stringify(camera.nodes(32*i)).includes('tongueSignal'));
-    if(i===1)assert.equal(result.tongue,0);
-    if(i===9){
-      assert.ok(result.tongue>.9);
-      assert.ok(camera.nodes(32*i).detail.tongue>.9);
-    }
+    assert.ok(!('tongue' in result));
+    assert.ok(!('tongue' in camera.nodes(32*i).detail));
   }
-  await frame(320);
-  camera.setTongueEnabled(false);
-  assert.equal(worker.messages.at(-1).enabled,false);
-  worker.reply({type:'pose',time:320,pose});
-  assert.equal(camera.read(320).tongue,0);
-  assert.equal(camera.tongueState,undefined);
+  assert.ok(!worker.messages.some(m=>m.type==='tongue'));
   camera.stop();
 });
 
