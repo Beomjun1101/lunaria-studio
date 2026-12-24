@@ -40,18 +40,22 @@ function validPNG(data){
   return false;
 }
 
-export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000}={}){
+export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000}={}){
   let active;
   function end(session=active){
     if(!session||session!==active)return;
     active=null;
+    clearTimeout(session.startup);
     clearTimeout(session.timer);
     session.waiting?.writeHead(410).end();
     session.child?.kill();
   }
   function keepAlive(session){
     if(session.timer)session.timer.refresh();
-    else session.timer=setTimeout(()=>end(session),idleMs).unref();
+    else{
+      clearTimeout(session.startup);
+      session.timer=setTimeout(()=>end(session),idleMs).unref();
+    }
   }
   // A slow reader receives the newest image only. No queue or image history.
   function deliver(session){
@@ -72,7 +76,9 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
         child.once('spawn',()=>resolve(true));
       });
       if(!started||active!==session||res.destroyed)throw Error();
-      keepAlive(session);
+      // The browser may still be uploading textures to its second GPU
+      // context. Start the shorter idle watchdog only after the first PNG.
+      session.startup=setTimeout(()=>end(session),startupMs).unref();
       child.stdin.end(origin+session.prefix+'\n');
       res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token}));
     }catch{

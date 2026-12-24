@@ -148,9 +148,22 @@ test('A missing or failed desktop runtime never returns a writer token',async t=
   for(let i=0;i<2;i++)assert.equal((await failed.post('open')).status,503);
 });
 
-test('Idle timeout releases both the waiting reader and native process',async t=>{
-  const {open,post}=await fixture(t,{idleMs:250});
+test('Startup timeout releases both the waiting reader and native process',async t=>{
+  const {open,post}=await fixture(t,{startupMs:250});
   const {url,child,token}=await open();
+  assert.equal((await fetch(url+'frame')).status,410);
+  assert.equal(child.killed,true);
+  assert.equal((await post('frame',token,png())).status,410);
+});
+
+test('A cold renderer gets a separate startup grace period, then idle sessions expire promptly',async t=>{
+  const {open,post}=await fixture(t,{startupMs:3000,idleMs:150});
+  const {url,child,token}=await open();
+  await new Promise(done=>setTimeout(done,260));
+  assert.ok(!child.killed);
+  const received=fetch(url+'frame');
+  assert.equal((await post('frame',token,png())).status,204);
+  assert.equal((await received).status,200);
   assert.equal((await fetch(url+'frame')).status,410);
   assert.equal(child.killed,true);
   assert.equal((await post('frame',token,png())).status,410);
