@@ -3,7 +3,10 @@ import {accessSync,constants,statSync} from 'node:fs';
 
 export function desktopCommand(platform) {
   const absolute=path=>fileURLToPath(new URL(path,import.meta.url));
-  if(platform==='darwin')return [absolute('../.local/LunariaOverlay'),[]];
+  if(platform==='darwin'){
+    const bundled=import.meta.url.endsWith('.app/Contents/Resources/desktop/runtime.mjs');
+    return [absolute(bundled?'../../Helpers/LunariaOverlay':'../.local/LunariaOverlay'),[]];
+  }
   if(!['win32','linux'].includes(platform))return null;
   const exe=platform==='win32'?'electron.exe':'electron';
   return [absolute('./node_modules/electron/dist/'+exe),[absolute('./overlay.cjs')]];

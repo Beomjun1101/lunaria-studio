@@ -292,10 +292,12 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
 let standbyIdentifier = "studio.lunaria.avatar.standby"
 let delegate: NSApplicationDelegate
 let args = CommandLine.arguments
-let bundled = Bundle.main.bundleIdentifier == standbyIdentifier
+let bundled = Bundle.main.bundleIdentifier == standbyIdentifier &&
+    URL(fileURLWithPath: args[0]).lastPathComponent == "LunariaStandby"
 if bundled || (args.count == 3 && args[1] == "--standby") {
-    let location = bundled ? Bundle.main.bundleURL : URL(fileURLWithPath: args[0])
-    let project = location.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+    // A login item must not depend on access to a synced Documents folder.
+    let project = bundled ? Bundle.main.bundleURL.appendingPathComponent("Contents/Resources")
+        : URL(fileURLWithPath: args[0]).resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
     let path = bundled ? (Bundle.main.object(forInfoDictionaryKey:"LunariaNode") as? String ?? "") : args[2]
     let node = URL(fileURLWithPath: path)
     guard path.hasPrefix("/"), node.lastPathComponent == "node",
