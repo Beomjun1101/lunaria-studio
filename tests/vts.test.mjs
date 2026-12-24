@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createVts} from '../studio/vts.js';
+import {setupVtsFace,vtsPose} from '../studio/vts-face.js';
+import {rest} from '../studio/physics.js';
 
 const protocol={apiName:'VTubeStudioPublicAPI',apiVersion:'1.0'};
 const sample={defaultParameters:[{name:'FaceAngleX',value:15.2}]};
@@ -35,7 +37,7 @@ function harness(t){
     ws.respond({authenticated:true});
     return ws;
   }
-  return {client,sockets,states,messages,frames,open,authorize,create,tick:ms=>t.mock.timers.tick(ms)};
+  return {Fake,client,sockets,states,messages,frames,open,authorize,create,tick:ms=>t.mock.timers.tick(ms)};
 }
 
 test('VTS remains opt-in and limits requests to authorization and standard tracking input',t=>{
@@ -120,12 +122,28 @@ test('An old measurement cannot cross face loss or be reused on reacquisition',t
   tick(108);ws.respond({found:false});
   tick(140);ws.respond({found:false});
   tick(140);ws.respond({found:true});
+  const fresh=ws.sent.at(-1);
+  assert.equal(fresh.messageType,'InputParameterListRequest');
+  assert.notEqual(fresh.requestID,old.requestID);
   ws.respond(sample,old);
   assert.deepEqual(frames,[{FaceAngleX:15.2},null]);
-  tick(32);
-  ws.respond(sample);
+  ws.respond(sample,fresh);
   assert.deepEqual(states,['connecting','authorizing','looking','live','looking','live']);
   assert.equal(frames.length,3);
+});
+
+test('The abandoned input timeout cannot terminate a newly acquired face',t=>{
+  const {authorize,tick,client,frames}=harness(t);
+  const ws=authorize();
+  ws.respond({found:true}); // First input request will never receive a reply.
+  tick(140);
+  ws.respond({found:false});
+  tick(140);
+  ws.respond({found:true});
+  ws.respond(sample);
+  tick(1560); // 1840 ms since the abandoned request, before the active requests expire.
+  assert.equal(client.active,true);
+  assert.deepEqual(frames.at(-1),{FaceAngleX:15.2});
 });
 
 test('Duplicate and unrelated replies and old socket callbacks cannot change a new session',t=>{
@@ -254,8 +272,7 @@ test('Unsupported socket construction and failed sends end cleanly',t=>{
   assert.equal(sockets.length,1);
 });
 
-test('VTS angles, eye and mouth values become bounded round-trip rig channels without a hand pose',async()=>{
-  const {vtsPose}=await import('../studio/vts-face.js');
+test('VTS angles, eye and mouth values become bounded round-trip rig channels without a hand pose',()=>{
   const pose=vtsPose({FaceAngleX:72,FaceAngleY:15,FaceAngleZ:-9,FacePositionX:9,FacePositionY:4,
     EyeRightX:-.8,EyeLeftX:.2,EyeLeftY:.33,EyeOpenLeft:-.5,EyeOpenRight:1.5,Brows:.75,BrowLeftY:.125,
     MouthSmile:.875,MouthOpen:4,hands:[{}],shoulderLift:1});
@@ -265,5 +282,121 @@ test('VTS angles, eye and mouth values become bounded round-trip rig channels wi
   assert.deepEqual([pose.gazeY,pose.jaw,pose.smile,pose.frown],[-.33,1,.75,0]);
   assert.ok(!('hands' in pose)&&!('shoulderLift' in pose));
   const invalid=vtsPose({EyeOpenRight:NaN,MouthOpen:Infinity,FaceAngleY:null});
-  assert.ok(Object.values(invalid).every(x=>x===0));
+  assert.deepEqual(invalid,{});
+});
+
+function connectedFace(t){
+  const {Fake,sockets,tick}=harness(t);
+  let now=0;
+  const ui={};
+  const vts=setupVtsFace(id=>ui[id]??={}, {WebSocket:Fake,performance:{now:()=>now}},()=>{});
+  t.after(vts.stop);
+  vts.select('maltese');
+  ui.vtsToggle.onclick();
+  const ws=sockets[0];
+  ws.onopen();
+  ws.respond({authenticationToken:'session-only'});
+  ws.respond({authenticated:true});
+  ws.respond({found:true});
+  const advance=ms=>{now+=ms;tick(ms);};
+  const latest=kind=>ws.sent.findLast(m=>m.messageType===kind+'Request');
+  const found=value=>ws.respond({found:value},latest('FaceFound'));
+  const frame=values=>ws.respond({defaultParameters:Object.entries(values).map(([name,value])=>({name,value}))},
+    latest('InputParameterList'));
+  const read=local=>vts.sample(now,local,local?now:-Infinity).live;
+  return {advance,frame,found,read,ui,vts};
+}
+
+test('Partial VTS frames preserve all unmeasured local axes, including one eye and mouth shape',t=>{
+  const {frame,read,advance}=connectedFace(t);
+  const local=Object.freeze({...rest,yaw:.4,pitch:.3,closedL:.9,closedR:.7,gazeX:.26,gazeY:-.4,
+    jaw:.5,round:.73,wide:.51,browL:.7,browR:.2,smile:.3,shoulderShift:.24,hands:[null,{x:.9}]});
+  frame({EyeOpenLeft:1,MouthOpen:0,BrowRightY:0,EyeRightY:.5});
+  const live=read(local);
+  assert.deepEqual(live,{...local,closedL:0,jaw:0,browR:-1,gazeY:-.5});
+  assert.equal(live.hands,local.hands);
+  advance(32);
+  frame({MouthSmile:.5});
+  assert.deepEqual(read(local),{...local,smile:0,frown:0});
+  advance(32);
+  frame({MouthX:.1});
+  assert.equal(read(local),local);
+});
+
+test('When only VTS is enabled, provide neutral missing channels and return smoothly on loss',t=>{
+  const {read,advance,frame,found,vts}=connectedFace(t);
+  frame({FaceAngleX:24,EyeOpenLeft:0,MouthOpen:.42});
+  assert.deepEqual(read(null),{...rest,yaw:.8,jaw:.42,closedL:1});
+  advance(32);frame({FaceAngleX:21});
+  assert.deepEqual(read(null),{...rest,yaw:.7});
+  advance(108);found(false);
+  assert.deepEqual(read(null),{...rest,yaw:.7});
+  advance(140);found(true);
+  const recovering=read(null).yaw;
+  assert.ok(recovering>0&&recovering<.7);
+  frame({FaceAngleX:-24,EyeOpenRight:0});
+  assert.equal(read(null).yaw,recovering);
+  assert.equal(read(null).closedR,1);
+  advance(64);
+  assert.ok(read(null).yaw<recovering&&read(null).yaw>-.8);
+  advance(61);
+  assert.equal(read(null).yaw,-.8);
+  advance(520);
+  assert.deepEqual(read(null),rest);
+  vts.stop();
+  assert.equal(read(null),null);
+});
+
+test('Stalled input blends into a live webcam and a late response cannot revive a stale pose',t=>{
+  const {read,advance,frame,vts,ui}=connectedFace(t);
+  const local={...rest,yaw:-.6,closedR:.74,round:.5,shoulderTilt:.3,hands:[null,null]};
+  frame({FaceAngleX:18});
+  assert.equal(read(null).yaw,.6);
+  advance(32); // A parameter request remains in flight until 311 ms.
+  let previous=32;
+  for(const time of [125,180,220,251]){
+    advance(time-previous);
+    previous=time;
+    const live=read(local);
+    assert.equal(live.closedR,.74);
+    assert.equal(live.hands,local.hands);
+    assert.equal(live.shoulderTilt,.3);
+    if(time===125)assert.equal(live.yaw,.6);
+    else if(time===251)assert.equal(live.yaw,-.6);
+    else assert.ok(live.yaw<.6&&live.yaw>-.6);
+  }
+  assert.match(ui.vtsStatus.textContent,/기다리고/);
+  advance(60);
+  frame({FaceAngleX:30});
+  assert.equal(read(local).yaw,-.6);
+  assert.equal(vts.lastFace,0);
+  advance(32);frame({FaceAngleX:18,EyeOpenLeft:0});
+  assert.equal(read(local).yaw,-.6);
+  assert.equal(read(local).closedL,1);
+  advance(64);
+  assert.ok(read(local).yaw>-.6&&read(local).yaw<.6);
+  advance(61);
+  assert.equal(read(local).yaw,.6);
+  vts.select('lunaria');
+  assert.equal(read(local),local);
+});
+
+test('Losing only yaw eases it back without delaying other live VTS parameters',t=>{
+  const {advance,frame,read}=connectedFace(t);
+  frame({FaceAngleX:21,FaceAngleY:3});
+  assert.equal(read(null).yaw,.7);
+  const local={...rest,yaw:-.4};
+  advance(32);
+  frame({FaceAngleY:9,EyeOpenLeft:0});
+  const first=read(local);
+  assert.equal(first.yaw,.7);
+  assert.equal(first.pitch,-.3);
+  assert.equal(first.closedL,1);
+  advance(62);
+  frame({FaceAngleY:0,EyeOpenLeft:1});
+  const mid=read(local);
+  assert.ok(mid.yaw>0&&mid.yaw<.3);
+  assert.equal(mid.closedL,0);
+  advance(63);
+  assert.equal(read(local).yaw,-.4);
 });

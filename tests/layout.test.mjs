@@ -97,3 +97,32 @@ test('Broadcast placement uses the same fractional anchor at different output re
     assert.deepEqual(projection(w,h,{desktop:true},settings),projection(w,h,scene,settings));
   }
 });
+
+test('Reflowing the studio or enabling wide reach preserves the slider height on every broadcast surface',()=>{
+  for(const [w,h] of [[1080,812],[1440,812],[820,730],[1920,1080],[3440,1440]]){
+    for(const mode of [scene,{desktop:true}])for(const wideArms of [false,true]){
+      for(const placeSize of [.35,1,1.118,1.5]){
+        const settings={placeX:.5,placeY:.81,placeSize,wideArms};
+        const {x,y,scale}=projection(w,h,mode,settings);
+        near(1440*scale/h,.353*placeSize);
+        near((x+552*scale)/w,.5);
+        near((y+1440*scale)/h,.81);
+      }
+    }
+  }
+});
+
+test('Wide reach shifts an off-centre anchor inward before reducing scale to the physical width',()=>{
+  for(const [w,h] of [[1920,1080],[1080,812],[390,620],[320,900]]){
+    for(const placeX of [0,.922,1])for(const placeSize of [.35,1.118,2.5]){
+      const settings={placeX,placeY:1.072,placeSize,wideArms:true};
+      const {x,y,scale}=projection(w,h,scene,settings);
+      const center=x+552*scale;
+      near(scale,Math.min(.353*placeSize*h/1440,w/2500));
+      near(center,Math.max(1250*scale,Math.min(w-1250*scale,placeX*w)));
+      assert.ok(y>=-1e-8&&y+610*scale<=h+1e-8);
+      const regular=projection(w,h,scene,{...settings,wideArms:false});
+      near(regular.scale,Math.min(.353*placeSize*h/1440,w/700));
+    }
+  }
+});

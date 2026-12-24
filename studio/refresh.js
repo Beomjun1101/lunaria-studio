@@ -15,9 +15,12 @@ export async function prepareAvatar(canvas,id,release){
       commit(previous,view){
         // Read the live motion *after* the download, on the very frame
         // being replaced. No camera, voice, media track or timer is copied.
-        const rig=Object.assign(new motion.Rig(),previous,{
-          profile:profiles.avatarFor(id),trackedHead:null
-        });
+        // Detach mutable state before the staged render. Drop the old face
+        // projection closure, but preserve references such as nearest -> arm.
+        const state=structuredClone({...previous,trackedHead:null});
+        const rig=Object.assign(new motion.Rig(),state,{profile:profiles.avatarFor(id)});
+        // The first render can happen while paused, before the next step.
+        rig.adoptSolvers();
         surface.width=canvas.width;
         surface.height=canvas.height;
         if(rig.settings)model.render(rig,view);

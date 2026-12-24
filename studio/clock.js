@@ -98,11 +98,15 @@ export function validFrame(frame){
     && Array.isArray(frame.hands)&&frame.hands.length<=2&&frame.hands.every(validHand);
 }
 
+const lids=['closedL','closedR'];
+const closed=value=>value>.91; // Match the contact trigger in LidMotion.
+
 // Move the display clock independently of HTTP deliveries. One frame of
 // history handles variable transit times. The camera and OBS processes can
 // have unrelated performance.timeOrigin values.
 export class PoseStream {
   queue=[];
+  contacts={};
   offset=null;
   lastArrival=-Infinity;
   cursor=-Infinity;
@@ -110,7 +114,14 @@ export class PoseStream {
     if(!validFrame(frame)||!Number.isFinite(arrival))return;
     const stamp=Number.isFinite(frame.stamp)?frame.stamp:arrival;
     if(arrival-this.lastArrival>350)this.clear();
-    if(this.queue.length && stamp<=this.queue.at(-1).stamp)return;
+    const previous=this.queue.at(-1);
+    if(previous&&stamp<=previous.stamp)return;
+    // Interpolation can split a one-tick closure across two paints, both
+    // below the rig's contact threshold. Remember only the rising edge
+    // per eye, leaving partial apertures and held expressions continuous.
+    for(const key of lids){
+      if(closed(frame.goal[key])&&!closed(previous?.frame.goal[key]))this.contacts[key]=stamp;
+    }
     const offset=arrival-stamp;
     this.offset=this.offset===null?offset:Math.min(offset,this.offset+.08);
     this.lastArrival=arrival;
@@ -122,18 +133,33 @@ export class PoseStream {
     this.cursor=Math.max(this.cursor,now-this.offset-interval-6);
     while(this.queue.length>1&&this.queue[1].stamp<=this.cursor)this.queue.shift();
     const [left,right]=this.queue;
-    if(!right||this.cursor<=left.stamp)return left.frame;
-    const t=(this.cursor-left.stamp)/(right.stamp-left.stamp);
-    const a=left.frame,b=right.frame;
-    return {
-      goal:interpolate(a.goal,b.goal,t),
-      time:mix(a.time,b.time,t),
-      settings:t<.5?a.settings:b.settings,
-      hands:[wrist(a.hands[0],b.hands[0],t),wrist(a.hands[1],b.hands[1],t)]
-    };
+    let frame=left.frame;
+    if(right&&this.cursor>left.stamp){
+      const t=(this.cursor-left.stamp)/(right.stamp-left.stamp);
+      const a=left.frame,b=right.frame;
+      frame={
+        goal:interpolate(a.goal,b.goal,t),
+        time:mix(a.time,b.time,t),
+        settings:t<.5?a.settings:b.settings,
+        hands:[wrist(a.hands[0],b.hands[0],t),wrist(a.hands[1],b.hands[1],t)]
+      };
+    }
+    for(const key of lids){
+      const stamp=this.contacts[key];
+      if(stamp===undefined||stamp>(right??left).stamp)continue;
+      const reached=closed(frame.goal[key]);
+      if(!reached&&stamp>this.cursor)continue;
+      delete this.contacts[key];
+      // A stalled OBS tab must not replay an old blink after it resumes.
+      if(!reached&&this.cursor-stamp<=3*interval){
+        frame={...frame,goal:{...frame.goal,[key]:1}};
+      }
+    }
+    return frame;
   }
   clear(){
     this.queue.length=0;
+    this.contacts={};
     this.offset=null;
     this.lastArrival=this.cursor=-Infinity;
   }

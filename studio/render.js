@@ -224,7 +224,11 @@ function canvasRenderer(canvas,parts) {
     // rows and columns here so both patches always agree on the endpoints.
     // Approximation error falls quadratically with cell size. Grow the
     // grid with the square root of zoom, within 6×6 to 20×20 patches.
-    const faceGrid=key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
+    // At a sharp turn, adaptive strips on the bang tips can split at
+    // different places. Use the same regular grid for hair and shadow.
+    const fringe=key==='fringe'||key==='fringeShadow';
+    const faceGrid=fringe?2*clamp(Math.round(Math.sqrt(88*scale)),4,14):
+      key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
     // A full-width strip cannot follow two shoulders that move differently.
     // Fit small affine patches to all four corners instead. Sample past each
     // edge so even a diagonal wrist has no uncovered anti-aliased pixels.
@@ -304,22 +308,26 @@ export function projection(w,h,view,settings){
     return {x:w*.5-552*scale,y:h-1200*scale,scale};
   }
   if(view.broadcast || view.desktop){
-    // The native window is already placed and sized by the OS. The OBS
-    // browser source instead covers the entire scene, including transparent
-    // space around the avatar where the sleeves and hands can move.
-    const center=portrait ? .5 : .922;
     const height=portrait?h:h*.353;
-    const width=portrait?w:w*.138;
-    const span=settings.wideArms?2*(1-center)*w/2500:width/1000;
-    const base=Math.min(span,height/1440);
     if(Number.isFinite(settings.placeSize)){
-      // Use a common waist line for the body and sleeves when floated.
-      const scale=Math.min(base*clamp(settings.placeSize,.35,2.5),w/700,h/1440);
+      // At 100%, the 16:9 reference portrait occupies 35.3% of the
+      // stage height. Toggling the sidebar changes the available width,
+      // not the selected scale. Move the anchor inward to fit the arms
+      // before limiting a span too wide even for a centred portrait.
+      const span=settings.wideArms?2500:700;
+      const scale=Math.min(height/1440*clamp(settings.placeSize,.35,2.5),w/span,h/1440);
       const half=Math.min(w/2,scale*(settings.wideArms?1250:552));
       const anchor=clamp(w*(settings.placeX??.922),half,w-half);
       const bottom=clamp(h*(settings.placeY??1),1440*scale,h+830*scale);
       return {x:anchor-552*scale,y:bottom-1440*scale,scale};
     }
+    // The native window is already placed and sized by the OS. The OBS
+    // browser source instead covers the entire scene, including transparent
+    // space around the avatar where the sleeves and hands can move.
+    const center=portrait ? .5 : .922;
+    const width=portrait?w:w*.138;
+    const span=settings.wideArms?2*(1-center)*w/2500:width/1000;
+    const base=Math.min(span,height/1440);
     const scale=fit(base);
     const x=(center+(view.x??0))*w-scale*552;
     const y=(1+(view.y??0))*h-scale*1440+

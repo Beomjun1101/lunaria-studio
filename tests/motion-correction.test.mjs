@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Rig,BlinkGate,HeadContinuity,ExpressionMixer,rest} from '../studio/physics.js';
 import {TrackingFilter} from '../studio/camera.js';
+import {FrameClock} from '../studio/clock.js';
 
 const eyes=value=>({...rest,closedL:value,closedR:value});
 
@@ -109,6 +110,45 @@ test('A one-sample blink animates contact, a short hold and a longer release, in
     for(let i=1;i<samples.length;i++){
       assert.ok(Math.abs(samples[i]-samples[i-1])<.42);
       assert.ok(i<=4?samples[i]>=samples[i-1]:samples[i]<=samples[i-1]);
+    }
+  }
+});
+
+test('A single wink takes roughly a third of a second at 32, 24, 16 and 12 Hz',()=>{
+  for(const fps of [32,24,16,12])for(const warmup of [0,6,7,8]){
+    // Check fixed intervals, then all three offsets of the quantized render clock.
+    const rig=new Rig(),clock=new FrameClock(),samples=[0];
+    for(let frame=-warmup;frame<fps;frame++){
+      const now=(frame+warmup)/fps;
+      if(warmup)assert.ok(clock.due(now*1000));
+      rig.step({...rest,closedL:frame===0?1:0},warmup?clock.seconds:1/fps,now,{avatar:1});
+      assert.equal(rig.pose.closedR,0);
+      if(frame<0)continue;
+      samples.push(rig.pose.closedL);
+      if(!rig.pose.closedL)break;
+    }
+    const duration=(samples.length-1)/fps,contact=samples.indexOf(1);
+    assert.ok(duration>=.31&&duration<=.38,`${fps} Hz, offset ${warmup}, ${duration}s`);
+    assert.ok(samples.slice(1,contact).some(v=>v>.15&&v<.85));
+    assert.ok(contact>1&&samples.slice(contact+1).some(v=>v>.15&&v<.85));
+    assert.equal(samples.at(-1),0);
+    for(let i=1;i<samples.length;i++){
+      const delta=samples[i]-samples[i-1];
+      assert.ok(Math.abs(delta)<=.500001);
+      assert.ok(i<=contact?delta>=0:delta<=0);
+    }
+  }
+});
+
+test('Near-contact noise cannot pulse a held wink or prevent a partial release',()=>{
+  for(const fps of [32,24,16,12]){
+    const rig=new Rig();
+    for(let i=0;i<2*fps;i++){
+      const closedR=i<fps?[.95,.92,.90][i%3]:.58;
+      rig.step({...rest,closedR},1/fps,i/fps,{avatar:1});
+      assert.equal(rig.pose.closedL,0);
+      if(i>=fps*.2&&i<fps)assert.equal(rig.pose.closedR,1);
+      if(i>=fps*1.2)assert.ok(Math.abs(rig.pose.closedR-.58)<1e-8);
     }
   }
 });

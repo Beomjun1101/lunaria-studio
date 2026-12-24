@@ -32,36 +32,37 @@ export function puppyEye(c,parts,p,i,only=''){
   const wants=k=>!only||only===k;
   const brow=p['brow'+side];
   const smile=clamp(p.smile-p.frown);
-  const lift=5*joy+3*smile;
-  const laugh=ease(joy)*ease(shut);
-  const accent=clamp(laugh+.10*smile*shut);
+  const lift=11*joy+3*smile;
+  const laugh=ease(joy*1.25)*ease(shut*1.18);
+  const accent=ease(joy)*(.64+.36*ease(shut));
   c.save();
   c.translate(250-socketX*sign,socketY);
   c.scale(sign,1);
   if(wants('brow')){
     c.save();
-    // Keep the arc just below the bangs when the cheeks lift.
-    c.translate(-2*accent,-68-16*brow+shut*4+6*accent);
-    c.rotate(-.19*Math.tanh(5*brow)*p.frown-.08*brow+.06*smile);
-    // Ivory, shadow and outline sampled from the original bob. A narrow
-    // rim keeps the tapered ends readable against light skin in small views.
-    const tail=-44-2*accent,arch=-8.65-1.5*accent;
-    const hair=c.createLinearGradient(0,arch,0,4);
-    hair.addColorStop(0,'#dbcbcb');
-    hair.addColorStop(.46,'#f1eae6');
-    hair.addColorStop(1,'#ebd7d3');
+    // The visible brow sits in the gap between the fringe and the lash.
+    // Use the same ivory, highlight and shaded edge as the painted bob.
+    // It follows a cheek raise, never the closing of an ordinary blink.
+    c.translate(-4-2*accent,-69-14*brow+12*accent);
+    c.rotate(-.17*Math.tanh(5*brow)*p.frown-.08*brow+.042*smile);
+    const tail=-45-2*accent,arch=-15-2*accent;
+    const hair=c.createLinearGradient(0,-10,0,6);
+    hair.addColorStop(0,'#fbf8f7');
+    hair.addColorStop(.44,'#f4efeb');
+    hair.addColorStop(.82,'#f4eeea');
+    hair.addColorStop(1,'#e6d3d0');
     c.fillStyle=hair;
     c.beginPath();
-    c.moveTo(tail,5);
-    c.bezierCurveTo(-23,arch+1,7,arch,37,-3.1);
-    c.quadraticCurveTo(46,1.2,37,3);
-    c.bezierCurveTo(12,1.3-accent,-16,-2-accent,tail,5);
+    c.moveTo(tail,6);
+    c.bezierCurveTo(-24,arch-2,8,arch,36,-4);
+    c.quadraticCurveTo(43,0,36,5);
+    c.bezierCurveTo(11,2-accent,-16,-4-accent,tail,6);
     c.closePath();
-    c.fill();
     c.lineJoin='round';
-    c.lineWidth=1.8;
-    c.strokeStyle='rgba(137,108,109,.86)';
+    c.lineWidth=3.2;
+    c.strokeStyle='#aa8d8c';
     c.stroke();
+    c.fill();
     c.restore();
   }
   if(wants('cheek')){
@@ -75,7 +76,7 @@ export function puppyEye(c,parts,p,i,only=''){
   // the eye reopens so the iris does not pop in above the closed lash.
   const relaxed=ease(shut);
   const outer=lerp(7-10*smile,10-2*laugh,shut),inner=3+7*shut;
-  const fold=lerp(17-11*smile*shut,-17,laugh);
+  const fold=lerp(17-3*smile*shut,-16,laugh);
   const top=fold-open*65, bottom=fold+open*(30-3*smile);
   // Both lids converge on exactly the same curve. Relax the corners
   // into a shallow, slightly asymmetric crescent as the cheeks rise.
@@ -120,7 +121,7 @@ export function puppyEye(c,parts,p,i,only=''){
       // under a translucent cherry layer and one shared moving reflection.
       const iris=img=>c.drawImage(img,x-w*1.01,y-h*1.01,w*2.02,h*2.02);
       iris(parts.chestnut);
-      c.globalAlpha=.445;
+      c.globalAlpha=.555;
       iris(parts.ruby);
       c.globalAlpha=1;
       const shade=c.createLinearGradient(0,top*.74,0,bottom*.78);
@@ -176,8 +177,8 @@ export function puppyEye(c,parts,p,i,only=''){
   if(wants('upper')){
     // Taper to the inner corner. The full upper band grows away from the
     // iris, then narrows into a brush-like stroke when the lids meet.
-    const edge=outer-12+6.4*relaxed;
-    const a=top-21+9*relaxed,b=top-drop-9+3.4*relaxed;
+    const edge=outer-13+6.8*relaxed;
+    const a=top-22+9.7*relaxed,b=top-drop-10+3.9*relaxed;
     const ax=ox+6-7*relaxed,bx=ix+1-4*relaxed;
     c.fillStyle='rgb('+Math.round(64+13*relaxed)+','
       +Math.round(35+8*relaxed)+','+Math.round(43+5*relaxed)+')';
@@ -193,7 +194,7 @@ export function puppyEye(c,parts,p,i,only=''){
       const x=cubic(t,-57,ax,bx,43);
       const y=cubic(t,edge,a,b,inner);
       const reach=(15-26*t)*(1-.17*relaxed);
-      const rise=(9-17*t)*(1-.55*relaxed);
+      const rise=(9.6-17*t)*(1-.53*relaxed);
       c.beginPath();
       c.moveTo(x-4,y+3);
       c.quadraticCurveTo(x-.76*reach,y+1,x-reach,y-rise);
@@ -214,18 +215,22 @@ export function puppyEye(c,parts,p,i,only=''){
 export function puppyMouth(c,parts,p){
   const jaw=clamp(p.jaw), smile=clamp(p.smile), round=ease(p.round*1.3);
   const grin=smile-.96*p.frown;
-  const speaking=lerp(21+smile*20+ease(jaw/.7)*(12-4*(p.joy||0)),15+7*jaw,round);
+  const joy=clamp(p.joy||0);
+  const speaking=lerp(20+smile*14+ease(jaw/.7)*(12-8*joy)-4*joy,15+7*jaw,round);
   const w=lerp(speaking,Math.min(speaking,22.5),ease((jaw-.50)/.37));
-  const h=jaw*(26+42*jaw+9*round);
+  // A small smile opens onto a rounded tongue instead of stretching
+  // sideways. Fade the extra height out before reaching the speech cap.
+  const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round);
+  const h=jaw*(26+42*jaw+9*round)+11*part;
   const cornerLift=4*smile*(1-ease(jaw/.43));
-  const arc=grin*(7+4*smile+cornerLift+3*jaw+2*(p.joy||0))*(1-.68*round);
+  const arc=grin*(6+3*smile+cornerLift+2*jaw)*(1-.68*round)*(1-.38*part);
   c.save();
   c.translate(250,429+jaw*7);
   c.globalAlpha*=1-ease((p.tongue||0)/.84);
   // Keep one lip line from rest into speech. The old flat closed-mouth
   // sprite is used only for the soft colour underneath the lower lip.
-  const rim=-arc*(.66+.19*(p.joy||0));
-  const span=w*(.54+round*.63);
+  const rim=-arc*(.66+.12*joy)-10*part;
+  const span=w*(.54+round*.63+.14*part);
   if(grin>0&&jaw<.35){
     c.save();
     c.globalAlpha*=.60*ease(grin/.5)*(1-ease(jaw/.35));
@@ -242,18 +247,22 @@ export function puppyMouth(c,parts,p){
   shadow.addColorStop(1,'#fd9e96');
   c.fillStyle=shadow;c.fill();
   c.strokeStyle='#863e3e';c.lineWidth=2.5-.55*jaw;c.lineJoin='round';c.stroke();
+  // Clip while the lip path is current. The corner highlights below
+  // each start a new path and used to hide the tongue of a small smile.
+  if(jaw>.06){
+    c.save();
+    c.clip();
+    oval(c,0,h*(.54-.10*part)+arc*.2,w*.85,h*(.34+.05*part),'#ffaaa0');
+    oval(c,0,h*(.43-.11*part)+arc*.2,w*.44,h*.12,'#ffb9ae');
+    if(round<.84){
+      c.globalAlpha*=ease((jaw-.08)/.24)*(1-round)*(1-.65*part);
+      oval(c,0,-h*.55+arc*.2,w*1.16,h*(.28-.14*part),'#fff7ee');
+    }
+    c.restore();
+  }
   if(cornerLift>0){
     for(const side of [-1,1]){
       oval(c,side*w,rim,1.95,1.65,'rgba(151,65,57,'+cornerLift*.19+')');
-    }
-  }
-  if(jaw>.06){
-    c.clip();
-    oval(c,0,h*.54+arc*.2,w*.85,h*.34,'#ffaaa0');
-    oval(c,0,h*.43+arc*.2,w*.44,h*.12,'#ffb9ae');
-    if(round<.84){
-      c.globalAlpha*=ease((jaw-.08)/.24)*(1-round);
-      oval(c,0,-h*.55+arc*.2,w*1.16,h*.28,'#fff7ee');
     }
   }
   c.restore();

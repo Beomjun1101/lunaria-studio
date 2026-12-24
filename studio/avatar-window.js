@@ -30,6 +30,35 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     return {left:Math.round((screen?.availLeft||0)+rect.x*w),top:Math.round((screen?.availTop||0)+rect.y*h),
       width:Math.max(1,Math.round(rect.w*w)),height:Math.max(1,Math.round(rect.h*h))};
   }
+  // Document PiP can be smaller than the requested viewport. Snapshot its
+  // limits at open and at a studio size change, never on a manual resize.
+  function measurePiP(panel){
+    const {innerWidth:width,innerHeight:height}=panel.win;
+    if(width<=0||height<=0)return;
+    panel.available={width,height};
+    panel.bounds=null;
+    panel.request=null;
+  }
+  if(floats)$('placeSize')?.addEventListener?.('change',()=>{
+    const panel=output;
+    if(!panel?.floating||panel.win.closed)return;
+    const {win}=panel;
+    const {width,height}=bounds(framing().layout);
+    measurePiP(panel);
+    if(!panel.available)return;
+    const dx=width-win.innerWidth,dy=height-win.innerHeight;
+    if(!dx&&!dy)return;
+    // PiP resize consumes transient activation. Make exactly one attempt
+    // from the slider gesture and accept the browser's final dimensions.
+    try{
+      panel.request={width,height,until:performance.now()+300};
+      if(typeof win.resizeBy==='function')win.resizeBy(dx,dy);
+      else if(typeof win.resizeTo==='function')win.resizeTo((win.outerWidth||win.innerWidth)+dx,
+        (win.outerHeight||win.innerHeight)+dy);
+      else panel.request=null;
+    }catch{panel.request=null;}
+    if(win.innerWidth!==panel.available.width||win.innerHeight!==panel.available.height)measurePiP(panel);
+  });
   const bridge=gameOverlay(window,manual=>{
     owner=frame=null;
     if(local?.mirrorActive)void local.toggleDesktop();
@@ -113,6 +142,19 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       doc.body.replaceChildren(canvas);
       const prior=output;
       output={win,canvas,floating};
+      if(floating){
+        measurePiP(output);
+        win.addEventListener('resize',()=>{
+          if(output?.win!==win)return;
+          const {available,request}=output;
+          if(!available)return measurePiP(output);
+          if(!request||performance.now()>request.until)return;
+          // Some browsers silently ignore resizeBy. Ignore unrelated
+          // edge drags that move away from the requested dimensions.
+          const distance=(w,h)=>Math.abs(request.width-w)+Math.abs(request.height-h);
+          if(distance(win.innerWidth,win.innerHeight)<distance(available.width,available.height))measurePiP(output);
+        });
+      }
       owner=null;
       win.addEventListener('pagehide',()=>{
         if(output?.win===win){output=owner=frame=null;update();onChange();}
@@ -153,8 +195,10 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       if(output.bounds!==key){
         output.bounds=key;
         if(output.canvas.style){
-          output.canvas.style.width=width+'px';
-          output.canvas.style.height=height+'px';
+          const room=output.available;
+          const fit=room?Math.min(1,room.width/width,room.height/height):1;
+          output.canvas.style.width=width*fit+'px';
+          output.canvas.style.height=height*fit+'px';
         }
         if(!floating){
           try{

@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Arm,handSprites} from '../studio/hands.js';
+import {avatars} from '../studio/avatars.js';
 
 const styles=handSprites.filter(key=>key!=='sleeve');
 const near=(x,y)=>assert.ok(Math.abs(x-y)<1e-6,`${x} vs ${y}`);
@@ -63,6 +64,65 @@ test('Joint positions crossfade between the matching hand sprites without a pop'
     assert.deepEqual(nodes[0],arm.wrist);
     for(let i=1;i<21;i++)for(const axis of ['x','y']){
       near(nodes[i][axis],a[i][axis]*(1-t)+b[i][axis]*t);
+    }
+  }
+});
+
+test('All five digits respond continuously to extension, bend and splay in every pose',()=>{
+  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+  for(const profile of Object.values(avatars))for(const style of styles){
+    const arm=fixture(1,style);
+    arm.profile=profile;
+    arm.fingers.fill(1);
+    arm.bend=.65;
+    for(let digit=0;digit<5;digit++)for(const control of ['fingers','curl','splay']){
+      const sample=t=>{
+        if(control==='curl')arm.curl[2*digit]=arm.curl[2*digit+1]=t;
+        else arm[control][digit]=control==='fingers'?1-t:t;
+        return arm.landmarks();
+      };
+      const a=sample(0),b=sample(.5),c=sample(1);
+      sample(0);
+      const tip=4*digit+4;
+      const amount=dist(a[tip],c[tip]);
+      const step=dist(a[tip],b[tip]);
+      assert.ok(amount>.5&&step>.2*amount&&step<.8*amount,
+        `${profile.id} ${style} digit ${digit} ${control}: ${step}/${amount}`);
+      assert.deepEqual(a[0],c[0]);
+    }
+  }
+});
+
+test('Opposing curls and finger spread preserve both triangle windings and the cuff',()=>{
+  const area=(a,b,c)=>(b.x-a.x)*(c.y-a.y)-(c.x-a.x)*(b.y-a.y);
+  for(const profile of Object.values(avatars))for(const side of [-1,1])for(const style of styles){
+    const arm=fixture(side,style);
+    arm.profile=profile;
+    const sign=style==='back'?-side:side;
+    for(const bend of [-1.7,0,1.7])for(const attention of [0,1])for(const edge of [0,1]){
+      Object.assign(arm,{bend,attention,edge,spread:0});
+      let cuff;
+      for(const direction of [1,-1]){
+        arm.splay=arm.splay.map((_,i)=>i%2?direction:-direction);
+        arm.fingers=arm.splay.map(x=>x>0?1:0);
+        arm.curl=arm.fingers.flatMap(x=>[1-x,1-x]);
+        arm.draw((key,cols,rows,point)=>{
+          if(key==='sleeve')return;
+          const seam=[.36,.5,.64].map(x=>point(x,.9));
+          if(cuff)assert.deepEqual(seam,cuff);
+          cuff=seam;
+          const row=y=>Array.from({length:cols+1},(_,x)=>point(x/cols,y/rows));
+          let top=row(0);
+          for(let y=1;y<=rows;y++){
+            const bottom=row(y);
+            for(let x=0;x<cols;x++){
+              assert.ok(sign*area(top[x],top[x+1],bottom[x])>0,style);
+              assert.ok(sign*area(bottom[x],top[x+1],bottom[x+1])>0,style);
+            }
+            top=bottom;
+          }
+        });
+      }
     }
   }
 });

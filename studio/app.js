@@ -654,11 +654,13 @@ function renderFrame(now) {
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const local=alignment.correct(camera.read(now),settings.reach);
-  const external=vts.read(now);
-  const live=external?{...local,...external}:local;
+  // Keep the local filter on the camera's clock. External samples must
+  // neither refresh old shoulders nor resume from an unrelated head pose.
+  const webcam=vts.connected&&camera.active?continuity.sample(local,now-camera.lastFace,now):local;
+  const {live,external}=vts.sample(now,camera.active?webcam:null,camera.lastFace);
   const trackingFace=!!external||tracking==='live';
   const trackingInput=camera.active||vts.connected;
-  const lastFace=external||!camera.active?vts.lastFace:camera.lastFace;
+  const lastFace=external?vts.lastFace:camera.lastFace;
   showGuide(now);
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
@@ -670,13 +672,13 @@ function renderFrame(now) {
     indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
   }
   const corrected=blinks.sample(live,now,settings.eyeCorrection&&trackingFace&&
-    (!!external||camera.guide?.step!=='eyes'));
+    (external?.closedL!==undefined||external?.closedR!==undefined||camera.guide?.step!=='eyes'));
   if(external)$('trackingCheck').hidden=true;
-  else showTracking(corrected,now);
-  const stable=trackingInput?continuity.sample(corrected,now-lastFace,now):null;
+  else showTracking(vts.connected?local:corrected,now);
+  const stable=camera.active&&!vts.connected?continuity.sample(corrected,now-lastFace,now):corrected;
   const base=trackingInput?{...(stable||rest)}:demo(time);
   if(paused)Object.assign(base,rest);
-  const pose=mixer.speak(base,speech,dt,trackingFace);
+  const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');
   const expression = settings.emotion/80;
   const eyes=$('eyeStatus');
   eyes.hidden=!trackingFace||!live;

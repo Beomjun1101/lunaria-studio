@@ -74,10 +74,10 @@ const poses = {
 // Node zero is the actual rig wrist, shared by the cuff and the hand.
 const maltesePalm=[
   104,345, 64,279, 44,224, 11,192,
-  108,199, 101,136, 96,82, 93,29,
+  119,199, 118,136, 118,82, 118,29,
   155,191, 168,118, 180,62, 196,9,
   194,203, 218,137, 236,87, 254,41,
-  227,226, 262,184, 284,149, 311,110
+  242,232, 268,200, 289,159, 307,128
 ];
 const fingerNodes={
   palm:[
@@ -130,6 +130,47 @@ const fingerNodes={
     183,315, 229,315, 187,311, 162,306
   ]
 };
+
+// In the five gesture sprites some fingertips are hidden. Only bend the
+// extended digits along their full length. For a curled digit, move the
+// visible knuckle and pad together over a much shorter range.
+const extendedDigits={point:[1],peace:[1,2],thumb:[0],together:[0,1,2,3,4],fist:[]};
+function gestureOffset(arm,style,x,y) {
+  const nodes=fingerNodes[style],straight=extendedDigits[style];
+  let dx=0,dy=0,total=0;
+  for(let i=0;i<5;i++){
+    const k=8*i,tx=nodes[k+6],ty=nodes[k+7];
+    const pip=arm.curl[2*i],dip=arm.curl[2*i+1],fan=arm.splay[i];
+    if(straight.includes(i)){
+      // Start at the painted knuckle. The distal joint follows later
+      // along the finger, leaving the palm and cuff at their rest width.
+      const t=clamp((nodes[k+1]-y)/(nodes[k+1]-ty));
+      if(!t)continue;
+      const close=style==='together';
+      const center=lerp(nodes[k],tx,t);
+      const w=ease(1-Math.abs(x-center)/(close?33:60));
+      const flex=(1-arm.fingers[i])*17*ease(t)+8*pip*ease((t-.23)/.77)+5*dip*ease((t-.54)/.46);
+      dx+=w*fan*(close?3:10)*ease(t);
+      dy+=w*flex*(close?.65:1);
+      total+=w;
+    }else{
+      // A horizontal thumb covers the curled fingers on the fist, point
+      // and V sprites. On the thumbs-up art the other four run sideways.
+      const horizontal=i===0||style==='thumb';
+      const px=nodes[k+2],py=nodes[k+3];
+      const ax=horizontal?px:py,bx=horizontal?tx:ty;
+      const t=clamp(((horizontal?x:y)-ax)/(bx-ax));
+      const u=(x-lerp(px,tx,t))/37,v=(y-lerp(py,ty,t))/37;
+      const w=ease(1-u*u-v*v);
+      const grip=6*arm.fingers[i]-2*pip-2*dip;
+      dx+=w*(horizontal?(i===0?1:-1)*grip:3*fan);
+      dy+=w*(horizontal?3*fan:-grip);
+      total+=w;
+    }
+  }
+  const weight=ease((342-y)/30)/Math.max(1,total);
+  return {x:dx*weight,y:dy*weight};
+}
 
 // Interpolate inside the same two triangles per cell as render.js. At a
 // bent wrist the rasterized triangle differs from the continuous curve.
@@ -474,26 +515,39 @@ export class Arm {
     const curved=Math.abs(bend)>.001;
     const radius=curved?half/Math.tan(.5*bend):0;
     const cos=Math.cos(bend),sin=Math.sin(bend);
-    draw(style,open?28:8,24,(u,v)=>{
+    // Strong cross-finger shears can invert a triangle if horizontal
+    // compression still uses the unbent row. Follow the shortened rows
+    // progressively, preserving the relaxed artwork at rest.
+    const flex=open?ease((Math.max(...this.curl,1-Math.min(...this.fingers))-.4)/.3):0;
+    draw(style,open?28:16,24,(u,v)=>{
       let x = (u*width-cx)*scale*zoom;
       let y = (v*height-cy)*scale*zoom;
       if (open) {
-        const column = clamp((u-.075)*4.45,0,4);
+        // The Maltese palm has a wider gap between thumb and index.
+        const column = clamp((u-(special?.12:.075))*4.45,0,4);
         const a = Math.floor(column), b = Math.min(a+1,4);
         const extension = lerp(this.fingers[a],this.fingers[b],ease(column-a));
         const weight = ease((.5-v)/.43);
         const bendAt=j=>lerp(this.curl[a*2+j],this.curl[b*2+j],column-a);
-        const pip=bendAt(0)*ease((.39-v)/.34);
-        const dip=bendAt(1)*ease((.27-v)/.25);
-        y += (weight*(1-extension)*60+pip*19+dip*10)*zoom;
+        // The thumb ends lower down than the other four fingers.
+        const thumb=clamp(1-column);
+        const pip=bendAt(0)*ease((.39-v+.15*thumb)/.34);
+        const dip=bendAt(1)*ease((.27-v+.22*thumb)/.25);
+        const shift=weight*(1-extension)*60+pip*15+dip*8;
+        y += shift*zoom;
+        const row=v+flex*shift/(scale*height);
         // Move each fingertip around its own knuckle. Bound the shear
         // even for opposing adjacent digits and keep the cuff anchored.
         const fan=lerp(this.splay[a],this.splay[b],ease(column-a));
-        x += 11*zoom*fan*ease((.49-v)/.32);
-        x *= 1 - (.84-this.spread)*weight*.31;
-        x *= 1 - .32*this.edge*ease((.77-v)/.4);
+        x += 10*zoom*fan*ease((.49-row)/.32);
+        x *= 1 - (.84-this.spread)*ease((.5-row)/.43)*.31;
+        x *= 1 - .32*this.edge*ease((.77-row)/.4);
         // Bring the fingers together while preserving the cuff width.
-        x *= 1 - .43*ease(this.attention)*ease((.75-v)/.59);
+        x *= 1 - .43*ease(this.attention)*ease((.75-row)/.59);
+      }else if(v*height<342){
+        const offset=gestureOffset(this,style,u*width,v*height);
+        x+=offset.x*scale*zoom;
+        y+=offset.y*scale*zoom;
       }
       x *= mirror;
       // In a tight bend, compress the inside of the wrist before its edge

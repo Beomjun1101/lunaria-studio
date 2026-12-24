@@ -43,3 +43,27 @@ test('Tiny placements cap the encoding cost without changing their screen size',
   assert.ok(height<=2*layout.h*screen.availHeight+1);
   assert.ok(width*height<100000);
 });
+
+test('Hiding the studio sidebar does not resize or move the mirrored portrait at a safe anchor',()=>{
+  const screen={availWidth:1920,availHeight:1080};
+  const settings={placeX:.58,placeY:.82,placeSize:1.118};
+  const obs=projection(1920,1080,{broadcast:true},settings);
+  for(const wideArms of [false,true])for(const [w,h] of [[1080,812],[1440,812],[820,730],[1920,1080]]){
+    const {layout,width,height,viewport:v}=mirrorFrame(w,h,screen,{...settings,wideArms},projection);
+    near(layout.h/height*v.scale,obs.scale/1080,1e-9);
+    near(layout.x+(v.x+552*v.scale)*layout.w/width,(obs.x+552*obs.scale)/1920,1e-9);
+    near(layout.y+(v.y+1440*v.scale)*layout.h/height,(obs.y+1440*obs.scale)/1080,1e-9);
+  }
+});
+
+test('Tiny mirrored portraits retain native detail and normal portraits retain the full encoder budget',()=>{
+  const screen={availWidth:1920,availHeight:1080};
+  for(const [w,h] of [[824,760],[1920,1080]]){
+    const frame=placeSize=>mirrorFrame(w,h,screen,{placeX:.5,placeY:1,placeSize},projection);
+    const tiny=frame(.35);
+    assert.ok(tiny.width*tiny.height<100000);
+    assert.ok(tiny.width>=tiny.layout.w*screen.availWidth);
+    assert.ok(tiny.height>=tiny.layout.h*screen.availHeight);
+    near(frame(1).viewport.scale*1440,645,1);
+  }
+});

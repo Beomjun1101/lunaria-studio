@@ -24,7 +24,9 @@ function parameters(data){
   return Object.keys(frame).length?frame:null;
 }
 
-export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket}){
+export const vtsFrameLimit=250;
+
+export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket,now=()=>performance.now()}){
   // Only a successfully authenticated token can be reused in this page.
   let current=null,token=null,sequence=0;
   function status(s,state,message){
@@ -54,7 +56,7 @@ export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket}){
     const requestID='Lunaria-'+(++sequence);
     const timer=setTimeout(()=>close(s,kind==='AuthenticationToken'?rejected:
       'VTube Studio가 응답하지 않아요. 다시 연결해 주세요.'),timeout);
-    s.pending.set(kind,{requestID,timer,epoch:s.epoch});
+    s.pending.set(kind,{requestID,timer,sent:now()});
     try{
       s.socket.send(JSON.stringify({...protocol,requestID,messageType:kind+'Request',data}));
     }catch{close(s,unavailable);}
@@ -67,9 +69,12 @@ export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket}){
     if(typeof found!=='boolean')return close(s,invalid);
     if(found===s.found)return;
     s.found=found;
-    s.epoch++;
     if(!found){
       clearInterval(s.inputTimer);
+      // Retire the old request before reacquisition. Its timeout must not
+      // disconnect the next face and a late reply has no matching ID.
+      clearTimeout(s.pending.get('InputParameterList')?.timer);
+      s.pending.delete('InputParameterList');
       status(s,'looking',looking);
       if(current===s)onFrame(null);
       return;
@@ -117,8 +122,8 @@ export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket}){
       case 'FaceFound':
         return face(s,data.found);
       case 'InputParameterList':{
-        // A face can be lost and reacquired before an older reply arrives.
-        if(!s.found||s.epoch!==pending.epoch)return;
+        // A late reply cannot restart a blink or turn after a stall.
+        if(!s.found||now()-pending.sent>vtsFrameLimit)return;
         const frame=parameters(data);
         if(!frame)return close(s,invalid);
         status(s,'live','VTube Studio의 얼굴 움직임을 반영하고 있어요.');
@@ -128,7 +133,7 @@ export function createVts({onStatus,onFrame,WebSocket=globalThis.WebSocket}){
   }
   function start(){
     if(current)return;
-    const s=current={pending:new Map(),found:false,epoch:0};
+    const s=current={pending:new Map(),found:false};
     status(s,'connecting','이 컴퓨터의 VTube Studio에 연결하고 있어요.');
     if(s!==current)return;
     try{

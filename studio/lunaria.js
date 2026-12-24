@@ -129,11 +129,12 @@ export function bindLunaria(core){
       }
       const jawT=Math.max(0,Math.min(1,(v-874)/195));
       const jaw=10*pose.jaw*jawT*jawT*(3-2*jawT);
-      const turn=core.profile?.id==='maltese'?rig.malteseTurn(u,v):0;
+      const shape=core.profile?.id==='maltese'?rig.malteseShape(u,v):null;
+      const turn=shape?.x??0,lift=jaw+(shape?.y??0);
       // The square 1576 px model leaves space above the crown and
       // beside both elbows. Convert into the studio's portrait space.
-      return {x:543+1576*sample(i)+dx+rig.cos*turn-rig.sin*jaw+(hair?rig.bangs(u,v):0),
-        y:660-1576*sample(i+1)+dy+rig.sin*turn+rig.cos*jaw};
+      return {x:543+1576*sample(i)+dx+rig.cos*turn-rig.sin*lift+(hair?rig.bangs(u,v):0),
+        y:660-1576*sample(i+1)+dy+rig.sin*turn+rig.cos*lift};
     }
     return {pose,head};
   };

@@ -23,6 +23,9 @@ test('Window and broadcast controls live in a single dialog',()=>{
 function setup(floats,blocked=false){
   const ui={},log=[],events={},nodes=[];
   const $=id=>ui[id]??={setAttribute(k,v){this[k]=v;},close(){}};
+  const settings={placeSize:1};
+  const slider={};
+  $('placeSize').addEventListener=(type,listener)=>{slider[type]=listener;};
   const win={
     innerWidth:300,innerHeight:400,closed:false,
     document:{documentElement:{},head:{append(){}},body:{replaceChildren(...els){nodes.push(...els);}},
@@ -32,9 +35,11 @@ function setup(floats,blocked=false){
   };
   const host={open(){log.push('popup');return blocked?null:win;}};
   host.top=host;
-  if(floats)host.documentPictureInPicture={requestWindow:async()=>{log.push('float');return win;}};
-  const view=avatarWindow($,text=>log.push(text),()=>{},host);
-  return {ui,view,win,log,nodes};
+  if(floats)host.documentPictureInPicture={requestWindow:async options=>{
+    log.push('float');win.requested=options;return win;
+  }};
+  const view=avatarWindow($,text=>log.push(text),()=>{},host,null,()=>({settings}));
+  return {ui,view,win,log,nodes,slider,settings,events};
 }
 
 for(const floating of [false,true])test('The broadcast dialog opens an avatar-only '+(floating?'floating window':'popup')+' and exposes its close button',async()=>{
@@ -75,6 +80,94 @@ test('A denied popup restores the button without retrying or touching camera or 
   assert.equal(ui.onair['data-window'],'off');
   assert.equal(log.length,2);
   assert.match(log[1],/팝업/);
+});
+
+test('PiP fits the actual opening viewport and only a studio size commit requests a resize',async()=>{
+  const {ui,view,win,slider,settings,events}=setup(true);
+  const model={},calls=[];
+  win.innerWidth=240;
+  win.innerHeight=165;
+  win.resizeBy=(dx,dy)=>{calls.push([dx,dy]);win.innerWidth+=dx;win.innerHeight+=dy;};
+  win.moveTo=win.focus=()=>assert.fail('PiP cannot be moved or focused by a slider');
+  await ui.topAvatar.onclick();
+  const canvas=view.target(model);
+  const width=()=>parseFloat(canvas.style.width),height=()=>parseFloat(canvas.style.height);
+  assert.ok(width()<=240&&height()<=165);
+  assert.ok(Math.abs(width()/height()-win.requested.width/win.requested.height)<1e-6);
+  settings.placeSize=1.5;
+  view.target(model);
+  assert.equal(calls.length,0);
+  assert.ok(width()<=240&&height()<=165);
+  slider.change();
+  view.target(model);
+  assert.equal(calls.length,1);
+  assert.ok(width()>240&&height()>165);
+  assert.equal(width(),win.innerWidth);
+  assert.equal(height(),win.innerHeight);
+  const style={...canvas.style};
+  win.innerWidth+=100;win.innerHeight+=50;
+  events.resize?.();view.target(model);
+  assert.deepEqual(canvas.style,style);
+  assert.equal(calls.length,1);
+  view.close();
+  slider.change();
+  assert.equal(calls.length,1);
+});
+
+for(const mode of ['unsupported','denied','clamped','ignored','asynchronous']){
+  test('PiP resize ('+mode+') keeps the portrait within the available space without retries',async()=>{
+    const {ui,view,win,settings,slider,events}=setup(true);
+    settings.placeX=.5;
+    const model={};
+    let calls=0;
+    if(mode!=='unsupported')win.resizeBy=()=>{
+      calls++;
+      if(mode==='denied')throw new DOMException('Blocked','NotAllowedError');
+      if(mode==='clamped'){win.innerWidth=370;win.innerHeight=200;}
+    };
+    await ui.topAvatar.onclick();
+    const canvas=view.target(model);
+    settings.placeSize=1.7;
+    slider.change();
+    if(mode==='asynchronous'){
+      win.innerWidth=480;win.innerHeight=225;events.resize();
+    }
+    for(let i=0;i<12;i++)view.target(model);
+    const width=parseFloat(canvas.style.width),height=parseFloat(canvas.style.height);
+    assert.ok(width>0&&height>0&&width<=win.innerWidth&&height<=win.innerHeight);
+    assert.ok(width===win.innerWidth||height===win.innerHeight);
+    assert.ok(Math.abs(width/height-canvas.width/canvas.height)<.01);
+    assert.equal(settings.placeSize,1.7);
+    assert.equal(calls,mode==='unsupported'?0:1);
+    const style={...canvas.style};
+    win.innerWidth=200;win.innerHeight=200;events.resize?.();view.target(model);
+    assert.deepEqual(canvas.style,style);
+    view.close();
+  });
+}
+
+test('A deferred PiP viewport and resizeTo-only browser account for the title bar',async()=>{
+  const {ui,view,win,slider,settings,events}=setup(true);
+  const model={};
+  win.innerWidth=win.innerHeight=0;
+  await ui.topAvatar.onclick();
+  const canvas=view.target(model);
+  Object.assign(win,{innerWidth:240,innerHeight:160,outerWidth:248,outerHeight:192});
+  events.resize();
+  view.target(model);
+  assert.ok(parseFloat(canvas.style.width)<=240&&parseFloat(canvas.style.height)<=160);
+  let requested;
+  win.resizeTo=(w,h)=>{
+    requested=[w,h];
+    win.innerWidth=w-8;
+    win.innerHeight=h-32;
+  };
+  settings.placeSize=1.3;
+  slider.change();
+  view.target(model);
+  assert.deepEqual(requested,[parseFloat(canvas.style.width)+8,parseFloat(canvas.style.height)+32]);
+  view.close();
+  events.resize();
 });
 
 function companion({missing=false,hold=false,legacy=false}={}){

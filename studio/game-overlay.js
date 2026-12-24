@@ -22,10 +22,13 @@ export function mirrorFrame(width,height,screen,settings,project){
   // The PNG resolution is independent of physical window size. Keep both
   // axes on one scale and cap the encoder's pixel and memory cost.
   const px=w*aspect,py=h;
-  // Tiny avatars do not need a full megapixel of transparent padding for
-  // every blink. Retain up to two source pixels per display point.
-  const density=Math.min(2*(screen?.availHeight||height),
-    (settings.eco?365:645)/(1440*scale),1280/Math.max(px,py),
+  // Ramp up from native detail to 2x supersampling at a quarter of the
+  // display height. This bounds the cost of padding around a tiny avatar
+  // without changing the layout or reducing detail at the normal size.
+  const fraction=1440*scale;
+  const supersample=1+Math.min(1,fraction/.25);
+  const density=Math.min(supersample*(screen?.availHeight||height),
+    (settings.eco?365:645)/fraction,1280/Math.max(px,py),
     Math.sqrt(1024*1024/(px*py)));
   const cols=Math.max(1,Math.floor(px*density)),rows=Math.max(1,Math.floor(py*density));
   // Re-anchor after quantizing the texture. A partially off-screen waist

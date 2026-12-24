@@ -516,19 +516,36 @@ export class HeadContinuity {
 class LidMotion {
   phase=null;
   hold=0;
+  intervals=[];
+  interval(dt){
+    // A 24 Hz display on the 32 Hz clock repeats a 1,1,2 tick pattern.
+    // Accept recurring long intervals, but don't jump on an isolated stall.
+    const budget=this.intervals.reduce((max,i)=>Math.max(max,i.dt),1/32);
+    const elapsed=!this.intervals.length&&dt<3/32?dt:Math.min(dt,budget);
+    this.intervals.push({dt,elapsed});
+    if(this.intervals.length>3)this.intervals.shift();
+    return this.intervals.reduce((sum,i)=>sum+i.elapsed,0)/this.intervals.length;
+  }
   sample(goal,current,dt){
     const phaseOf=value=>Math.acos(1-2*clamp(value))/Math.PI;
     this.phase??=phaseOf(current);
-    if(goal>.91&&this.phase<.88)this.closing=true;
-    const target=this.closing||this.hold>0?1:phaseOf(goal);
-    const step=Math.min(dt,1/32);
+    // A held, nearly closed eye must not repeatedly release and re-trigger.
+    if(goal>.91&&current<1)this.closing=true;
+    const shut=this.closing||(current===1&&goal>.88);
+    const step=this.interval(dt);
+    const moving=Math.max(0,step-this.hold);
     this.hold=Math.max(0,this.hold-step);
-    this.phase+=clamp(target-this.phase,-step/.169,step/.116);
-    if(this.closing&&this.phase>=1){
+    const contact=(1-this.phase)*.116;
+    const target=shut?1:phaseOf(goal);
+    this.phase+=clamp(target-this.phase,-moving/.166,moving/.116);
+    // At low rates preserve a visible intermediate pose in either direction.
+    // Count time past contact toward the dwell, always showing full closure.
+    const aperture=clamp(.5-.5*Math.cos(Math.PI*this.phase),current-.5,current+.5);
+    if(this.closing&&aperture===1){
       this.closing=false;
-      this.hold=.026;
+      this.hold=Math.max(0,.041-(moving-contact));
     }
-    return .5-.5*Math.cos(Math.PI*this.phase);
+    return aperture;
   }
 }
 
@@ -558,34 +575,41 @@ export class Rig {
   arms = [new Arm(-1),new Arm(1)];
   bodice = [new Bodice(),new Bodice()];
 
+  // A studio tab opened before this release shallow-copies its old
+  // runtime into the new Rig. Rebind all nested solvers on first use as
+  // well as on explicit reload, keeping motion and front arm ownership.
+  adoptSolvers(){
+    if(this.pin[0] instanceof Strand&&this.arms[0] instanceof Arm)return;
+    const take=old=>Object.assign(new Strand(1,1,0,0,0),old);
+    for(const key of ['pin','back','hair','earrings','pearls'])this[key]=this[key].map(take);
+    for(const key of ['fringe','extension','pendant','waist'])this[key]=take(this[key]);
+    this.bodice=this.bodice.map(old=>Object.assign(new Bodice(),old));
+    const near=this.arms.indexOf(this.nearest);
+    this.arms=this.arms.map(old=>Object.assign(new Arm(old.side),old,{profile:this.profile}));
+    this.nearest=this.arms[near];
+    for(const [key,layout] of [['frontHair',bob],['sweptHair',swept],['rearHair',rearLocks]]){
+      const old=this[key];
+      if(!old)continue;
+      const layer=this[key]=new HairLayer(layout);
+      layer.gain=old.gain;
+      for(const g of layer.guides){
+        const prev=old.guides?.find(a=>a.u===g.u);
+        if(prev?.chain.points.length!==g.chain.points.length)continue;
+        g.chain.points=prev.chain.points;
+        g.chain.ready=prev.chain.ready;
+      }
+    }
+    this.lids=Object.fromEntries(['closedL','closedR'].map(key=>
+      [key,Object.assign(new LidMotion(),this.lids?.[key])]));
+  }
+
   // Coordinates are expressed in the original 1086 x 1448 illustration.
   step(goal, dt, time, settings, hands = []) {
     const duration=clamp(dt,1/1000,3/32);
     const steps=Math.ceil(duration*64);
     const start=this.time??time;
     this.profile=settings.avatar===1?avatars.maltese:avatars.lunaria;
-    // The live updater preserves positions from the prior module graph.
-    // Adopt the new solvers once, without restarting the camera or clock.
-    if(!(this.pin[0] instanceof Strand)){
-      const adopt=old=>Object.assign(new Strand(1,1,0,0,0),old);
-      this.pin=this.pin.map(adopt);
-      this.back=this.back.map(adopt);
-      this.hair=this.hair.map(adopt);
-      this.fringe=adopt(this.fringe);
-      this.extension=adopt(this.extension);
-      for(const [key,layout] of [['frontHair',bob],['sweptHair',swept],['rearHair',rearLocks]]){
-        const old=this[key];
-        if(!old)continue;
-        this[key]=new HairLayer(layout);
-        for(const g of this[key].guides){
-          const prev=old.guides?.find(a=>a.u===g.u);
-          if(prev?.chain.points.length!==g.chain.points.length)continue;
-          g.chain.points=prev.chain.points;
-          g.chain.ready=prev.chain.ready;
-        }
-      }
-      this.lids={closedL:new LidMotion(),closedR:new LidMotion()};
-    }
+    this.adoptSolvers();
     for(const key of ['closedL','closedR']){
       const next=Number.isFinite(goal[key])?goal[key]:this.pose[key];
       this.pose[key]=this.lids[key].sample(next,this.pose[key],duration);
@@ -744,18 +768,24 @@ export class Rig {
     this.waist.solve(this.torso(...this.profile.waist), dt, damping, 0, 0);
   }
 
-  // The Maltese Head keyforms leave the chin close to the neck's axis
-  // during a turn. Let the jaw turn with the lips and the tip of the nose
-  // lead them both. Fade to zero before the ears and the orbital centres.
-  // Cubism and the fallback use this same offset for tracking landmarks.
-  malteseTurn(u,v){
+  // Model-space offsets shared by the Live2D head, its fallback, contact
+  // targets and the hair roots. Keep the chin on the collar axis while
+  // shortening the brow-to-chin distance, with a rounded lower cheek.
+  malteseShape(u,v){
     const x=(u-702)*.526,y=(v-925)*.526;
     const mid=Math.max(0,1-(x/215)**2)**2;
-    if(!mid)return 0;
-    const chin=23*ease((y+94)/184);
-    const tip=6*Math.exp(-(x*x+(y+52)**2)/1950);
-    const crown=12*ease((-y-170)/210);
-    return this.yaw*mid*(chin+tip+crown);
+    const lower=ease((y+135)/218);
+    const height=36*(1-lower)+34*ease((-y-131)/355);
+    const fullness=x*ease((268-Math.abs(x))/113)*(.026+.064*ease((y+123)/165));
+    // Preserve space beneath the far lash. The side locks and cheek
+    // receive the same amount, tapering away before the ear.
+    const far=x*Math.sign(this.yaw);
+    const temple=8*ease((far-104)/84)*ease((276-far)/84)*ease((160-Math.abs(y+126))/105);
+    const chin=26*ease((y+94)/184);
+    const tip=8*Math.exp(-(x*x+(y+52)**2)/1950);
+    const crown=13*ease((-y-170)/210);
+    const turn=this.yaw*(mid*(chin+tip+crown)+temple);
+    return {x:fullness+turn,y:height};
   }
 
   // Project the convex face using a separate depth for the nose and cheeks.
@@ -765,10 +795,11 @@ export class Rig {
     const depth = Math.max(0, 1 - (x/(dog?233:238))**2 - ((y + (dog?137:123))/255)**2);
     const nose = Math.exp(-((x*x + (y+49)**2)/2700));
     const cheek=dog?Math.exp(-(((Math.abs(x)-103)**2+(y+78)**2)/4700)):0;
+    const shape=dog?this.malteseShape(u,v):null;
     const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9)
-      +(dog?this.malteseTurn(u,v):0);
+      +(shape?.x??0);
     const jaw = 10 * this.pose.jaw * ease((v - 874)/195);
-    const dy = y + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
+    const dy = y + (shape?.y??0) + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
     const cos = this.cos, sin = this.sin;
     return {x:this.origin.x + cos * dx - sin * dy, y:this.origin.y + sin * dx + cos * dy};
   }

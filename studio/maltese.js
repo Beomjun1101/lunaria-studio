@@ -84,17 +84,20 @@ export function makeMaltese(parts){
   glow(light,210,321,13,36,'255,249,230',.38);
   glow(light,215,424,28,8,'180,79,65',.16);
   glow(light,215,452,58,24,'255,244,222',.35);
-  // Cache a soft contact shadow from the actual fringe silhouette. Only
-  // its position changes per frame, so no real-time blur or pixel readback.
+  // Bake the penumbra once in the fringe's own UVs. Inset the skin
+  // mask so the shadow cannot leave the cheeks when the tips swing.
   const shadow=document.createElement('canvas');
-  shadow.width=250;shadow.height=270;
+  shadow.width=280;shadow.height=299;
   const shade=shadow.getContext('2d');
-  shade.filter='blur(3px)';
-  shade.drawImage(parts.fringe,-10,-36,270,299);
+  shade.filter='blur(2.6px)';
+  shade.drawImage(parts.fringe,0,0,280,299);
   shade.filter='none';
   shade.globalCompositeOperation='source-in';
-  shade.fillStyle='rgba(115,46,50,.235)';
-  shade.fillRect(0,0,250,270);
+  shade.fillStyle='rgba(110,46,46,.205)';
+  shade.fillRect(0,0,280,299);
+  shade.globalCompositeOperation='destination-in';
+  shade.drawImage(lit,43,51,194,239);
+  parts.fringeShadow=shadow;
   parts.litSkin=lit;
   const face=document.createElement('canvas');
   face.width=500;
@@ -127,8 +130,6 @@ export function makeMaltese(parts){
     puppyEye(ctx,parts,p,0);
     puppyEye(ctx,parts,p,1);
     puppyMouth(ctx,parts,p);
-    const drift=rig?.frontHair?.offset(.50,.53);
-    ctx.drawImage(shadow,(drift?.x??0)*.75-4*yaw,3+(drift?.y??0)*.75-4*nod,500,540);
     ctx.restore();
   }
   function thumbnail(target,style){
@@ -138,6 +139,7 @@ export function makeMaltese(parts){
     c.scale(.31,.31);
     c.translate(322,85);
     c.drawImage(face,-250,0);
+    c.drawImage(shadow,-280,-73,560,598);
     c.drawImage(parts.fringe,-280,-79,560,598);
     c.drawImage(parts.left,earX(0),-33,earWidth,295);
     c.drawImage(parts.right,earX(1),-33,earWidth,295);
@@ -190,7 +192,7 @@ export function drawMaltese(draw,rig,head,front,garment){
     const center=project(x,socketY);
     const temple=project(x+side*64,socketY);
     const span=side*((temple.x-center.x)*rig.cos+(temple.y-center.y)*rig.sin)/64;
-    return {...center,scale:clamp(1+(span-1)*.48,.85,1.025)};
+    return {...center,scale:clamp(1+(span-1)*.62,.82,1.025)};
   });
   draw('dogFace',40,40,(u,v)=>{
     const x=500*u-250,y=540*v;
@@ -198,7 +200,11 @@ export function drawMaltese(draw,rig,head,front,garment){
     const smile=rig.pose.smile+rig.pose.joy*.45;
     const pt=project(x+cheek*smile*x*.018,y-cheek*smile*6);
     const dx=x-(x<0?-socketX:socketX),dy=y-socketY;
-    const weight=ease((84-Math.abs(dx))/43)*ease((110-Math.abs(dy))/63);
+    // The nasal side must taper to zero before the bridge. On the
+    // outside spread the transition across the lid and the temple.
+    const radial=x<0?-dx:dx;
+    const socket=radial>0?ease((95-radial)/59):ease((84+radial)/43);
+    const weight=socket*ease((110-Math.abs(dy))/63);
     if(weight){
       const center=sockets[x<0?0:1];
       pt.x+=weight*(center.x+center.scale*(dx*rig.cos-dy*rig.sin)-pt.x);
@@ -207,7 +213,7 @@ export function drawMaltese(draw,rig,head,front,garment){
     return pt;
   });
   const gain=Math.tanh(rig.settings.front*rig.settings.sway/5900);
-  draw('fringe',28,32,(u,v)=>{
+  function fringe(u,v){
     const x=560*u-280,y=598*v-79;
     // Curl the existing side tips toward the jaw. Leave the bangs,
     // parting, coloured lock and ear roots in their original positions.
@@ -228,7 +234,16 @@ export function drawMaltese(draw,rig,head,front,garment){
     if(!weight)return pt;
     const tail=rig.extension.offset(clamp((v-.085)/.47),gain);
     return {x:pt.x+weight*4*Math.tanh(tail.x/40),y:pt.y+weight*1.5*Math.tanh(tail.y/23)};
+  }
+  // Apply the same bend, lock and temple constraints to both passes.
+  // A small light offset is fixed in head space, not screen space.
+  const sx=-4*rig.yaw,sy=6-3*rig.nod;
+  const dx=sx*rig.cos-sy*rig.sin,dy=sx*rig.sin+sy*rig.cos;
+  draw('fringeShadow',28,32,(u,v)=>{
+    const pt=fringe(u,v);
+    return {x:pt.x+dx,y:pt.y+dy};
   });
+  draw('fringe',28,32,fringe);
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;
     const ear=rig.ears[i]*rig.settings.earrings/75;
