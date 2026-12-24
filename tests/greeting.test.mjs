@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Greeting} from '../studio/greeting.js';
+import {Greeting,HeadShake} from '../studio/greeting.js';
 import {Rig,rest} from '../studio/physics.js';
 import {validFrame} from '../studio/clock.js';
 import {projection} from '../studio/render.js';
@@ -9,6 +9,42 @@ import {gestureDemo} from './gesture-fixtures.mjs';
 const dt=1/32;
 const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const live=style=>gestureDemo(style,.25).map(h=>h&&{...h,confidence:.96});
+
+test('Head shake eases through two diminishing cycles and the rig settles at the live heading',()=>{
+  for(const avatar of [0,1])for(const fps of [16,24,32,60]){
+    const shake=new HeadShake(),rig=new Rig(),turns=[];
+    const input=Object.freeze({...rest,closedL:.8,tongue:.9,gazeX:.4,jaw:.19});
+    assert.equal(shake.sample(input,1/fps),input);
+    shake.start();
+    for(let n=1;n<=2*fps;n++){
+      if(n===Math.round(.55*fps))shake.start();
+      const frame=shake.sample(input,1/fps);
+      for(const key of ['closedL','tongue','gazeX','jaw'])assert.equal(frame[key],input[key]);
+      rig.step(frame,1/fps,n/fps,{avatar});
+      turns.push(rig.yaw);
+      assert.ok(Math.abs(rig.yaw)<.65&&Math.abs(rig.roll)<.04);
+    }
+    const peaks=[];
+    for(const yaw of turns){
+      if(Math.abs(yaw)<.08)continue;
+      if(!peaks.length||Math.sign(yaw)!==Math.sign(peaks.at(-1)))peaks.push(yaw);
+      else if(Math.abs(yaw)>Math.abs(peaks.at(-1)))peaks[peaks.length-1]=yaw;
+    }
+    assert.deepEqual(peaks.map(Math.sign),[-1,1,-1,1]);
+    assert.ok(peaks[0]<peaks[2]&&peaks[1]>peaks[3]);
+    assert.ok(Math.abs(turns.at(-1))<.001);
+    assert.equal(shake.active,false);
+    shake.start();
+    let live;
+    for(let i=0;i<fps*1.25;i++){
+      live=shake.sample({...rest,yaw:i<fps/2?-.8:.6},1/fps);
+      assert.ok(Math.abs(live.yaw)<=1);
+    }
+    assert.equal(live.yaw,.6);
+    shake.start();shake.reset();
+    assert.equal(shake.sample(input,1/fps),input);
+  }
+});
 
 test('One C tap completes a visible wave and lowers the right arm without a camera',()=>{
   const wave=new Greeting(),rig=new Rig(),input=[];

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Detector} from '../studio/detector.js';
 import {TongueSensor} from '../studio/tongue-sensor.js';
+import {TongueTracker} from '../studio/camera.js';
 
 // The entire fixture uses analytic colors in landmark coordinates.
 // No camera, video, image, browser or DOM is involved.
@@ -111,6 +112,34 @@ test('Optical protrusion remains distinguishable after rotation, exposure and or
   assert.ok(ordinary.every(v=>v>=0&&v<.3));
   for(const [label,items] of Object.entries({clean,shallow,ordinary}))
     t.diagnostic(label+' ('+items.length+') '+Math.min(...items).toFixed(3)+'–'+Math.max(...items).toFixed(3));
+});
+
+test('A visible tongue can trigger the uncalibrated tracker when the lower lip follows its tip',t=>{
+  canvas(t);
+  const sensor=new TongueSensor();
+  function hold(options,offset){
+    const {frame,points}=fixture(options);
+    // Keep the actual pixels fixed. Only perturb the lower lip estimate.
+    const shifted=fixture({...options,gap:options.gap+offset}).points;
+    for(const id of [14,17])points[id]=shifted[id];
+    const tracker=new TongueTracker(),pose={yaw:0,pitch:0,jaw:.4};
+    for(let i=0;i<12;i++){
+      const signal=sensor.sample(frame,points,pose);
+      assert.ok(Number.isFinite(signal));
+      tracker.sample(pose,signal,32*i);
+    }
+    return tracker.value;
+  }
+  for(const angle of [-.31,0,.24]){
+    for(const offset of [6,7,8])
+      assert.ok(hold({angle,gap:8,protrusion:8},offset)>.8);
+    // During speech the lower lip can instead be underestimated. A tongue
+    // still behind the teeth and a thick red lip must not become a gesture.
+    for(const offset of [-4,-3,0]){
+      assert.equal(hold({angle,gap:18,inside:true,teeth:true},offset),0);
+      assert.equal(hold({angle,gap:12,lip:[215,28,64],thickness:6},offset),0);
+    }
+  }
 });
 
 test('Ambiguous evidence does not sample a clipped, masked, dark, tiny or turned face',t=>{

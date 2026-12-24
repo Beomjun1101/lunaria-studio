@@ -80,6 +80,7 @@
           </div>
           <p id="guideHint"></p>
           <progress id="guideProgress" max="1" value="0" aria-label="현재 자세 측정 진행률"></progress>
+          <button type="button" id="retryReference" hidden>기준 다시 맞추기</button>
         </div>
         <div class="row" id="fitControls">
           <button id="calibrate" hidden><i data-icon="focus"></i>정면 맞추기</button>
@@ -90,7 +91,7 @@
             <label><input id="autoTongue" type="checkbox" checked autocomplete="off">웹캠 메롱 인식</label>
             <button id="fitTongue" type="button" hidden>메롱 맞추기</button>
           </div>
-          <p id="tongueHint" class="hint" role="status">입 주변만 이 기기에서 분석해요. 영상은 저장하지 않아요.</p>
+          <p id="tongueHint" class="hint" role="status">입과 양 볼의 변화를 이 기기에서만 분석해요. 영상은 저장하지 않아요.</p>
           <progress id="tongueProgress" max="1" value="0" aria-label="혀 동작 측정 진행률" hidden></progress>
         </div>
         <div id="faceLibrary" hidden>
@@ -201,6 +202,7 @@
           </div>
           <p class="hint">웹캠 표정에 원하는 동작을 더해요. 다른 표정을 선택하면 조합이 풀려요. 혀를 내밀어도 반응이 약하면 웹캠에서 ‘메롱 맞추기’를 눌러 주세요.</p>
         </details>
+        <button class="sub" id="headShake" type="button" title="고개를 좌우로 두 번 흔들어요"><i data-icon="motion"></i>도리도리</button>
         <div id="shortcuts" aria-label="등록된 단축키"></div>
         <p class="hint" id="shortcutStatus" role="status"></p>
         <details id="keyEditor">
@@ -214,6 +216,7 @@
             <button id="resetShortcuts" type="button">기본 키 복원</button>
           </div>
           <p class="hint">‘유지’는 다음 표정을 고를 때까지 적용돼요. 웃기와 인사는 키를 누르는 동안만 동작해요.</p>
+          <p class="hint">도리도리는 한 번 누르면 고개를 좌우로 흔들고 원래 자세로 돌아와요.</p>
           <p class="hint" id="mixKeyHelp" hidden>‘조합’ 키를 여러 개 누르면 효과가 겹쳐요. 손을 떼면 해당 효과만 풀려요.</p>
           <p class="hint">이미 쓰는 키를 고르면 두 키가 바뀌어요. 설정은 아바타별로 저장돼요.</p>
         </details>

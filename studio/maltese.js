@@ -2,9 +2,22 @@ import {clamp,ease,express,rest} from './physics.js';
 import {puppyEye,puppyMouth,socketX,socketY} from './puppy-face.js';
 import {paintFeature,proportions} from './proportions.js';
 
-// Horizontal distance from the face centre to the inner ear edge.
-const earInset=150,earWidth=208;
-const earX=side=>side?earInset:-earInset-earWidth;
+// Share the ear placement across the animated mesh, contact shadow and preview.
+const earInset=136,earWidth=208,earTop=-45,earHeight=295;
+// Rotate around the tuft on the crown so the ear hangs closer to the bob.
+const rootX=earInset+26,rootV=.125;
+const earFrames=[-1,1].map(side=>{
+  const angle=side*.145,cos=Math.cos(angle),sin=Math.sin(angle);
+  const dx=side<0?26-earWidth:-26,dy=-rootV*earHeight;
+  return {cos,sin,x:side*rootX+cos*dx-sin*dy,y:earTop+sin*dx+(cos-1)*dy};
+});
+function paintEar(ctx,image,index,offsetX=0,offsetY=0){
+  const {cos,sin,x,y}=earFrames[index];
+  ctx.save();
+  ctx.transform(cos,sin,-sin,cos,x+offsetX,y+offsetY);
+  ctx.drawImage(image,0,0,earWidth,earHeight);
+  ctx.restore();
+}
 
 export const maltesePaths=Object.fromEntries(
   'lip knit lace pad cuff skin eyes chestnut ruby fringe left right blink'.split(' ').map(k=>[k,'maltese/'+k])
@@ -64,12 +77,22 @@ function bobDepth(parts,context){
   // moving ear tips. The roots remain fixed in the same fringe coordinates.
   const hair=layer(560,598),contact=layer(560,598);
   hair.drawImage(parts.fringe,0,0,560,598);
+  // The source has two matching dark folds at the parting. Blend the
+  // right fold into the ivory crown, tapering into the outer strand.
+  const crown=hair.createLinearGradient(297,0,417,0);
+  crown.addColorStop(0,'#f3eee9');
+  crown.addColorStop(.27,'#f5f1ed');
+  crown.addColorStop(.65,'#f4efea');
+  crown.addColorStop(1,'rgba(244,239,234,0)');
+  hair.fillStyle=crown;
+  hair.fill(new Path2D('M297 46 C318 10 373 23 422 140 C375 63 335 49 297 46Z'));
   contact.filter='blur(8px)';
+  const shadeTop=earTop+79+14;
   for(const [i,ear] of [parts.left,parts.right].entries()){
-    contact.drawImage(ear,280+earX(i)+(i?-9:9),60,earWidth,295);
+    paintEar(contact,ear,i,280+(i?-9:9),shadeTop-earTop);
   }
   contact.filter='none';
-  const shadow=contact.createLinearGradient(0,60,0,327);
+  const shadow=contact.createLinearGradient(0,shadeTop,0,shadeTop+267);
   shadow.addColorStop(0,'rgba(102,63,74,.28)');
   shadow.addColorStop(.42,'rgba(107,65,81,.49)');
   shadow.addColorStop(1,'rgba(108,72,96,0)');
@@ -237,8 +260,8 @@ export function makeMaltese(parts,software=false){
     c.drawImage(preview.canvas,-250,0);
     c.drawImage(shadow,-280,-73,560,598);
     c.drawImage(parts.fringe,-280,-79,560,598);
-    c.drawImage(parts.left,earX(0),-33,earWidth,295);
-    c.drawImage(parts.right,earX(1),-33,earWidth,295);
+    paintEar(c,parts.left,0);
+    paintEar(c,parts.right,1);
   }
   return {face,paint,thumbnail};
 }
@@ -370,21 +393,21 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;
     const ear=rig.ears[i]*rig.settings.earrings/75;
-    const swing=(rig.earSwing?.[i]??0)*rig.settings.earrings/75+ear*side;
+    const swing=(rig.earSwing?.[i]??0)*rig.settings.earrings/75+ear*side*.68;
+    const drag=((rig.earTips?.[i]??0)-(rig.earSwing?.[i]??0))*rig.settings.earrings/75;
+    const far=ease(side*rig.yaw);
+    const base=earFrames[i];
     draw(key,10,16,(u,v)=>{
-      const x=earX(i)+earWidth*u;
-      const pt=project(clamp(x,-340,340),295*v-33);
+      const x=base.x+base.cos*earWidth*u-base.sin*earHeight*v;
+      const y=base.y+base.sin*earWidth*u+base.cos*earHeight*v;
+      const pt=project(clamp(x,-340,340),y);
       // The far ear turns behind the temple. Keep its root attached and
       // reduce the projected width towards the outside edge.
-      const far=ease(side*rig.yaw);
-      const extra=x-clamp(x,-340,340)-far*(x-side*earInset)*.23;
-      const drag=((rig.earTips?.[i]??0)-(rig.earSwing?.[i]??0))*rig.settings.earrings/75;
+      const extra=x-clamp(x,-340,340)-far*(x-side*rootX)*.17;
       const bend=swing+drag*ease((v-.28)/.67)*.78;
-      // The hanging fold clears the temple gradually. A turn brings the
-      // near ear forward while the far one wraps around the crown.
-      const flare=ease((v-.11)/.74)*(1-.38*far);
-      const drop=-15*(1-Math.cos(bend))*v-ear*90*v*v-10*flare;
-      const across=extra+Math.sin(bend)*68*v*v+side*(ear*v*12+30*flare);
+      const free=clamp((v-rootV)/(1-rootV));
+      const drop=-15*(1-Math.cos(bend))*free-ear*90*free*free;
+      const across=extra+Math.sin(bend)*68*free*free;
       return {x:pt.x+across*rig.cos-drop*rig.sin,
         y:pt.y+across*rig.sin+drop*rig.cos};
     });

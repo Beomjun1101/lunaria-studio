@@ -120,6 +120,58 @@ test('Recovery preserves the actual seven-step calibration including asymmetric 
   assert.ok(Math.abs(speaking.jaw-.95)<.025);
 });
 
+async function reachTongueStep(t){
+  const session=await setup(t);
+  const {camera,hold}=session;
+  camera.setCalibrationAvatar('maltese');
+  camera.beginGuide();
+  const front={...rest,yaw:.105,jaw:.06,eyeMeasured:true,tongueSignal:0};
+  for(const pose of [front,{...front,yaw:front.yaw-.32},{...front,yaw:.69},
+    {...front,closedL:.74,closedR:.81},{...front,closedL:.94},{...front,closedR:.9},
+    {...front,cheekSignal:.444},{...front,cheekSignal:.476},
+    {...front,jaw:.38,tongueSignal:.04},{...front,smile:.74}])await hold(pose);
+  assert.equal(camera.guide.step,'tongue');
+  assert.equal(camera.tongueState.step,3);
+  // A valid tip that the unfitted tracker would reject.
+  return {...session,front,tip:{...front,jaw:.25,tongueSignal:.45}};
+}
+
+test('Recovery during the last Maltese hold resets progress but keeps the validated vowel',async t=>{
+  const {camera,device,streams,advance,hold,front,tip}=await reachTongueStep(t);
+  device.pose=tip;
+  await advance(150);
+  assert.ok(camera.guide.progress>0&&camera.guide.progress<1);
+  streams[0].track.disconnect();
+  assert.equal(camera.guide.step,'tongue');
+  assert.equal(camera.guide.progress,0);
+  await hold(front);
+  assert.equal(streams.length,2);
+  assert.equal(camera.guide.step,'tongue');
+  assert.equal(camera.tongueState.step,3);
+  assert.equal(camera.guide.progress,0);
+  assert.equal(camera.tongueState.fitted,false);
+  await hold(tip);
+  assert.equal(camera.guide.step,'done');
+  assert.equal(camera.tongueState.fitted,true);
+});
+
+test('Same-camera recovery after the guide keeps the tongue fit without replaying the expression',async t=>{
+  const {camera,streams,hold,front,tip}=await reachTongueStep(t);
+  await hold(tip);
+  assert.equal(camera.guide.step,'done');
+  camera.cancelGuide();
+  assert.ok((await hold(tip)).tongue>.9);
+  streams[0].track.disconnect();
+  assert.equal(camera.tongueState.value,0);
+  const neutral=await hold(front);
+  assert.equal(streams.length,2);
+  assert.equal(camera.guide,null);
+  assert.equal(camera.tongueState.fitted,true);
+  assert.equal(camera.tongueState.value,0);
+  assert.equal(neutral.tongue,0);
+  assert.ok((await hold(tip)).tongue>.9);
+});
+
 test('Explicit stop cancels a queued retry and late device events cannot turn the camera back on',async t=>{
   const {camera,streams,requests,advance,video}=await setup(t);
   streams[0].track.disconnect();

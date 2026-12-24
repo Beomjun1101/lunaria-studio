@@ -66,6 +66,64 @@ export function mouthShape(points,aspect,faceWidth,scores){
   return {jaw,round:clamp(round)};
 }
 
+// The bundled cheekPuff score can stay near zero even when both lower
+// cheeks expand. Compare each side with the same person's resting face.
+// The upper face supplies the scale and roll axis, independent of the jaw.
+function cheekWidths(points,aspect){
+  if(!(aspect>0)||!points)return null;
+  const ids=[127,356,234,454,132,58,215,361,288,435,61,291,13,14];
+  if(!ids.every(i=>valid(points[i])))return null;
+  const [a,b,c,d]=[points[127],points[356],points[234],points[454]];
+  const x=(b.x-a.x+d.x-c.x)/2,y=(b.y-a.y+d.y-c.y)/(2*aspect);
+  const width2=x*x+y*y;
+  if(width2<.08**2||x<.8*Math.sqrt(width2))return null;
+  const cx=(a.x+b.x+c.x+d.x)/4,cy=(a.y+b.y+c.y+d.y)/4;
+  const along=i=>((points[i].x-cx)*x+(points[i].y-cy)*y/aspect)/width2;
+  const mouth=along(291)-along(61);
+  const gap=((points[14].y-points[13].y)*x/aspect-(points[14].x-points[13].x)*y)/width2;
+  if(mouth<.18||mouth>.48||Math.abs(gap)>.022)return null;
+  const left=[132,58,215].map(i=>-2*along(i));
+  const right=[361,288,435].map(i=>2*along(i));
+  return [...left,...right].every(v=>v>.48&&v<1.24)?{left,right,mouth}:null;
+}
+
+function cheekLift(state,pose,score,points,aspect,time,dt){
+  if(pose.mouthCovered||pose.jaw>.065||pose.smile>.35||pose.round>.7||
+     Math.abs(pose.yaw)>.36||Math.abs(pose.pitch)>.55)return 0;
+  const widths=cheekWidths(points,aspect);
+  if(!widths)return 0;
+  const quiet=score<.14&&pose.smile<.22&&pose.round<.24;
+  const base=state.neutral;
+  if(!base||Math.abs(pose.pitch-base.pitch)>.16||Math.abs(pose.yaw-base.yaw)>.21){
+    if(quiet)state.neutral={...widths,since:time,pitch:pose.pitch,yaw:pose.yaw,count:1};
+    return 0;
+  }
+  const change=side=>median(widths[side].map((value,i)=>value-base[side][i]));
+  const l=change('left'),r=change('right');
+  // A noisy first frame must not make a neutral expression look inflated.
+  if(!base.ready){
+    if(!quiet||Math.max(Math.abs(l),Math.abs(r))>.035){
+      state.neutral=undefined;
+      return 0;
+    }
+    base.count++;
+    base.ready=base.count>=4&&time-base.since>=250;
+  }
+  // Allow a downward correction after a session starts on inflated cheeks.
+  // Never absorb a held expansion into the idle reference.
+  if(!base.ready||quiet&&Math.max(l,r)<.018&&Math.abs(l-r)<.055){
+    const alpha=base.ready?1-Math.exp(-dt/(Math.max(l,r)<-.015?170:1700)):1/base.count;
+    for(const side of ['left','right'])for(let i=0;i<3;i++)
+      base[side][i]+=(widths[side][i]-base[side][i])*alpha;
+    base.mouth+=(widths.mouth-base.mouth)*alpha;
+    return 0;
+  }
+  if(widths.mouth<base.mouth*.76||widths.mouth>base.mouth*1.10||
+     Math.abs(l-r)>.07||Math.max(l,r)>.18)return 0;
+  const threshold=.022+.02*Math.max(pose.round,pose.smile);
+  return clamp((Math.min(l,r)-threshold)/.044);
+}
+
 // Cheek inflation is a sustained gesture. Require two separate camera
 // observations before moving the cheeks, then use elapsed capture time
 // so a slow camera does not need a long hold. Learn only quiet, relaxed
@@ -74,13 +132,17 @@ export class MouthGestures {
   last=-Infinity;
   puff=0;
   tongue=0;
-  sample(pose,scores,time){
+  sample(pose,scores,time,points,aspect){
     const elapsed=time-this.last;
     this.last=time;
     if(elapsed>1500||elapsed<0)this.floor=undefined;
     if(elapsed>240||elapsed<0||pose.mouthCovered){
       this.puff=this.tongue=0;
       this.pendingPuff=this.pendingTongue=false;
+      this.liftSince=undefined;
+      // Clear an active gesture on a dropped frame, but keep the learned
+      // resting width through a short inference stall on a loaded webcam.
+      if(elapsed>480||elapsed<0)this.neutral=undefined;
     }
     if(pose.mouthCovered)return {puff:0,tongue:0};
     const dt=Math.min(125,Math.max(0,elapsed));
@@ -99,7 +161,11 @@ export class MouthGestures {
     // Keep strong independent evidence during a wink or a slight head turn.
     const effort=Math.max(pose.round,pose.smile,clamp((Math.abs(pose.yaw)-.48)/.38));
     const threshold=floor+.088+.13*effort;
-    const puff=clamp((score-threshold)/(.62-threshold))*(1-speech);
+    const lift=hasPuff?cheekLift(this,pose,score,points,aspect,time,dt):0;
+    if(lift>.04)this.liftSince??=time;
+    else this.liftSince=undefined;
+    const sustained=time-this.liftSince>=80?lift:0;
+    const puff=Math.max(clamp((score-threshold)/(.62-threshold))*(1-speech),sustained);
     // The bundled model has no tongueOut category. A microphone, open
     // mouth and lip shape cannot establish that the tongue is showing.
     const hasTongue=Number.isFinite(scores.tongueOut);
@@ -112,7 +178,7 @@ export class MouthGestures {
     };
     this.puff=hasPuff?follow(this.puff,puff,this.pendingPuff):0;
     this.tongue=hasTongue?follow(this.tongue,tongue,this.pendingTongue):0;
-    this.pendingPuff=puff>.04;
+    this.pendingPuff=puff>.04||lift>.04;
     this.pendingTongue=tongue>.04;
     return {puff:this.puff,tongue:this.tongue};
   }

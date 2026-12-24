@@ -76,6 +76,10 @@ const turn=()=>new Promise(resolve=>setTimeout(resolve,0));
 self.onmessage=async ({data})=>{
   const {frame,time,type}=data;
   try{
+    if(type==='cheeks'){
+      detector?.setCheekEnabled?.(data.enabled===true);
+      return;
+    }
     if(type==='tongue'){
       detector?.setTongueEnabled?.(data.enabled===true);
       return;
@@ -104,12 +108,13 @@ self.onmessage=async ({data})=>{
     }
     if(type==='body')return detectBody(frame,time);
     detector.loaded=!!data.loaded;
-    if(ready && pending===null && time-lastBody>=(detector.loaded?95:50)){
+    const plan=detector.scanPlan?.(time);
+    if(ready && pending===null && time-lastBody>=(plan?.bodyInterval??(detector.loaded?95:50))){
       // Send immediately resolved copies before starting synchronous WASM.
       // A slow resize is never on the critical path for face or fingers.
       await Promise.race([sendBody(frame,time),turn()]);
     }
-    const scan=detector.scan(frame,time);
+    const scan=detector.scan(frame,time,plan);
     // A body reply may already be in the event queue after the face and
     // hand scan. Give it one turn without waiting for slow pose inference.
     if(pending!==null)await turn();

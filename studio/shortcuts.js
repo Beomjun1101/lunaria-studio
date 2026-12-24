@@ -20,7 +20,7 @@ const mixes=new Map([
   ['mixTongue',['tongue','혀 내밀기']]
 ]);
 export function mixIds(){return [...mixes.keys()];}
-const motion=pose=>pose==='laugh'||pose==='wave'||mixes.has(pose);
+const motion=pose=>pose==='laugh'||pose==='wave'||pose==='shake'||mixes.has(pose);
 
 export function validBindings(list,allowed){
   if(!Array.isArray(list)||list.length>codes.length||
@@ -38,8 +38,8 @@ export function savedBindings(saved){
   return saved??defaults;
 }
 
-export function expressionKeys(onSelect,poseIds=['happy']){
-  const allowed=new Set([...poseIds,'laugh','wave']);
+export function expressionKeys(onSelect,poseIds=['happy'],onShake=()=>{}){
+  const allowed=new Set([...poseIds,'laugh','wave','shake']);
   const pressed=new Set();
   const tapped=new Set();
   let held=[],composing=false,pending='',bindings;
@@ -75,7 +75,10 @@ export function expressionKeys(onSelect,poseIds=['happy']){
     e.preventDefault();
     if(pressed.has(code))return;
     pressed.add(code);
-    if(mixes.has(binding.pose)){
+    if(binding.pose==='shake'){
+      // Independent one-shot. Do not interrupt a held face or wave.
+      onShake();
+    }else if(mixes.has(binding.pose)){
       tapped.add(binding.pose);
     }else if(!binding.hold){
       held=[];
@@ -130,7 +133,7 @@ export function expressionKeys(onSelect,poseIds=['happy']){
 // The pose buttons are the source of truth for names and available styles.
 // Only resolved motion parameters go to the renderer and broadcast output.
 export function shortcutEditor($,poses,keys,readJSON,writeSetting){
-  const labels=new Map([['laugh','웃기'],['wave','인사'],
+  const labels=new Map([['laugh','웃기'],['wave','인사'],['shake','도리도리'],
     ...poses.map(b=>[b.dataset.pose,b.textContent.trim()])]);
   const list=$('keyRows'),strip=$('shortcuts'),add=$('addShortcut');
   let rows=[],chips=[],last='';
@@ -167,7 +170,8 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
       next[i]={code,pose:value,hold:motion(value)||(!motion(pose)&&hold)};
       apply(next,true);
     });
-    const behavior=menu(key+' 키 적용 방식',[['select','유지'],['hold','누를 때만']],hold?'hold':'select',value=>{
+    const modes=pose==='shake'?[['hold','한 번 재생']]:[['select','유지'],['hold','누를 때만']];
+    const behavior=menu(key+' 키 적용 방식',modes,hold?'hold':'select',value=>{
       const next=rows.slice();
       next[i]={code,pose,hold:value==='hold'};
       apply(next,true);
@@ -190,15 +194,15 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
     chips=rows.map(({code,pose,hold})=>{
       const chip=node('span');
       chip.append(node('kbd',code.at(-1)),node('span',labels.get(pose)));
-      chip.title=hold?'누르는 동안만 적용':'다른 표정을 선택할 때까지 유지';
+      chip.title=pose==='shake'?'누르면 한 번 재생':hold?'누르는 동안만 적용':'다른 표정을 선택할 때까지 유지';
       return chip;
     });
     strip.replaceChildren(...chips);
     strip.hidden=!rows.length;
     last='';
     add.disabled=rows.length===codes.length;
-    for(const button of poses){
-      const map=rows.filter(b=>b.pose===button.dataset.pose).map(b=>b.code.at(-1));
+    for(const button of [...poses,$('headShake')]){
+      const map=rows.filter(b=>b.pose===(button.dataset.pose??'shake')).map(b=>b.code.at(-1));
       if(map.length)button.setAttribute('aria-keyshortcuts',map.join(' '));
       else button.removeAttribute('aria-keyshortcuts');
     }
@@ -229,7 +233,8 @@ export function shortcutEditor($,poses,keys,readJSON,writeSetting){
       const mix=mixes.get(rows[i].pose);
       chip.dataset.active=String(mix?!!held[mix[0]]:rows[i].pose===active&&rows[i].hold===!!temporary);
     });
-    $('shortcutStatus').textContent=!rows.length?'단축키를 추가해 표정을 지정하세요.':
+    $('shortcutStatus').textContent=temporary==='shake'?'고개를 좌우로 흔드는 중이에요.':
+      !rows.length?'단축키를 추가해 표정을 지정하세요.':
       temporary==='laugh'?'웃는 중이에요.':temporary==='wave'?'오른손으로 인사하는 중이에요.':
       temporary?labels.get(active)+' · 키를 놓으면 원래 표정으로 돌아와요.':
       '현재 표정 · '+labels.get(selected);

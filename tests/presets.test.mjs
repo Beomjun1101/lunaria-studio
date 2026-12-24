@@ -25,6 +25,14 @@ function sample(storage=memory(),voice={mode:'vcclient',pitch:3,robot:false}){
   },storage);
 }
 
+test('Head shake bindings travel per avatar without becoming a default expression',()=>{
+  const p=sample();
+  for(const profile of Object.values(p.profiles))profile.shortcuts.push({code:'KeyS',pose:'shake',hold:true});
+  assert.deepEqual(decodePreset(JSON.stringify(p)),p);
+  p.profiles.maltese.defaultPose='shake';
+  assert.throws(()=>decodePreset(JSON.stringify(p)));
+});
+
 test('Portable snapshot transfers both avatars, manual joints, expressions, keymap and voice controls only',async()=>{
   const source=memory([
     ['lunaria.motion',JSON.stringify({emotion:33,wideArms:true,device:'never-copy'})],

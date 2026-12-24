@@ -4,6 +4,7 @@ import {Eyelids} from './eyelids.js';
 import {faceAxes,mouthShape,MouthGestures} from './face-nodes.js';
 import {collectFaceNodes} from './node-view.js';
 import {TongueSensor} from './tongue-sensor.js';
+import {CheekSensor} from './cheek-sensor.js';
 
 const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
 
@@ -203,6 +204,11 @@ export class Detector {
   setTongueEnabled(enabled){
     this.tongueSensor=enabled?new TongueSensor():null;
   }
+  setCheekEnabled(enabled){
+    if(enabled){this.cheekSensor??=new CheekSensor();return;}
+    this.cheekSensor?.dispose();
+    this.cheekSensor=null;
+  }
   lastFace = -Infinity;
   lastPose = -Infinity;
   lastBody = -Infinity;
@@ -304,25 +310,60 @@ export class Detector {
       this.lastBody=time;
     }
   }
-  scan(frame,time){
-    // Always run the face task first. When both hands have been outside
-    // the crop, do not spend every camera frame looking for two palms.
-    const face=this.faceModel.detectForVideo(frame,time);
-    const wristVisible=time-this.lastBody<150&&[15,16].some(index=>{
+  visibleWrist(time){
+    return time-this.lastBody<(this.loaded?220:150)&&[15,16].some(index=>{
       const p=this.body?.[index];
       return confidence(p)>.48&&p.y>=0&&p.y<=1&&p.x>=0&&p.x<=1;
     });
-    const wait=wristVisible?42:this.loaded?106:74;
-    if(this.emptyHands>=4&&time-this.lastPalm<wait)return {face,hands:null};
+  }
+  scanPlan(time){
+    // At 6–9 Hz the usual 95/106 ms budgets run all three networks on
+    // every frame. Stagger idle probes only after four empty hand scans.
+    // A visible wrist or active hand always keeps the full scan cadence.
+    const gap=time-this.lastScan;
+    const sparse=this.loaded!==false&&gap>=80&&gap<180;
+    const idle=this.emptyHands>=4&&!this.visibleWrist(time);
+    const skipPalm=idle&&(sparse?this.lastPalm===this.lastScan:time-this.lastPalm<(this.loaded?106:74));
+    const bodyInterval=idle&&sparse&&!skipPalm?180:this.loaded?95:this.poseModel?48:50;
+    return {skipPalm,bodyInterval};
+  }
+  scanHands(frame,time){
     const hands=this.handModel.detectForVideo(frame,time);
     this.lastPalm=time;
     this.emptyHands=hands?.landmarks?.length?0:(this.emptyHands||0)+1;
-    return {face,hands};
+    return hands;
+  }
+  scan(frame,time,plan=this.scanPlan(time)){
+    this.lastScan=time;
+    const face=this.faceModel.detectForVideo(frame,time);
+    const hands=plan.skipPalm?null:this.scanHands(frame,time);
+    return {face,hands,skippedPalm:plan.skipPalm,bodyInterval:plan.bodyInterval};
   }
   infer(frame,timestamp,scan) {
     const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
     if (!Number.isFinite(aspect) || aspect<=0) return null;
-    const {face:result,hands}=scan??this.scan(frame,timestamp);
+    const capture=scan??this.scan(frame,timestamp);
+    const result=capture.face;
+    // Leave processing time for the fingers and facial expression. Shoulder
+    // motion is slower, so sample it at most about 20 times per second.
+    if(this.poseModel&&timestamp-this.lastPose>=(capture.bodyInterval??48)){
+      this.lastPose=timestamp;
+      try{
+        const body=this.poseModel.detectForVideo(frame,timestamp)?.landmarks?.[0];
+        this.feedBody(body,timestamp);
+        this.poseErrors=0;
+      }catch{
+        this.poseErrors=(this.poseErrors||0)+1;
+        if(this.poseErrors>=3){
+          this.poseModel.close();
+          this.poseModel=null;
+        }
+      }
+    }
+    // A body reply can arrive after the scan. Check the current frame for
+    // a newly raised hand before trusting a blink or exposed mouth.
+    const hands=capture.skippedPalm&&this.visibleWrist(timestamp)?
+      this.scanHands(frame,timestamp):capture.hands;
     const points=result?.faceLandmarks?.[0];
     const eyes=eyeCenters(points);
     const previous=this.reference,age=timestamp-this.lastFace;
@@ -339,22 +380,6 @@ export class Detector {
       const span=distance(points[454],points[234],aspect);
       const ratio=distance(...eyes,aspect)/(2*span);
       if(ratio>.13&&ratio<.33)this.halfSpan=ratio;
-    }
-    // Leave processing time for the fingers and facial expression. Shoulder
-    // motion is slower, so sample it at most about 20 times per second.
-    if(this.poseModel&&timestamp-this.lastPose>=48){
-      this.lastPose=timestamp;
-      try{
-        const body=this.poseModel.detectForVideo(frame,timestamp)?.landmarks?.[0];
-        this.feedBody(body,timestamp);
-        this.poseErrors=0;
-      }catch{
-        this.poseErrors=(this.poseErrors||0)+1;
-        if(this.poseErrors>=3){
-          this.poseModel.close();
-          this.poseModel=null;
-        }
-      }
     }
     const arms=bodyNodes(this.body,Math.max(0,timestamp-this.lastBody-(this.parallelPose?50:0)));
     const torso=bodyReference(this.body,arms,aspect,this.reference);
@@ -453,7 +478,11 @@ export class Detector {
       if(shape)Object.assign(pose,shape);
       this.lastMouth={time:timestamp,jaw:pose.jaw,round:pose.round,smile:pose.smile,frown:pose.frown};
     }
-    Object.assign(pose,this.mouthGestures.sample(pose,scores,timestamp));
+    Object.assign(pose,this.mouthGestures.sample(pose,scores,timestamp,points,aspect));
+    if(this.cheekSensor&&!covered.some(Boolean)){
+      const width=this.cheekSensor.sample(frame,points,pose);
+      if(Number.isFinite(width))pose.cheekSignal=width;
+    }
     if(this.tongueSensor){
       const signal=this.tongueSensor.sample(frame,points,pose);
       if(Number.isFinite(signal))pose.tongueSignal=signal;
@@ -485,6 +514,7 @@ export class Detector {
 
   release() {
     this.setTongueEnabled(false);
+    this.setCheekEnabled(false);
     this.faceModel.close();
     this.handModel.close();
     this.poseModel?.close();

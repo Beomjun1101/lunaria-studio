@@ -3,6 +3,7 @@ import test from 'node:test';
 import {Rig,rest} from '../studio/physics.js';
 import {drawMaltese,makeMaltese} from '../studio/maltese.js';
 import {puppyEye,puppyMouth,socketX,socketY} from '../studio/puppy-face.js';
+import {proportions} from '../studio/proportions.js';
 
 function skin(rig,puff){
   rig.pose.puff=puff;
@@ -103,6 +104,44 @@ test('The lip line persists while a puff purses the lips and a tongue rolls over
       if(last)assert.ok(Math.abs(last-width)<1);
       if(n===64)assert.ok(strokes.some(s=>s.width>22&&s.width<width));
       last=width;
+    }
+  }
+});
+
+test('An extended tongue clears the lower lip and keeps both corners and the chin visible',()=>{
+  const shape=proportions({mouthSize:1.2,faceWidth:1.1,faceHeight:.9});
+  function trace(pose){
+    const strokes=[],stack=[];
+    let y=0,clipped=false,path;
+    const ctx=paint({
+      save(){stack.push([y,clipped]);},
+      restore(){[y,clipped]=stack.pop();},
+      translate(_,dy){y+=dy;},
+      clip(){clipped=true;},
+      moveTo(x,dy){path={radius:Math.abs(x),top:y+dy,bottom:y+dy};},
+      bezierCurveTo(_a,b,_c,d,_e,f){path.bottom=Math.max(path.bottom,y+b,y+d,y+f);},
+      stroke(){strokes.push({...path,clipped});}
+    });
+    puppyMouth(ctx,{lip:{width:100,height:20}},{...rest,...pose});
+    assert.equal(stack.length,0);
+    return strokes;
+  }
+  assert.equal(trace({smile:1}).length,1);
+  for(const smile of [0,.72,1])for(const jaw of [.12,.55,1]){
+    let last;
+    for(let i=1;i<=64;i++){
+      const [lip,tip]=trace({tongue:i/64,jaw,smile,round:.55});
+      assert.equal(tip.clipped,false);
+      // Keep the stroke clear of the chin anchor at y=509, even if
+      // a raw test pose opens wider than the rig's .87 speech limit.
+      assert.ok(429+(tip.bottom-429)*shape.mouthY+4<509);
+      if(last)assert.ok(Math.abs(tip.bottom-last)<2.5);
+      if(i===64){
+        assert.ok(tip.bottom-lip.bottom>30);
+        assert.ok(tip.radius<lip.radius*.75);
+        assert.ok(tip.bottom-tip.top>tip.radius*1.6);
+      }
+      last=tip.bottom;
     }
   }
 });

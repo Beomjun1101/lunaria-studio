@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
-import {Greeting} from '../studio/greeting.js';
+import {Greeting,HeadShake} from '../studio/greeting.js';
 import {avatarWindow} from '../studio/avatar-window.js';
 import {createShareWindow} from '../studio/share-window.js';
 import {mirrorFrame,studioOrigin} from '../studio/game-overlay.js';
@@ -81,7 +81,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
     location:{reload(){state.reloaded=true;}},
     fetch:async()=>({ok:true,headers:{get:()=>state.remoteBuild}}),
-    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
+    requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,HeadShake,ExpressionMixer,demo,rest,clamp,
     setupPresets(){},
     setupBackgrounds(){return {reset(){},selection:()=>'sky',restore:async()=>''};},
     setupVoice(){state.voice=true;return {get active(){return state.micActive;},stop(){},reset(){},speech(){return state.speech??null;}};},
@@ -166,6 +166,79 @@ test('Held expressions reach normal avatar output, X restores smile and reset cl
   frames();
   assert.equal(state.packet.goal.jaw,.19);
   assert.equal(ui.shortcuts.dataset.active,'happy');
+});
+
+test('Head shake button and assigned key layer one motion over the live face and output',async()=>{
+  for(const id of ['lunaria','maltese']){
+    const store=new Map([['lunaria.avatar',id]]);
+    const {state,ui,tick,key,natural}=await studio([],store);
+    ui.webcam.onclick();
+    natural.onclick();
+    state.live={yaw:.1,closedL:1,jaw:.21};
+    tick();
+    assert.equal(ui.headShake['aria-keyshortcuts'],undefined);
+    ui.addShortcut.onclick();
+    edit(ui,3,1,'shake');
+    assert.equal(ui.headShake['aria-keyshortcuts'],'A');
+    assert.equal(field(ui,3,2).disabled,true);
+    assert.equal(field(ui,3,2).children[0].textContent,'한 번 재생');
+    for(const play of [()=>ui.headShake.onclick(),()=>key('keydown','KeyA')]){
+      play();
+      const yaws=[];
+      for(let n=0;n<55;n++){
+        tick();
+        const {goal}=state.packet;
+        yaws.push(goal.yaw);
+        assert.equal(goal.jaw,.21);
+        assert.equal(goal.closedL,1);
+        assert.equal(natural['aria-pressed'],true);
+        assert.doesNotMatch(JSON.stringify(state.packet),/KeyA|shake/);
+        if(n===5){
+          assert.equal(ui.headShake.disabled,true);
+          assert.equal(ui.shortcuts.dataset.active,'shake');
+        }
+      }
+      assert.ok(Math.min(...yaws)<-.3&&Math.max(...yaws)>.45);
+      assert.equal(yaws.at(-1),.1);
+      assert.equal(ui.headShake.disabled,false);
+      assert.equal(ui.shortcuts.dataset.active,'natural');
+    }
+    key('keyup','KeyA');
+    assert.deepEqual(state.cameraEvents,['start']);
+    const reloaded=await studio([],store);
+    assert.equal(field(reloaded.ui,3,1).value,'shake');
+  }
+});
+
+test('Maltese webcam runs the expression guide inline and closes it without stopping the webcam',async()=>{
+  const {state,ui,tick}=await studio([],new Map([['lunaria.avatar','maltese']]));
+  ui.webcam.onclick();
+  const sequence=['front','left','right','eyes','winkL','winkR','closed','puff','open','smile','tongue'];
+  for(const [i,step] of sequence.entries()){
+    state.guide={step,withTongue:true,progress:0,index:i+1,count:sequence.length};
+    for(let j=0;j<50;j++)tick();
+    assert.equal(ui.faceGuide.hidden,false);
+    assert.equal(ui.guideProgress.value,0);
+    assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 11'));
+    assert.ok(ui.guideTitle.textContent.length>4);
+    assert.equal(ui.fitTongue.hidden,true);
+    assert.equal(ui.tongueProgress.hidden,true);
+    assert.equal(ui.retryReference.hidden,!['puff','tongue'].includes(step));
+    if(step==='puff'||step==='tongue'){
+      state.guide[step==='puff'?'retryCheeks':'retryOpen']=true;
+      tick();
+      assert.equal(ui.retryReference.hidden,true);
+      assert.equal(ui.guideTitle.textContent,step==='puff'?'볼에 힘을 빼 주세요':'입을 살짝 벌려 주세요');
+      assert.ok(ui.guideCount.textContent.startsWith((i+1)+' / 11'));
+    }
+  }
+  state.guide={step:'done',progress:1,count:11,index:11,withTongue:true};
+  tick();
+  assert.equal(ui.guideCount.textContent,'11 / 11');
+  for(let j=0;j<65;j++)tick();
+  assert.equal(ui.faceGuide.hidden,true);
+  assert.equal(ui.restartGuide.hidden,false);
+  assert.deepEqual(state.cameraEvents,['start']);
 });
 
 test('Maltese opens on a smile and settles back after laughing and waving',async()=>{

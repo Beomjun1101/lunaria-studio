@@ -16,7 +16,7 @@ import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
 import {expressionKeys,shortcutEditor} from './shortcuts.js';
-import {Greeting} from './greeting.js';
+import {Greeting,HeadShake} from './greeting.js';
 
 const $ = id=>document.getElementById(id);
 const diagnostics=liveCheck($);
@@ -55,6 +55,7 @@ document.querySelectorAll('[data-icon]').forEach(node=>node.outerHTML=icon(node.
 let rig = new Rig();
 let mixer = new ExpressionMixer();
 const greeting = new Greeting();
+const shake = new HeadShake();
 const view = {zoom:1,x:0,y:0};
 const settings = {};
 let current='lunaria';
@@ -211,13 +212,19 @@ const prompts={
   front:['정면을 바라봐 주세요','눈을 편하게 뜨고 입을 가볍게 다물어 주세요.'],
   left:['← 고개를 왼쪽으로','내 왼쪽 어깨 쪽으로 고개를 살짝 돌려 점을 초록 칸에 넣어 주세요.'],
   right:['고개를 오른쪽으로 →','내 오른쪽 어깨 쪽으로 고개를 살짝 돌려 점을 초록 칸에 넣어 주세요.'],
-  eyes:['두 눈을 감아 주세요','정면에서 양쪽 눈을 0.5초 감았다가 떠 주세요.'],
+  eyes:['두 눈을 감아 주세요','정면에서 양쪽 눈을 1초 정도 감았다가 떠 주세요.'],
+  winkL:['왼쪽 눈으로 윙크해 주세요','내 왼쪽 눈만 감고 오른쪽 눈은 떠 주세요.'],
+  winkR:['오른쪽 눈으로 윙크해 주세요','내 오른쪽 눈만 감고 왼쪽 눈은 떠 주세요.'],
   closed:['정면에서 입을 다물어 주세요','입술에 힘을 빼고 편하게 다물어 주세요.'],
+  puff:['양 볼을 빵빵하게 부풀려 주세요','입을 다물고 양쪽 볼에 공기를 넣은 채 유지하세요.'],
   open:['입을 크게 벌려 주세요','정면을 보며 “아” 하듯 입을 열어 주세요.'],
   smile:['활짝 웃어 주세요','카메라를 보며 입꼬리를 올려 주세요.'],
+  tongue:['혀를 살짝 내밀어 주세요','정면을 보며 혀끝을 아랫입술 밖으로 내밀고 잠시 유지하세요.'],
   done:['표정 보정 완료','고개를 돌리고 눈을 감아 보세요. 왼눈과 오른눈 상태를 따로 확인할 수 있어요.']
 };
-const guideSteps=Object.keys(prompts);
+const guideSteps=['front','left','right','eyes','closed','open','smile'];
+const skipLabels={eyes:'눈 보정만 건너뛰기',winkL:'왼쪽 윙크 건너뛰기',winkR:'오른쪽 윙크 건너뛰기',
+  puff:'볼 보정만 건너뛰기',tongue:'혀 보정만 건너뛰기',done:'확인'};
 const calibrationKey=()=>'lunaria.fit.'+mount;
 let lastFitState='';
 function updateFaceLibrary(loaded,step){
@@ -252,7 +259,7 @@ function showTongue(loaded,guide){
   if(panel.hidden)return;
   const enabled=$('autoTongue').checked;
   const state=loaded&&camera.tongueState;
-  const active=!!state?.step;
+  const active=!!state?.step&&guide?.step!=='tongue';
   const fit=$('fitTongue');
   fit.hidden=!enabled||!state||!!state.unavailable||!!(guide&&guide.step!=='done');
   fit.disabled=!active&&tracking!=='live';
@@ -262,10 +269,12 @@ function showTongue(loaded,guide){
   bar.hidden=!active;
   if(active&&bar.value!==state.progress)bar.value=state.progress;
   const message=!enabled?'자동 인식을 껐어요. 표정 조합과 단축키는 계속 쓸 수 있어요.':
-    !state?'혀를 내밀면 메롱 표정을 따라 해요. 입 주변은 이 기기에서만 분석해요.':
+    !state?'웹캠 연결과 함께 윙크와 볼, 혀를 차례로 맞춰요. 얼굴은 이 기기에서만 분석해요.':
     state.unavailable?'이 환경에서는 혀를 분석할 수 없어요. 표정 조합이나 단축키를 사용하세요.':
     active?state.step+' / 3 · '+(tracking!=='live'?'얼굴을 정면으로 보여 주세요.':state.hint||tonguePrompts[state.step]):
-    guide&&guide.step!=='done'?'표정 보정 후 메롱 인식을 따로 맞출 수 있어요.':
+    guide?.retryOpen?'이전 단계는 완료됐어요. 입을 벌린 모습만 다시 확인할게요.':
+    guide?.step==='tongue'?'입을 다물고 벌린 상태와 비교하고 있어요.':
+    guide?.withTongue&&guide.step!=='done'?'마지막에 혀를 내밀어 메롱 인식까지 맞춰요.':
     state.weak?'입 주변이 잘 보이도록 카메라에 조금 더 가까이 와 주세요.':
     state.fitted?'메롱 보정 완료 · 이번 웹캠 연결에만 적용돼요.':
     '자동 인식 중 · 말할 때 메롱이 섞이면 이곳에서 다시 맞춰 주세요.';
@@ -275,16 +284,26 @@ $('autoTongue').onchange=()=>{
   const enabled=$('autoTongue').checked;
   writeSetting('lunaria.autoTongue',String(enabled));
   camera.setTongueEnabled?.(enabled);
-  showTongue(camera.active,camera.guide);
+  if(camera.active)showGuide();else showTongue(false,null);
 };
 $('fitTongue').onclick=()=>{
   camera.toggleTongueFit?.();
   showGuide();
 };
+let guideCompletedAt=null;
 function showGuide(now=null){
   if(!camera.active)return;
   const loaded=['looking','live','arms'].includes(tracking);
-  const guide=loaded&&camera.guide;
+  let guide=loaded&&camera.guide;
+  if(guide?.step!=='done')guideCompletedAt=null;
+  else if(now!==null){
+    guideCompletedAt??=now;
+    if(now-guideCompletedAt>=1250){
+      camera.cancelGuide();
+      guideCompletedAt=null;
+      guide=null;
+    }
+  }
   showTongue(loaded,guide);
   updateFaceLibrary(loaded,guide?.step);
   $('faceGuide').hidden=!guide;
@@ -301,20 +320,29 @@ function showGuide(now=null){
     $('turnDot').hidden=tracking!=='live'||!Number.isFinite(position);
     if(Number.isFinite(position))$('turnDot').style.setProperty('--at',(position*100).toFixed(1)+'%');
   }
-  const [title,help]=guide.restoring?['정면을 보고 잠시 멈춰 주세요','현재 정면을 확인한 뒤 저장한 보정값을 적용해요.']:prompts[step];
   const done=step==='done';
+  const [title,help]=guide.retryCheeks?['볼에 힘을 빼 주세요','두 볼의 평소 윤곽을 다시 확인해요. 입을 다물고 정면을 봐 주세요.']:
+    guide.retryOpen?['입을 살짝 벌려 주세요','혀끝을 아랫니 뒤에 둔 채로 잠시 유지하세요.']:
+    guide.restoring&&!done?['정면을 보고 잠시 멈춰 주세요','현재 정면을 확인한 뒤 저장한 보정값을 적용해요.']:prompts[step];
   const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
-  const count=guide.restoring?1:guideSteps.length-1;
-  const note=step==='right'?'왼쪽 완료 ✓':step==='eyes'?'양쪽 완료 ✓':turning?'초록 칸이 목표예요':'0.5초 유지';
-  set('guideCount',done?count+' / '+count:(guideSteps.indexOf(step)+1)+' / '+count+' · '+note);
-  set('skipGuide',done?'확인':step==='eyes'?'눈 보정만 건너뛰기':'건너뛰기');
+  const count=guide.restoring?1:guide.count??guideSteps.length;
+  const index=guide.index??(guideSteps.indexOf(step)+1);
+  const note=turning?'초록 칸이 목표예요':tracking!=='live'?'얼굴 찾는 중':
+    progress>0&&!hint?'인식 중 · 잠시 유지하세요':hint&&progress>0?'잠시 멈춤':'동작을 기다려요';
+  set('guideCount',done?count+' / '+count:index+' / '+count+' · '+note);
+  set('skipGuide',skipLabels[step]??'건너뛰기');
+  const retry=step==='tongue'&&!guide.retryOpen||step==='puff'&&!guide.retryCheeks;
+  $('retryReference').hidden=!retry;
+  if(retry)set('retryReference',step==='puff'?'평소 볼 너비 다시 맞추기':'입 벌림 다시 맞추기');
   const onTarget=turning&&holding&&tracking==='live'&&now-camera.lastFace<210;
   set('guideTitle',onTarget?'좋아요, 그대로 유지하세요':title);
   set('guideHint',done?help:tracking!=='live'?'얼굴 전체가 보이도록 정면에서 다시 시작해 주세요.':
-    onTarget?'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.':hint||help);
+    onTarget?'이 자세가 맞아요. 잠시 멈추면 자동으로 넘어가요.':hint||
+      (step==='open'&&guide.withTongue?'혀를 입안에 두고 “아” 하듯 입을 열어 주세요.':help));
   if($('guideProgress').value!==progress)$('guideProgress').value=progress;
 }
 $('skipGuide').onclick=()=>{if(!camera.skipEyes?.())camera.cancelGuide();showGuide();};
+$('retryReference').onclick=()=>{camera.retryReference();showGuide();};
 $('restartGuide').onclick=()=>{check=null;camera.beginGuide();showGuide();};
 
 let mount='front';
@@ -356,6 +384,7 @@ function shutdown() {
   sharing.close();
   keys.clear();
   greeting.reset();
+  shake.reset();
   popout.close();
   output.stop();
   stopRecording();
@@ -508,7 +537,9 @@ defaultPose.onchange=()=>{
   defaultPose.blur?.();
 };
 for (const button of poses) button.onclick = ()=>selectPose(button.dataset.pose);
-const keys=expressionKeys(name=>selectPose(name,true),poses.map(b=>b.dataset.pose));
+const shakeButton=$('headShake');
+shakeButton.onclick=()=>shake.start();
+const keys=expressionKeys(name=>selectPose(name,true),poses.map(b=>b.dataset.pose),shakeButton.onclick);
 const keymap=shortcutEditor($,poses,keys,readJSON,writeSetting);
 const backgrounds=setupBackgrounds($);
 
@@ -648,6 +679,7 @@ $('reset').onclick = ()=>{
   if(current==='maltese'){$('autoTongue').checked=true;$('autoTongue').onchange();}
   looks();keymap.reset();resize();
   greeting.reset();
+  shake.reset();
   selectMount('front');
   setAttention(false);
   $('wideArms').checked=false;
@@ -974,9 +1006,11 @@ function drawFrame(now) {
   const reacting=!!live && trackingFace && (!!external || !camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
   const held=dog?keys.sampleMixes():{};
-  keymap.show(selected,temporary||(greeting.weight>0?'wave':''),held);
-  const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend,
+  const mixed=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend,
     dog?{...appliedMix,...held}:undefined);
+  const goal=shake.sample(mixed,dt);
+  if(shakeButton.disabled!==shake.active)shakeButton.disabled=shake.active;
+  keymap.show(selected,temporary||(shake.active?'shake':greeting.weight>0?'wave':''),held);
   delete goal.hands;
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
@@ -1085,6 +1119,7 @@ try {
         mixer=new motion.ExpressionMixer();
         blinks.reset();continuity=new motion.HeadContinuity();
         greeting.reset();
+        shake.reset();
         keys.clear();
       }
       syllables.length=0;
@@ -1136,7 +1171,7 @@ try {
       record.disabled=true;
       try{
         await choose(preset.avatar,false,true);
-        blinks.reset();greeting.reset();
+        blinks.reset();greeting.reset();shake.reset();
         selectPose(preset.pose);
         setMix(preset.mix);
         const backgroundNote=await backgrounds.restore(preset.scene);

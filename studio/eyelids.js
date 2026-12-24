@@ -74,17 +74,28 @@ function closure(state,eye,score,dt){
   return clamp(lids+delta*ambiguity*(delta>0 ? .48 : .18));
 }
 
+// A held wink can lift the opposite cheek enough to narrow a still-open
+// eye. Require agreement between independently normalized lid travel and
+// muscle scores. Equal squints and the start of a paired blink pass through.
+function squeezeEvidence(gap,other,score,opposite){
+  if(!Number.isFinite(gap+other+score+opposite))return 0;
+  return clamp(Math.min((.42-gap)/.16,(other-.40)/.16,(other-gap-.21)/.14,
+    (score-.22)/.14,(score-opposite-.08)/.10));
+}
+
 export class Eyelids {
   constructor(){this.reset();}
   reset(){
     this.left={};
     this.right={};
+    this.wink=0;
     this.last=-Infinity;
   }
 
   measure(points,aspect,scores,timeMs,covered){
-    if(!points||!Number.isFinite(aspect)||aspect<=0)return {closedL:0,closedR:0};
+    if(!points||!Number.isFinite(aspect)||aspect<=0){this.wink=0;return {closedL:0,closedR:0};}
     if(timeMs-this.last>1500)this.reset();
+    if(timeMs-this.last>280)this.wink=0;
     const dt=Number.isFinite(timeMs)?Math.max(0,Math.min(120,timeMs-this.last)):0;
     if(Number.isFinite(timeMs))this.last=Math.max(timeMs,this.last);
     const a=covered?.[0]?null:aperture(points,aspect,left);
@@ -96,7 +107,7 @@ export class Eyelids {
     let closedR=closure(this.right,r,scores?.closedR,dt);
     // Blendshapes for a hand-covered lid cannot corroborate a blink or
     // establish a new resting aperture on either side.
-    if(covered?.[0]||covered?.[1])return {closedL,closedR};
+    if(covered?.[0]||covered?.[1]){this.wink=0;return {closedL,closedR};}
     // A fast blink often reaches only the closing edge between two
     // captures. Use bilateral muscle evidence even when the landmarks
     // lag by one sample. Never turn a one-sided wink into a blink.
@@ -106,22 +117,33 @@ export class Eyelids {
     // the open side when the two contours clearly disagree, even if the
     // blendshapes have cross-talk. A partial, fast wink needs *both* the
     // muscle signal and some actual movement on that side.
-    const asymmetry=Math.abs(closedL-closedR);
-    if(l&&r&&asymmetry>.25&&Math.abs(scores?.yaw??0)<.98){
+    if(l&&r&&Math.abs(scores?.yaw??0)<.98){
       const gapL=l.gap/(this.left.open??.29),gapR=r.gap/(this.right.open??.29);
-      // A side turn can lift both blink scores. Require an actual open
-      // contour opposite the wink before discarding that side's score.
-      const wink=(gap,other,score,opposite)=>gap<.73&&other>.78&&other-gap>.18&&
-        score>.60&&score-opposite>.19;
-      if(wink(gapL,gapR,leftScore,rightScore))return {
-        closedL:Math.max(closedL,clamp((leftScore-.47)/.28)),
+      const left=squeezeEvidence(gapL,gapR,leftScore,rightScore);
+      const right=squeezeEvidence(gapR,gapL,rightScore,leftScore);
+      // Smooth in real time at low capture rates. Current evidence also
+      // caps the effect so a true blink after a wink closes immediately.
+      this.wink=follow(this.wink,left-right,dt,95);
+      closedR*=1-.77*Math.min(left,clamp(this.wink));
+      closedL*=1-.77*Math.min(right,clamp(-this.wink));
+      // Compare the measured gaps directly. Cheek lift can make the
+      // blended closures look equal even when one lid is still open.
+      // A leading muscle signal can veto a paired blink before contact,
+      // but only separated contours can amplify a short wink.
+      const protect=(gap,other,score,opposite)=>other>.69&&score>.60&&
+        score-opposite+.25*clamp((other-gap)/.33)>.19;
+      const wink=(value,gap,other,score)=>gap<.73&&other-gap>.15?
+        Math.max(value,clamp((score-.47)/.28)):value;
+      if(protect(gapL,gapR,leftScore,rightScore))return {
+        closedL:wink(closedL,gapL,gapR,leftScore),
         closedR:Math.min(closedR,clamp((.91-gapR)/.71))
       };
-      if(wink(gapR,gapL,rightScore,leftScore))return {
+      if(protect(gapR,gapL,rightScore,leftScore))return {
         closedL:Math.min(closedL,clamp((.91-gapL)/.71)),
-        closedR:Math.max(closedR,clamp((rightScore-.47)/.28))
+        closedR:wink(closedR,gapR,gapL,rightScore)
       };
-    }
+    }else this.wink=0;
+    const asymmetry=Math.abs(closedL-closedR);
     if(l&&r&&asymmetry<.62&&Math.min(leftScore,rightScore)>.32&&Math.abs(scores.yaw??0)<.95){
       const strength=clamp((Math.min(leftScore,rightScore)-.32)/.30);
       const measured=Math.min(closedL,closedR);

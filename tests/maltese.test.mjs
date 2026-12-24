@@ -67,7 +67,7 @@ test('Maltese hair and ears stay inside Cubism sampling bounds during head turns
   }
 });
 
-test('A short nape fills behind the jaw while the front bob still tucks in and the ears clear the temples',()=>{
+test('The nape fills behind the jaw and each ear rests just over the bob with a free outer tip',()=>{
   const r=new Rig();
   r.step(rest,1/32,0,{avatar:1});
   const head=(x,y)=>r.head(x,y);
@@ -91,10 +91,35 @@ test('A short nape fills behind the jaw while the front bob still tucks in and t
   assert.deepEqual(layers.slice(-3),['fringe','left','right']);
   assert.ok(!layers.includes('long'));
   for(const [key,side] of [['left',-1],['right',1]]){
-    // At the ear tip the edge facing the temple is outside the bob.
-    const tip=parts[key](side<0?.45:.55,.87);
-    const temple=parts.fringe(side<0?.035:.965,.49);
-    assert.ok(side*(tip.x-temple.x)>12);
+    // Match the now lower inner fold to the same height on the hair.
+    const fold=parts[key](side<0?.517:.485,.87);
+    const outer=parts[key](side<0?.097:.90,.87);
+    const temple=parts.fringe(side<0?.027:.973,.50);
+    const overlap=side*(temple.x-fold.x);
+    assert.ok(Math.abs(temple.y-fold.y)<3);
+    assert.ok(overlap>45&&overlap<65);
+    const freeEdge=side*(outer.x-temple.x);
+    assert.ok(freeEdge>15&&freeEdge<36);
+    const pivot=parts[key](side<0?.875:.125,.125);
+    const tip=parts[key](side<0?.245:.755,.925);
+    const angle=Math.atan2(side*(tip.x-pivot.x),tip.y-pivot.y);
+    assert.ok(angle>.30&&angle<.46);
+  }
+});
+
+test('Maltese ears hold the same roots through a turn while their tips can swing independently',()=>{
+  for(const yaw of [-1,0,1]){
+    const rig=new Rig(),parts={};
+    for(let i=0;i<48;i++)rig.step({...rest,yaw},1/32,i/32,{avatar:1,turn:100,earrings:100});
+    const measure=()=>{
+      drawMaltese((key,w,h,project)=>{parts[key]=project;},rig,rig.head.bind(rig),true);
+      return [parts.left(.875,.125),parts.right(.125,.125),parts.left(.25,.93),parts.right(.75,.93)];
+    };
+    const baseline=measure();
+    rig.earTips[0]+=.25;
+    const moved=measure();
+    for(const i of [0,1,3])assert.deepEqual(moved[i],baseline[i]);
+    assert.ok(Math.hypot(moved[2].x-baseline[2].x,moved[2].y-baseline[2].y)>7);
   }
 });
 

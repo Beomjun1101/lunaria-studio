@@ -42,10 +42,16 @@ function score(data,inner,rim){
     if(start>inner+1||rows<5)continue;
     const extent=y+1-rim;
     const bridge=unit((inner-start+.5)/2.5);
-    const reach=unit((extent+.5)/5)*(.18+.82*bridge);
+    // A speaking mouth can show pink in its lower half. If the rim
+    // estimate drifts upward, that band alone can appear to cross the lip.
+    // Discount it unless the tip extends well clear of the estimated rim.
+    const depth=inner-start-.54*(inner-top);
+    const lowBand=unit(-depth/3)*(1-unit((extent-5)/2));
+    const reach=unit((extent+.5)/5)*(.18+.82*bridge)*(1-.8*lowBand);
     // The face mesh sometimes follows the tip instead of the obscured
-    // lower lip. Require a deep, connected pink region in that case.
-    const covered=.49*unit((extent+2.5)/2)*unit((inner-start-.54*(inner-top))/3)*unit((rows-6)/5);
+    // lower lip. Only a deep, connected region reaching that rim should
+    // be able to cross the normal onset threshold even without calibration.
+    const covered=.78*unit((extent+2.5)/2)*unit(depth/3)*unit((rows-6)/5);
     const shape=unit((rows-3)/5)*Math.sqrt(quality/rows);
     best=Math.max(best,Math.max(reach,covered)*shape);
   }

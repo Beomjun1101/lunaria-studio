@@ -1,5 +1,30 @@
 import {clamp,ease,lerp} from './physics.js';
 
+// A key press or click plays one pair of decreasing sweeps. Sample the
+// current head pose throughout, so even a turn mid-shake returns to the
+// performer's latest heading. Hair and ears react in the usual rig pass.
+export class HeadShake {
+  time=null;
+  get active(){return this.time!==null;}
+  reset(){this.time=null;}
+  start(){if(!this.active)this.time=0;}
+  sample(pose,dt){
+    if(!this.active)return pose;
+    if(!this.time)this.side=pose.yaw<0?1:-1;
+    this.time+=clamp(dt,0,3/32);
+    const t=this.time/1.16;
+    if(t>=1){this.reset();return pose;}
+    const weight=ease(t/.14)*ease((1-t)/.23)*lerp(.58,.36,t);
+    const phase=4*Math.PI*t+.26*Math.sin(Math.PI*t);
+    const swing=this.side*Math.sin(phase);
+    // A small delayed tilt follows each reversal, with a slight chin dip
+    // at the extrema. Keep both within the rig's normalized tracking range.
+    return {...pose,yaw:lerp(pose.yaw,swing,weight),
+      roll:clamp(pose.roll+.15*weight*this.side*Math.sin(phase-.58),-1,1),
+      pitch:clamp(pose.pitch+.08*weight*swing*swing,-1,1)};
+  }
+}
+
 // Same eye-relative units as the webcam. This reproduces the hanging
 // sleeve when there is no right hand to take over from or return to.
 const lowered={

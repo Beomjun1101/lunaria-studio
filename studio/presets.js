@@ -5,7 +5,7 @@ import {savedBindings,validBindings,mixIds} from './shortcuts.js';
 const format='lunaria-studio',version=1,library='lunaria.presets.v1',maxBytes=64*1024;
 const avatars=['lunaria','maltese'];
 const poses=['natural','happy','wink','surprise','shy','sleepy','pout','curious','flustered','sad','tongue'];
-const targets=new Set([...poses,'laugh','wave']);
+const targets=new Set([...poses,'laugh','wave','shake']);
 const malteseTargets=new Set([...targets,...mixIds()]);
 const commands=id=>id==='maltese'?malteseTargets:targets;
 const shapeRange={headSize:20,faceWidth:10,faceHeight:10,eyeSize:10,eyeGap:10,mouthSize:20,

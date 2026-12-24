@@ -222,38 +222,50 @@ export function puppyEye(c,parts,p,i,only=''){
   c.restore();
 }
 
-// Start at the upper lip and let the tip roll down over the lower lip.
-// The root stays in shadow while the soft reflection follows the tip.
-function tongueTip(c,w,root,height,t){
+// Keep the edges nearly parallel as they pass over the lower lip. The
+// round tip, rather than the mouth corners, carries the downward motion.
+function tongueTip(c,w,root,tip,t){
   c.save();
   c.translate(0,root);
   c.globalAlpha*=ease(t/.46);
+  // A short, diffused shadow at the point of contact with the chin.
+  c.save();
+  c.translate(0,tip*.94);
+  c.scale(w*1.16,tip*.32);
+  const shade=c.createRadialGradient(0,0,.14,0,0,1);
+  shade.addColorStop(0,'rgba(154,60,56,.24)');
+  shade.addColorStop(1,'rgba(154,60,56,0)');
+  c.fillStyle=shade;c.fillRect(-1,-1,2,2);
+  c.restore();
   c.beginPath();
   c.moveTo(-w,0);
-  c.quadraticCurveTo(0,1.2,w,0);
-  c.bezierCurveTo(w*.9,height*.62,w*.44,height,0,height);
-  c.bezierCurveTo(-w*.46,height,-w*.89,height*.63,-w,0);
-  const pink=c.createLinearGradient(0,0,0,height);
-  pink.addColorStop(0,'#a44250');
-  pink.addColorStop(.18,'#de7078');
-  pink.addColorStop(.56,'#f88e92');
-  pink.addColorStop(.82,'#ffaaa2');
-  pink.addColorStop(1,'#e77d7d');
+  c.quadraticCurveTo(0,-1.8,w,0);
+  c.bezierCurveTo(w*.90,tip*.15,w*.97,tip*.34,w*.86,tip*.54);
+  c.bezierCurveTo(w*.74,tip*.81,w*.39,tip,0,tip);
+  c.bezierCurveTo(-w*.39,tip,-w*.74,tip*.81,-w*.86,tip*.54);
+  c.bezierCurveTo(-w*.97,tip*.34,-w*.90,tip*.15,-w,0);
+  const pink=c.createLinearGradient(0,0,0,tip);
+  pink.addColorStop(0,'#983548');
+  pink.addColorStop(.22,'#e56678');
+  pink.addColorStop(.54,'#fc8493');
+  pink.addColorStop(.81,'#ffa4a5');
+  pink.addColorStop(1,'#f58c8a');
   c.fillStyle=pink;c.fill();
-  c.strokeStyle='#bf5c64';c.lineWidth=1.3;c.stroke();
+  c.strokeStyle='#b54c60';c.lineWidth=1.8;c.stroke();
   c.clip();
-  c.lineCap='round';
-  c.beginPath();c.moveTo(0,1);
-  c.quadraticCurveTo(-1.6,height*.24,.3,height*.49);
-  c.strokeStyle='rgba(151,53,67,.28)';c.lineWidth=1.4;c.stroke();
-  oval(c,-w*.31,height*.64,w*.2,height*.058,'rgba(255,229,209,.38)');
+  c.beginPath();c.moveTo(-1.55,0);
+  c.quadraticCurveTo(-2.4,tip*.27,.75,tip*.61);
+  c.quadraticCurveTo(.2,tip*.26,1.7,0);
+  c.fillStyle='rgba(151,42,64,.44)';c.fill();
+  oval(c,-w*.34,tip*.68,w*.20,tip*.047,'rgba(255,239,215,.49)');
   c.restore();
 }
 
 // Keep one lip contour throughout speech, pursing and tongue extension.
 export function puppyMouth(c,parts,p){
   const tongue=ease(p.tongue||0);
-  const jaw=lerp(clamp(p.jaw),.14+.25*clamp(p.jaw),tongue);
+  const release=ease(tongue/.78);
+  const jaw=lerp(clamp(p.jaw),.23+.10*clamp(p.jaw),release);
   const smile=clamp(p.smile), round=ease(p.round*1.3)*(1-tongue);
   // Puffed cheeks purse relaxed lips without cancelling speech or the tongue.
   const purse=ease(p.puff||0)*(1-ease(jaw/.34))*(1-tongue);
@@ -261,14 +273,14 @@ export function puppyMouth(c,parts,p){
   const joy=clamp(p.joy||0);
   const speaking=lerp(20+smile*14+ease(jaw/.7)*(12-8*joy)-4*joy,15+7*jaw,round);
   const width=lerp(speaking,Math.min(speaking,22.5),ease((jaw-.50)/.37));
-  const w=lerp(lerp(width,13.5,purse),29+smile*2,tongue);
+  const w=lerp(lerp(width,13.5,purse),34,tongue);
   // A small smile opens onto a rounded tongue instead of stretching
   // sideways. Fade the extra height out before reaching the speech cap.
   const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round)*(1-tongue);
   const h=jaw*(26+42*jaw+9*round)+11*part;
-  const cornerLift=5.8*smile*(1-ease(jaw/.43))*(1-purse);
+  const cornerLift=5.8*smile*(1-ease(jaw/.43))*(1-purse)*(1-release);
   const arch=grin*(6+3*smile+cornerLift+2*jaw)*(1-.68*round)*(1-.38*part);
-  const arc=lerp(lerp(arch,.8,purse),1.2,tongue);
+  const arc=lerp(lerp(arch,.8,purse),-.7,release);
   c.save();
   c.translate(250,429+jaw*7-3*joy-2*purse);
   // Keep one lip line from rest into speech. The old flat closed-mouth
@@ -338,9 +350,9 @@ export function puppyMouth(c,parts,p){
     }
   }
   if(tongue){
-    const root=topY+1;
-    const length=Math.max(3,bottomY-root)+26*tongue;
-    tongueTip(c,w*(.68+.20*tongue),root,length,tongue);
+    const root=topY+1+2.6*release;
+    const length=Math.max(3,bottomY-root)+38*tongue;
+    tongueTip(c,w*(.58+.10*tongue),root,length,tongue);
   }
   c.restore();
 }

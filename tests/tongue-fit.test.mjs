@@ -33,6 +33,26 @@ test('Personal tongue fit compares closed and open lips before accepting a shall
   assert.equal(tracker.on,before);
 });
 
+test('A bad vowel in manual setup stays at the vowel and never replaces a good fit',()=>{
+  const tracker=new TongueTracker();
+  let now=0;
+  const hold=(jaw,score)=>{
+    for(let n=0;n<12;n++)tracker.sample({...rest,jaw},score,now+=92);
+  };
+  tracker.begin();
+  hold(.02,0);hold(.36,.13);hold(.22,.56);
+  assert.ok(tracker.fitted);
+  const saved=tracker.on;
+  tracker.begin();
+  hold(.02,0);hold(.38,.94);
+  assert.equal(tracker.step,2);
+  assert.equal(tracker.progress,0);
+  hold(.32,.07);
+  assert.equal(tracker.step,3);
+  tracker.cancel();
+  assert.equal(tracker.on,saved);
+});
+
 test('A single capture, duplicate timestamps and a dropped camera cannot arm a tongue',()=>{
   const tracker=new TongueTracker();
   for(const time of [0,0,0,500,500])assert.equal(tracker.sample(rest,.9,time),0);

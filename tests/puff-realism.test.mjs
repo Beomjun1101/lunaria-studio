@@ -1,0 +1,100 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {MouthGestures} from '../studio/face-nodes.js';
+import {Detector} from '../studio/detector.js';
+
+// Synthetic landmark positions in face widths, with a weak cheek score
+// like the one produced by the bundled blendshape head on a widened mesh.
+function sample(tracker,t,{left=0,right=left,roll=0,yaw=0,pitch=0,aspect=16/9,
+  scale=.32,x=.5,mouth=.34,gap=.003,badPoint=false,pose={},score=.00007}={}){
+  const p=[];
+  const add=(i,u,v)=>{
+    const a=u*Math.cos(yaw),b=v*Math.cos(pitch);
+    p[i]={x:x+scale*(a*Math.cos(roll)-b*Math.sin(roll)),
+      y:.38+scale*aspect*(a*Math.sin(roll)+b*Math.cos(roll)),z:-scale*u*Math.sin(yaw)};
+  };
+  for(const [sign,expansion,indices] of [[-1,left,[127,234,132,58,215,61]],[1,right,[356,454,361,288,435,291]]]){
+    const [temple,ear,upper,lower,mid,lip]=indices;
+    add(temple,sign*.50,-.15);
+    add(ear,sign*.49,-.04);
+    add(upper,sign*(.47+expansion),.18);
+    add(lower,sign*(.44+expansion),.31);
+    add(mid,sign*(.43+expansion),.25);
+    add(lip,sign*mouth/2,.28);
+  }
+  add(13,0,.28);add(14,0,.28+gap);
+  if(badPoint){p[132].x-=.05;p[361].x+=.05;}
+  if(tracker instanceof Detector){
+    add(33,-.3,-.16);add(133,-.12,-.16);add(362,.12,-.16);add(263,.3,-.16);
+    const face={faceLandmarks:[p],faceBlendshapes:[{categories:[{categoryName:'cheekPuff',score}]}]};
+    return tracker.infer({width:aspect*720,height:720},t,{face}).puff;
+  }
+  return tracker.sample({yaw,pitch,roll,smile:.03,round:.01,jaw:0,...pose},{cheekPuff:score},t,p,aspect).puff;
+}
+
+function baseline(fps=32){
+  const tracker=new MouthGestures();
+  for(let i=0;i<fps;i++)assert.equal(sample(tracker,1000*i/fps),0);
+  return tracker;
+}
+
+test('The camera detector forwards the cheek contours when the blendshape is nearly zero',()=>{
+  const detector=new Detector();
+  for(let i=0;i<30;i++)assert.equal(sample(detector,32*i),0);
+  for(let i=30;i<60;i++)sample(detector,32*i,{left:.035,roll:.25});
+  assert.ok(sample(detector,1920,{left:.035,roll:.25})>.95);
+});
+
+test('A sustained expansion on both cheeks survives weak model scores and a wink, then releases',()=>{
+  for(const fps of [8,16,32,60]){
+    const tracker=baseline(fps);
+    for(let i=fps;i<fps*5;i++){
+      const puff=sample(tracker,i*1000/fps,{left:.04,right:.037,pose:{closedR:1},roll:.2,aspect:.75});
+      if(i===fps)assert.equal(puff,0);
+      if(i>=fps*2)assert.ok(puff>.95);
+    }
+    for(let i=fps*5;i<=fps*6;i++)sample(tracker,i*1000/fps);
+    assert.equal(tracker.puff,0);
+  }
+});
+
+test('One cheek, isolated noisy points, off-axis or moving faces and lip movements are insufficient',()=>{
+  for(const input of [{left:.04,right:0},{badPoint:true},{left:.05,yaw:.4},{left:.05,pitch:.21},
+    {left:.04,mouth:.24},{left:.04,mouth:.41},{left:.04,gap:.035},{left:.04,pose:{round:.84}},
+    {left:.04,pose:{smile:.75}},{left:.04,pose:{mouthCovered:true}},{left:.04,score:NaN}]){
+    const tracker=baseline();
+    for(let i=0;i<40;i++)assert.equal(sample(tracker,1000+32*i,input),0);
+  }
+  const tracker=baseline();
+  for(let i=0;i<50;i++){
+    const phase=Math.sin(i*.32);
+    assert.equal(sample(tracker,1000+i*32,{roll:.37*phase,yaw:.16*phase,
+      scale:.29+.07*phase,x:.45+.06*phase,left:.003*phase}),0);
+  }
+});
+
+test('Transient expansion, losing the face and reconnecting on a wider face cannot trigger a puff',()=>{
+  const tracker=baseline();
+  for(let i=0;i<20;i++)assert.equal(sample(tracker,1000+i*32,{left:i%4<2?.04:0}),0);
+  for(let i=0;i<32;i++)assert.equal(sample(tracker,2150+i*32,{left:.04}),0);
+  for(let i=0;i<32;i++)assert.equal(sample(tracker,3174+i*32),0);
+  for(let i=0;i<32;i++)sample(tracker,4198+i*32,{left:.04});
+  assert.ok(tracker.puff>.95);
+  assert.equal(sample(tracker,5222,{left:.04,pose:{mouthCovered:true}}),0);
+});
+
+test('An unusually narrow first capture cannot set a false reference for an idle face',()=>{
+  const tracker=new MouthGestures();
+  assert.equal(sample(tracker,0,{left:-.035}),0);
+  for(let i=1;i<=30;i++)assert.equal(sample(tracker,32*i),0);
+  for(let i=31;i<=60;i++)sample(tracker,32*i,{left:.04});
+  assert.ok(tracker.puff>.95);
+});
+
+test('A brief processing stall clears the active puff without mistaking it for a new neutral face',()=>{
+  const tracker=baseline(8);
+  assert.equal(sample(tracker,1000,{left:.04}),0);
+  assert.ok(sample(tracker,1125,{left:.04})>.7);
+  assert.equal(sample(tracker,1430,{left:.04}),0);
+  assert.ok(sample(tracker,1555,{left:.04})>.7);
+});

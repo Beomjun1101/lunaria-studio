@@ -13,16 +13,32 @@ function keyboard(t){
     Object.defineProperty(globalThis,name,{value,configurable:true});
     t.after(()=>previous?Object.defineProperty(globalThis,name,previous):delete globalThis[name]);
   }
-  let smiles=0;
-  const keys=expressionKeys(()=>smiles++);
+  let smiles=0,shakes=0;
+  const keys=expressionKeys(()=>smiles++,['happy'],()=>shakes++);
   const key=(type,code,options={})=>{
     let prevented=false;
     win.emit(type,{code,preventDefault(){prevented=true;},...options});
     return prevented;
   };
-  return {win,doc,keys,get smiles(){return smiles;},
+  return {win,doc,keys,get smiles(){return smiles;},get shakes(){return shakes;},
     down:(code,opts)=>key('keydown',code,opts),up:(code,opts)=>key('keyup',code,opts)};
 }
+
+test('Head shake starts once per press without interrupting a held greeting',t=>{
+  const k=keyboard(t);
+  assert.equal(k.down('KeyA'),false);
+  assert.ok(k.keys.bind([{code:'KeyC',pose:'wave',hold:true},{code:'KeyA',pose:'shake',hold:true}]));
+  k.down('KeyC');
+  k.down('KeyA');k.down('KeyA',{repeat:true});k.down('KeyA');
+  assert.equal(k.shakes,1);
+  assert.equal(k.keys.sample(),'wave');
+  k.up('KeyA');k.down('KeyA');k.up('KeyA');
+  assert.equal(k.shakes,2);
+  assert.equal(k.keys.sample(),'wave');
+  k.up('KeyC');
+  assert.equal(k.keys.sample(),'');
+  assert.equal(k.smiles,0);
+});
 
 test('Physical keys work with Korean characters and focused buttons, with newest held pose winning',t=>{
   const {down,up,keys,doc}=keyboard(t);
