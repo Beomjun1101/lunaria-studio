@@ -10,13 +10,13 @@ export function connectOutput($,toast,onChange=()=>{}){
   let check=0;
   $('onair').onclick=async()=>{
     const request=++check;
-    showDesktop(false);
+    showDesktop(desktopActive);
     $('broadcast').showModal();
     if(!local)return;
     try{
       const response=await post('capabilities',{});
       const available=response.ok && (await response.json()).desktop===true;
-      if(request===check)showDesktop(available);
+      if(request===check)showDesktop(desktopActive||available);
     }catch{} // OBS and avatar-only mode can still be used without the native runtime.
   };
   function change(desktop,obs=false){
@@ -32,6 +32,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     }
     broadcasting=active;
     desktopActive=desktop;
+    $('floating').textContent=desktop?'데스크톱 투명 창 닫기':'데스크톱 투명 창 열기';
     if(!desktop)mirrorActive=false;
     obsActive=obs;
     onChange();
@@ -77,18 +78,23 @@ export function connectOutput($,toast,onChange=()=>{}){
       if(starting===attempt)starting=null;
     }
   }
-  async function toggleDesktop(){
+  async function toggleDesktop(quiet=true){
     if(!local||starting)return false;
-    if(!desktopActive)return start(true,true);
+    if(!desktopActive)return start(true,quiet);
     const attempt=starting={};
     try{
       const response=await post('close-desktop',{});
-      if(starting!==attempt||(!response.ok&&response.status!==410))return false;
+      if(starting!==attempt)return false;
+      if(!response.ok&&response.status!==410)throw Error();
       const obs=response.headers.get('X-OBS-Active');
       starting=null;
       change(false,response.ok&&(obs===null?obsActive:obs==='1'));
+      if(!quiet)$('broadcast').close();
       return true;
-    }catch{return false;}
+    }catch{
+      if(!quiet&&starting===attempt)toast('투명 창을 닫지 못했어요. 다시 눌러 주세요.');
+      return false;
+    }
     finally{if(starting===attempt)starting=null;}
   }
   function stop(){
@@ -138,7 +144,7 @@ export function connectOutput($,toast,onChange=()=>{}){
       flush();
     });
   }
-  $('floating').onclick=()=>start(true);
+  $('floating').onclick=()=>toggleDesktop(false);
   $('obs').onclick=()=>start(false);
   $('endOutput').onclick=()=>{stop();$('broadcast').close();toast('방송 출력을 끝냈어요.');};
   function only(sceneName){
@@ -150,19 +156,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     $('stage').dataset.scene=sceneName;
   }
   $('only').onclick=()=>only('green');
-  const quick=$('quickOnly');
-  if(local)quick.title='지원되는 컴퓨터에서는 바탕화면 위에 투명 창으로 열어요.';
-  quick.onclick=async()=>{
-    if(quick.disabled)return;
-    if(!local)return only('night');
-    quick.disabled=true;
-    try{
-      const response=await post('capabilities',{});
-      if(response.ok&&(await response.json()).desktop===true)await start(true);
-      else only('night');
-    }catch{only('night');}
-    finally{quick.disabled=false;}
-  };
+  $('quickOnly').onclick=()=>only('night');
   function leave(){
     if(!document.body.classList.contains('only'))return;
     document.body.classList.remove('only');

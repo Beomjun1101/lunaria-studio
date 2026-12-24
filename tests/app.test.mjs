@@ -1,3 +1,4 @@
+import {setupVtsFace} from '../studio/vts-face.js';
 import {avatarFor} from '../studio/avatars.js';
 import {projection} from '../studio/render.js';
 import test from 'node:test';
@@ -74,7 +75,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     MediaRecorder:supports('recorder')?class {}:undefined};
   const nodes={privateCameraData:true};
   const context={
-    BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupPresets(){},
     setupBackgrounds(){return {reset(){},selection:()=>'sky',restore:async()=>''};},
@@ -295,8 +296,8 @@ test('Hosted pop-out shares the live camera rig and follows broadcast sliders in
   assert.equal(state.packet.goal.gazeX,.3);
   assert.equal(calls.length,0);
 
-  await ui.popAvatar.onclick();
-  assert.equal(ui.popAvatar['aria-pressed'],'true');
+  await ui.gameStart.onclick();
+  assert.equal(ui.onair['data-window'],'active');
   async function checkFrame(size,closeup){
     await tick();
     assert.equal(state.render.rig,rig);
@@ -323,10 +324,10 @@ test('Hosted pop-out shares the live camera rig and follows broadcast sliders in
   assert.notDeepEqual(await checkFrame(1.35,false),initial);
   assert.equal(state.packet.goal.gazeX,-.45);
 
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   state.live.gazeX=.1;
   tick();
-  assert.equal(ui.popAvatar['aria-pressed'],'false');
+  assert.equal(ui.onair['data-window'],'off');
   assert.ok(state.released && !state.render.target);
   assert.equal(state.render.rig,rig);
   assert.equal(state.packet.goal.gazeX,.1);
@@ -626,4 +627,64 @@ test('Corrupt mappings fall back safely and no retired fourth shortcut is inferr
     assert.equal(field(ui,0).value,'KeyZ');
     assert.equal(ui.keyRows.children.length,3);
   }
+});
+
+test('VTube Studio only overrides face input on Maltese and releases stale or disconnected tracking',async t=>{
+  t.mock.timers.enable({apis:['setInterval','setTimeout']});
+  let socket,now=0;
+  class Socket {
+    constructor(url){assert.equal(url,'ws://localhost:8001');socket=this;}
+    pending={};
+    send(raw){const msg=JSON.parse(raw);this.pending[msg.messageType]=msg.requestID;}
+    reply(kind,data){
+      const requestID=this.pending[kind+'Request'];
+      assert.ok(requestID);
+      delete this.pending[kind+'Request'];
+      this.onmessage({data:JSON.stringify({apiName:'VTubeStudioPublicAPI',apiVersion:'1.0',
+        messageType:kind+'Response',requestID,data})});
+    }
+    close(){this.closed=true;}
+  }
+  const storage=new Map();
+  const {ui,state,tick,natural}=await studio([],storage,{WebSocket:Socket,performance:{now:()=>now}});
+  const next=()=>{now+=interval;tick();};
+  assert.equal(ui.vtsPanel.hidden,true);
+  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
+  assert.equal(ui.vtsPanel.hidden,false);
+  assert.equal(socket,undefined);
+  natural.onclick();
+  ui.vtsToggle.onclick();
+  socket.onopen();
+  socket.reply('AuthenticationToken',{authenticationToken:'temporary-example'});
+  socket.reply('Authentication',{authenticated:true});
+  socket.reply('FaceFound',{found:true});
+  const frame=()=>socket.reply('InputParameterList',{defaultParameters:[
+    {name:'FaceAngleX',value:15},{name:'EyeOpenLeft',value:0},
+    {name:'EyeOpenRight',value:1},{name:'MouthOpen',value:.34}]});
+  frame();next();
+  assert.equal(state.packet.goal.yaw,.5);
+  assert.equal(state.packet.goal.closedL,1);
+  assert.equal(state.packet.goal.closedR,0);
+  assert.equal(state.mediaRequests,0);
+  assert.deepEqual(state.cameraEvents,[]);
+  const hands=[null,null];
+  ui.webcam.onclick();
+  state.live={yaw:-.32,hands,shoulderTilt:.18};
+  next();
+  assert.equal(state.packet.hands,hands);
+  assert.equal(state.packet.goal.shoulderTilt,.18);
+  assert.equal(state.packet.goal.yaw,.5);
+  for(let i=0;i<10;i++)next();
+  assert.equal(state.packet.goal.yaw,-.32);
+  assert.match(ui.vtsStatus.textContent,/기다리고/);
+  t.mock.timers.tick(32);frame();next();
+  assert.match(ui.vtsStatus.textContent,/반영/);
+  assert.equal(state.packet.goal.yaw,.5);
+  assert.ok(!JSON.stringify([...storage]).includes('temporary-example'));
+  assert.ok(!JSON.stringify(state.packet).includes('temporary-example'));
+  ui.avatarPicker.value='lunaria';await ui.avatarPicker.onchange();next();
+  assert.equal(socket.closed,true);
+  assert.equal(ui.vtsPanel.hidden,true);
+  assert.equal(state.packet.goal.yaw,-.32);
+  assert.deepEqual(state.cameraEvents,['start']);
 });

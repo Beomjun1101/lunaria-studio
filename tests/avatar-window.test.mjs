@@ -1,6 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
+import {connectOutput} from '../studio/output-control.js';
 import {avatarWindow} from '../studio/avatar-window.js';
+
+test('Window and broadcast controls live in a single dialog',()=>{
+  const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+  const dialog=html.match(/<dialog id="broadcast"[^>]*>[\s\S]*?<\/dialog>/)[0];
+  const outside=html.replace(dialog,'');
+  assert.equal(outside.split('id="onair"').length,2);
+  assert.doesNotMatch(outside,/다른 화면에 띄우기|id="popAvatar"/);
+  assert.match(dialog,/id="obsGuide"[\s\S]*OBS로 방송하는 방법/);
+  assert.match(dialog,/id="webOutput"[\s\S]*창 캡처[\s\S]*크로마 키/);
+  assert.match(dialog,/OBS 브라우저 주소 복사[\s\S]*1920[\s\S]*1080[\s\S]*32fps/);
+  for(const id of ['gameStart','floating','topAvatar','separateAvatar','closeAvatarWindow','obs','only']){
+    assert.equal(dialog.split('id="'+id+'"').length,2);
+    assert.equal(outside.includes('id="'+id+'"'),false);
+  }
+});
 
 function setup(floats,blocked=false){
   const ui={},log=[],events={},nodes=[];
@@ -19,16 +37,19 @@ function setup(floats,blocked=false){
   return {ui,view,win,log,nodes};
 }
 
-for(const floating of [false,true])test('One explicit click opens an avatar-only '+(floating?'floating window':'popup')+' and a second closes it',async()=>{
+for(const floating of [false,true])test('The broadcast dialog opens an avatar-only '+(floating?'floating window':'popup')+' and exposes its close button',async()=>{
   const {ui,view,win,log,nodes}=setup(floating);
-  assert.equal(ui.popAvatar.hidden,false);
-  assert.equal(ui.popAvatarLabel.textContent,'다른 화면에 띄우기');
+  const control=floating?ui.topAvatar:ui.separateAvatar;
+  assert.equal(control.hidden,false);
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.closeAvatarWindow.hidden,true);
   assert.equal(view.target({}),null);
   assert.deepEqual(log,[]);
-  await ui.popAvatar.onclick();
+  await control.onclick();
   assert.deepEqual(log,[floating?'float':'popup']);
   assert.equal(view.active,true);
-  assert.equal(ui.popAvatarLabel.textContent,'아바타 창 닫기');
+  assert.equal(ui.onair['data-window'],'active');
+  assert.equal(ui.closeAvatarWindow.hidden,false);
   assert.deepEqual(nodes.map(n=>n.tag),['canvas']);
   const model={};
   assert.equal(view.target(model),nodes[0]);
@@ -40,17 +61,18 @@ for(const floating of [false,true])test('One explicit click opens an avatar-only
   assert.deepEqual(nodes[0].style,before);
   assert.deepEqual(view.viewport,viewport);
   assert.deepEqual([nodes[0].width,nodes[0].height],[width,height]);
-  ui.popAvatar.onclick();
+  ui.closeAvatarWindow.onclick();
   assert.ok(win.closed&&!view.active);
-  assert.equal(ui.popAvatarLabel.textContent,'다른 화면에 띄우기');
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.closeAvatarWindow.hidden,true);
 });
 
 test('A denied popup restores the button without retrying or touching camera or microphone',async()=>{
   const {ui,view,log}=setup(false,true);
-  await ui.popAvatar.onclick();
+  await ui.separateAvatar.onclick();
   assert.equal(view.active,false);
-  assert.equal(ui.popAvatar.disabled,false);
-  assert.equal(ui.popAvatar['aria-pressed'],'false');
+  assert.equal(ui.separateAvatar.disabled,false);
+  assert.equal(ui.onair['data-window'],'off');
   assert.equal(log.length,2);
   assert.match(log[1],/팝업/);
 });
@@ -90,6 +112,7 @@ function companion({missing=false,hold=false,legacy=false}={}){
       return new Response(null,{status:204});
     }
   };
+  $('broadcast').showModal();
   const view=avatarWindow($,note=>notes.push(note),()=>events.push(view.active),host,null,()=>({settings}));
   return {ui,calls,view,notes,events,encodes,settings,layouts,resume:()=>resume()};
 }
@@ -97,8 +120,12 @@ function companion({missing=false,hold=false,legacy=false}={}){
 test('The production button sends only a separate alpha mirror, bounds pending work and drops stale frames',async()=>{
   const {ui,calls,view,events,encodes}=companion();
   assert.deepEqual(calls,[]);
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   assert.deepEqual(calls,['open']);
+  assert.equal(ui.onair['data-window'],'active');
+  assert.equal(ui.gameStart.textContent,'투명 창 닫기');
+  assert.equal(ui.closeAvatarWindow.hidden,true);
+  assert.equal(ui.separateAvatar.disabled,true);
   const model={},first=view.target(model);
   assert.ok(first.width>0&&first.height>0&&first.width*first.height<=1048576);
   assert.equal(view.target(model),first);
@@ -108,17 +135,20 @@ test('The production button sends only a separate alpha mirror, bounds pending w
   assert.equal(encodes.length,1);
   await encodes.shift()(png);
   view.present();
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   await encodes.shift()(png);
   assert.deepEqual(calls,['open','frame','stop']);
   assert.equal(view.target(model),null);
   assert.deepEqual(events,[true,false]);
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.gameStart.textContent,'게임 위에 투명 창 띄우기');
+  assert.equal(ui.separateAvatar.disabled,false);
 });
 
 test('A stopped session cannot be reopened by a late native start response',async()=>{
   const {ui,calls,view,resume}=companion({hold:true});
-  const opening=ui.popAvatar.onclick();
-  assert.equal(ui.popAvatar.disabled,true);
+  const opening=ui.gameStart.onclick();
+  assert.equal(ui.gameStart.disabled,true);
   view.close();
   resume();
   await opening;
@@ -128,34 +158,35 @@ test('A stopped session cannot be reopened by a late native start response',asyn
 
 test('No helper shows setup and browser alternatives without claiming a transparent window',async()=>{
   const {ui,calls,view}=companion({missing:true});
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   assert.equal(view.active,false);
   assert.equal(ui.broadcast.open,true);
   assert.equal(ui.gameStatus.hidden,false);
   assert.equal(ui.separateAvatar.hidden,false);
-  assert.equal(ui.popAvatar.disabled,false);
+  assert.equal(ui.gameGuide.open,true);
+  assert.equal(ui.gameStart.disabled,false);
   assert.deepEqual(calls,['open']);
 });
 
-test('Local button toggles the native desktop and follows manual close without creating a browser mirror',async()=>{
+test('The local desktop indicator follows externally managed windows and leaves browser close hidden',()=>{
   const ui={};
   const $=id=>ui[id]??={setAttribute(k,v){this[k]=v;},close(){}};
-  const output={native:true,desktopActive:false,async toggleDesktop(){this.desktopActive=!this.desktopActive;return true;}};
+  const output={native:true,desktopActive:false};
   const view=avatarWindow($,()=>{},()=>{},{},output);
-  await ui.popAvatar.onclick();
-  assert.equal(ui.popAvatar['aria-pressed'],'true');
+  assert.equal(ui.gameSetup.hidden,true);
+  output.desktopActive=true;
+  view.update();
+  assert.equal(ui.onair['data-window'],'active');
+  assert.equal(ui.closeAvatarWindow.hidden,true);
   assert.equal(view.target({}),null);
-  await ui.popAvatar.onclick();
-  assert.equal(ui.popAvatar['aria-pressed'],'false');
-  await ui.popAvatar.onclick();
   output.desktopActive=false;
   view.update();
-  assert.equal(ui.popAvatarLabel.textContent,'다른 화면에 띄우기');
+  assert.equal(ui.onair['data-window'],'off');
 });
 
 test('Pending pixels retain their own placement and the next frame picks up the latest slider values',async()=>{
   const {ui,view,encodes,settings,layouts}=companion();
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   const model={},png=new Blob(['synthetic frame'],{type:'image/png'});
   view.target(model);view.present();
   Object.assign(settings,{placeX:.32,placeY:.81,placeSize:1.21});
@@ -175,27 +206,47 @@ test('Pending pixels retain their own placement and the next frame picks up the 
 
 test('A previous helper with independent zoom is stopped and the update notice remains visible',async()=>{
   const {ui,view,calls}=companion({legacy:true});
-  await ui.popAvatar.onclick();
+  await ui.gameStart.onclick();
   assert.equal(view.active,false);
   assert.deepEqual(calls,['open','stop']);
   assert.equal(ui.gameStatus.hidden,false);
   assert.match(ui.gameStatus.textContent,/최신 버전/);
 });
 
-test('Local desktop reuses the same rendering path and deactivates on external close',async()=>{
-  const ui={},posts=[],calls=[];
-  const $=id=>ui[id]??={setAttribute(k,v){this[k]=v;},close(){}};
+test('The desktop toggle in broadcast controls preserves the OBS address and follows external close',async()=>{
+  const ui={},posts=[],calls=[],actions=[];
+  const $=id=>ui[id]??={setAttribute(k,v){this[k]=v;},close(){this.open=false;},showModal(){this.open=true;},
+    classList:{toggle(){}},select(){},addEventListener(){}};
   const host={
     document:{createElement:()=>({toBlob(fn){calls.push(fn);}})},
-    async fetch(url,init){posts.push([url,init]);return new Response(null,{status:204});}
+    async fetch(url,init){posts.push([url,init]);return new Response(null,{status:204});},
+    addEventListener(){}
   };
-  const local={native:true,async toggleDesktop(){
-    this.desktopActive=this.mirrorActive=!this.desktopActive;
-    view.update();
-    return true;
-  }};
+  let available=true;
+  const connect=runInNewContext('('+connectOutput.toString()+')',{
+    location:{hostname:'127.0.0.1'},performance,window:host,
+    async fetch(path,{body}){
+      const action=path.split('/').at(-1);
+      actions.push(action);
+      if(action==='capabilities')return Response.json({desktop:available});
+      if(action==='start')return Response.json({url:'local',mirror:JSON.parse(body).desktop});
+      if(action==='frame')return new Response(null,{headers:{'X-Desktop-Active':'0'}});
+      if(action==='close-desktop')return new Response(null,{headers:{'X-OBS-Active':'1'}});
+      return new Response(null,{status:204});
+    }
+  });
+  const local=connect($,()=>{},()=>view.update());
   const view=avatarWindow($,()=>{},()=>{},host,local);
-  await ui.popAvatar.onclick();
+  await ui.onair.onclick();
+  assert.equal(ui.broadcast.open,true);
+  assert.equal(ui.floating.hidden,false);
+  await ui.obs.onclick();
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.obsURL.value,'local');
+  await ui.floating.onclick();
+  assert.equal(ui.broadcast.open,false);
+  assert.equal(ui.onair['data-window'],'active');
+  assert.equal(ui.floating.textContent,'데스크톱 투명 창 닫기');
   const canvas=view.target({});
   assert.ok(canvas.width>0&&view.viewport.scale>0);
   view.present();
@@ -204,11 +255,25 @@ test('Local desktop reuses the same rendering path and deactivates on external c
   assert.equal(posts[0][0],'/broadcast/portrait');
   assert.equal(posts[0][1].credentials,'same-origin');
   assert.ok(JSON.parse(posts[0][1].headers['X-Lunaria-Layout']).w>0);
-  await ui.popAvatar.onclick();
+  available=false;
+  await ui.onair.onclick();
+  assert.equal(ui.floating.hidden,false);
+  await ui.floating.onclick();
   assert.equal(view.active,false);
   assert.equal(local.desktopActive,false);
-  await ui.popAvatar.onclick();
-  local.desktopActive=local.mirrorActive=false;
-  view.update();
+  assert.equal(local.active,true);
+  assert.equal(ui.obsURL.value,'local');
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.floating.textContent,'데스크톱 투명 창 열기');
+  assert.deepEqual(actions,['capabilities','start','start','capabilities','close-desktop']);
+  available=true;
+  await ui.onair.onclick();
+  await ui.floating.onclick();
+  local.send({},0,{},[],0);
+  await new Promise(setImmediate);
   assert.equal(view.active,false);
+  assert.equal(ui.onair['data-window'],'off');
+  assert.equal(ui.floating.textContent,'데스크톱 투명 창 열기');
+  assert.equal(local.active,true);
+  local.stop();
 });

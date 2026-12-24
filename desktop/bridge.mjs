@@ -97,5 +97,5 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
     console.error('투명 창 연결을 시작할 수 없어요. 이미 실행 중인지 확인하세요.');
     process.exitCode=1;
   });
-  bridge.listen(()=>console.log('루나리아 투명 창 준비 완료 · 스튜디오에서 “다른 화면에 띄우기”를 누르세요. 종료하려면 Control+C를 누르세요.'));
+  bridge.listen(()=>console.log('루나리아 투명 창 준비 완료 · 스튜디오에서 “방송 출력 → 게임 위에 투명 창 띄우기”를 누르세요. 종료하려면 Control+C를 누르세요.'));
 }

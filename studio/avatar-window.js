@@ -9,10 +9,8 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   const popup=typeof window.open==='function';
   const hosted=window.location?.origin===studioOrigin&&typeof window.fetch==='function'&&
     !/Android|iPhone|iPad|iPod/i.test(window.navigator?.userAgent||'');
-  const native=!!local?.native;
-  const quick=$('popAvatar'),top=$('topAvatar'),separate=$('separateAvatar');
+  const top=$('topAvatar'),separate=$('separateAvatar');
   const game=$('gameStart'),status=$('gameStatus');
-  quick.hidden=!hosted&&!native&&!floats&&!popup;
   top.hidden=!floats;
   separate.hidden=!popup;
   $('windowNote').hidden=!floats&&!popup;
@@ -40,20 +38,17 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   });
   function update(sync=true){
     if(sync){
-      if(local?.desktopActive&&output)close();
+      if(local?.desktopActive&&(output||opening))close();
       const previous=bridge.active;
       bridge.syncLocal(!!local?.mirrorActive);
       if(previous!==bridge.active){owner=frame=null;onChange();}
     }
     const active=!!output||bridge.active||local?.desktopActive===true;
     $('closeAvatarWindow').hidden=!output;
-    quick.setAttribute('aria-pressed',String(active));
-    $('popAvatarLabel').textContent=active?'아바타 창 닫기':opening?'연결 중…':'다른 화면에 띄우기';
-    quick.title=active?'아바타 창 닫기':hosted||native?'스튜디오 배치대로 게임 위에 투명 창 열기':
-      floats?'브라우저 항상 위 창 열기':'아바타만 별도 창에 열기';
+    $('onair').setAttribute('data-window',active?'active':'off');
     $('gameGuide').hidden=bridge.active;
     game.textContent=bridge.active?'투명 창 닫기':opening?'연결 중…':'게임 위에 투명 창 띄우기';
-    quick.disabled=game.disabled=opening;
+    game.disabled=opening;
     top.disabled=separate.disabled=opening||bridge.active||local?.desktopActive===true;
   }
   function close(){
@@ -66,25 +61,16 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     if(prior)try{prior.win.close();}catch{}
     if(prior||connected)onChange();
   }
-  function options(){
-    const dialog=$('broadcast');
-    if(!dialog.open&&typeof dialog.showModal==='function')dialog.showModal();
-  }
   async function transparent(){
-    if(opening)return;
-    if(!native&&bridge.active){close();$('broadcast').close();return;}
+    if(!hosted||opening)return;
+    if(bridge.active){close();$('broadcast').close();return;}
     if(output)close();
     const token=++attempt;
     opening=true;
     status.hidden=true;
     update();
     try{
-      if(native){
-        if(!await local.toggleDesktop()&&token===attempt){
-          $('localStatus').hidden=false;
-          options();
-        }else $('localStatus').hidden=true;
-      }else if(await bridge.start()&&token===attempt){
+      if(await bridge.start()&&token===attempt){
         $('broadcast').close();
         onChange();
         toast('투명 창을 열었어요. 크기는 스튜디오의 크기 슬라이더로 조절하세요.');
@@ -95,7 +81,8 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
         error.message==='busy'?'다른 탭에서 투명 창을 사용 중이에요. 그 창을 먼저 닫아 주세요.':
         '도우미를 실행한 뒤 다시 눌러 주세요. 브라우저에서 이 사이트의 로컬 네트워크 접근도 허용해 주세요.';
       status.hidden=false;
-      options();
+      $('gameGuide').open=true;
+      if(!$('broadcast').open)toast(status.textContent);
     }finally{if(token===attempt){opening=false;update();}}
   }
   async function open(floating){
@@ -141,7 +128,6 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
         '이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
     }finally{if(token===attempt){opening=false;update();}}
   }
-  quick.onclick=()=>output?close():hosted||native?transparent():open(floats);
   game.onclick=transparent;
   top.onclick=()=>open(true);
   separate.onclick=()=>open(false);

@@ -9,6 +9,7 @@ import {createModel,projection} from './render.js';
 import {setupVoice} from './voice.js';
 import {setupPresets} from './presets.js';
 import {setupBackgrounds} from './backgrounds.js';
+import {setupVtsFace} from './vts-face.js';
 import {createCamera} from './camera.js';
 import {createJointMonitor} from './joints.js';
 import {createAlignment} from './alignment.js';
@@ -22,7 +23,6 @@ let motion={Rig,ExpressionMixer,BlinkGate,HeadContinuity},project=projection;
 let blinks=new BlinkGate(),continuity=new HeadContinuity();
 const icons = {
   trash:'<path d="M3 6h18m-12 0V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>',
-  window:'<rect x="2" y="4" width="20" height="16" rx="3"/><rect x="10" y="10" width="9" height="7" rx="1" fill="currentColor"/>',
   solo:'<rect x="2" y="4" width="20" height="16" rx="3"/><circle cx="12" cy="10" r="2.5"/><path d="M7 17a5.5 5.5 0 0 1 10 0"/>',
   broadcast:'<rect x="2" y="4" width="20" height="14" rx="3"/><path d="M8 21h8m-4-3v3m-2-13 5 3-5 3Z"/>',
   mic:'<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-4 0h8"/>',
@@ -124,7 +124,12 @@ function setButton(id,symbol,text) {
 }
 
 function modeButton() {
-  $('mode').classList.toggle('live', tracking === 'live');
+  $('mode').classList.toggle('live',vts.connected||tracking==='live');
+  if(vts.active){
+    setButton('mode','stop',vts.connected?'VTube Studio':'VTube Studio 연결 중');
+    $('mode').title='VTube Studio 연결 해제';
+    return;
+  }
   if (tracking === 'live') setButton('mode','pause','얼굴 추적 중');
   else if (tracking === 'arms') setButton('mode','stop','팔과 손 추적 중');
   else if (tracking === 'reconnecting') setButton('mode','stop','웹캠 복구 중');
@@ -169,6 +174,12 @@ const camera = createCamera($('input'),(state,message)=>{
     $('status').hidden=!canCamera;
   }
   setButton('webcam',connected?'stop':'webcam',connected?'웹캠 연결 해제':'웹캠 연결');
+  modeButton();
+});
+
+const vts=setupVtsFace($,window,()=>{
+  if(vts.connected)paused=false;
+  blinks.reset();
   modeButton();
 });
 
@@ -244,6 +255,7 @@ $('calibrate').onclick = ()=>{
   if (camera.calibrate()) toast('현재 자세를 정면으로 맞췄어요.');
 };
 $('mode').onclick = ()=>{
+  if(vts.active)return vts.stop();
   if (camera.active) return $('webcam').click();
   paused = !paused;
   modeButton();
@@ -254,6 +266,7 @@ function shutdown() {
   popout.close();
   output.stop();
   stopRecording();
+  vts.stop();
   camera.stop();
   voice?.stop();
 }
@@ -407,6 +420,7 @@ function restoreProfile(id){
   const profile=avatarFor(id);
   const dog=profile.id==='maltese';
   current=profile.id;
+  vts.select(current);
   settings.avatar=profile.index;
   alignment.setProfile?.(current);
   const data=readJSON('lunaria.motion')||{};
@@ -639,7 +653,12 @@ function renderFrame(now) {
   if(backgroundClock&&!output.active&&!recording&&!popout.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
-  const live=alignment.correct(camera.read(now),settings.reach);
+  const local=alignment.correct(camera.read(now),settings.reach);
+  const external=vts.read(now);
+  const live=external?{...local,...external}:local;
+  const trackingFace=!!external||tracking==='live';
+  const trackingInput=camera.active||vts.connected;
+  const lastFace=external||!camera.active?vts.lastFace:camera.lastFace;
   showGuide(now);
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
@@ -650,20 +669,21 @@ function renderFrame(now) {
     indicator.dataset.active=String(speech.speaking);
     indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
   }
-  const corrected=blinks.sample(live,now,settings.eyeCorrection&&tracking==='live'&&
-    camera.guide?.step!=='eyes');
-  showTracking(corrected,now);
-  const stable=camera.active?continuity.sample(corrected,now-camera.lastFace,now):null;
-  const base=camera.active?{...(stable||rest)}:demo(time);
+  const corrected=blinks.sample(live,now,settings.eyeCorrection&&trackingFace&&
+    (!!external||camera.guide?.step!=='eyes'));
+  if(external)$('trackingCheck').hidden=true;
+  else showTracking(corrected,now);
+  const stable=trackingInput?continuity.sample(corrected,now-lastFace,now):null;
+  const base=trackingInput?{...(stable||rest)}:demo(time);
   if(paused)Object.assign(base,rest);
-  const pose=mixer.speak(base,speech,dt,tracking==='live');
+  const pose=mixer.speak(base,speech,dt,trackingFace);
   const expression = settings.emotion/80;
   const eyes=$('eyeStatus');
-  eyes.hidden=tracking!=='live'||!live;
+  eyes.hidden=!trackingFace||!live;
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
     const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR)+
-      (now-camera.lastFace>170?' · 자세 유지 중':'');
+      (now-lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;
   }
   // Expression intensity must not prevent the eyelids meeting.
@@ -686,7 +706,7 @@ function renderFrame(now) {
     !camera.active?'차렷을 누르면 양팔을 몸 옆으로 내려요.':
     hands.some(Boolean)?'웹캠 동작을 아바타에 적용 중이에요.':'카메라에 양손과 팔꿈치를 보여 주세요.';
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
-  const reacting=!!live && tracking==='live' && (!camera.guide || camera.guide.step==='done') &&
+  const reacting=!!live && trackingFace && (!!external || !camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
   keymap.show(selected,temporary||(greeting.weight>0?'wave':''));
   const goal=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend);

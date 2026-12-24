@@ -38,9 +38,9 @@ const policy={
   'Vary':'Cookie'
 };
 
-// Only the authenticated studio can reach the two local VCClient endpoints.
+// Local VCClient and VTube Studio endpoints are limited to authenticated pages.
 const studioHeaders={'Content-Security-Policy':policy['Content-Security-Policy'].replace(
-  "connect-src 'self';","connect-src 'self' http://127.0.0.1:18888/api/v1/ ws://localhost:18888/ws/audio;")};
+  "connect-src 'self';","connect-src 'self' http://127.0.0.1:18888/api/v1/ ws://localhost:18888/ws/audio ws://localhost:8001;")};
 
 const types={html:'text/html; charset=utf-8',css:'text/css; charset=utf-8',js:'text/javascript; charset=utf-8',mjs:'text/javascript; charset=utf-8',png:'image/png',moc3:'application/octet-stream',task:'application/octet-stream',wasm:'application/wasm'};
 

@@ -24,8 +24,8 @@ body.only #alignedPreview,body.clean #alignedPreview{display:none}
 .tools>*{pointer-events:auto}
 .upper-rail{top:24px}
 .lower-rail{bottom:23px;justify-content:flex-start;gap:10px;flex-wrap:wrap}
-#sizeShortcut,#quickOnly,#popAvatar{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
-#sizeShortcut svg,#quickOnly svg,#popAvatar svg{width:17px;height:17px}
+#sizeShortcut,#quickOnly{font-size:13px;font-weight:600;padding:0 13px;gap:7px;white-space:nowrap}
+#sizeShortcut svg,#quickOnly svg{width:17px;height:17px}
 #speechStatus{display:flex;justify-content:center;align-items:center;gap:6px;margin-top:9px;color:var(--secondary);font-size:12px}
 #speechStatus::before{content:"";width:6px;height:6px;background:#9494ae;border-radius:50%}
 #speechStatus[data-active=true]{color:#80f1cf}
@@ -200,8 +200,8 @@ meter{height:12px;margin-top:12px}
 .fps{color:#b8b5d5;font-size:10px;letter-spacing:.02em}
 
 #onair{gap:7px;padding:0 13px;font-weight:600;font-size:13px}
-#onair.live{color:#7cfcce;background:#0e2e39df}
-#onair.live::before{content:'';width:7px;height:7px;background:currentColor;border-radius:100%}
+#onair:is(.live,[data-window=active]){color:#7cfcce;background:#0e2e39df}
+#onair:is(.live,[data-window=active])::before{content:'';width:7px;height:7px;background:currentColor;border-radius:100%}
 dialog{width:min(390px,94vw);max-height:92dvh;background:#191b2c;border-radius:24px;border:1px solid #ffffff24;color:white;padding:26px;box-shadow:0 15px 90px #06061e70}
 dialog::backdrop{background:#1014239e;backdrop-filter:blur(7px)}
 dialog h2{font-size:20px;margin:3px 0 10px}
@@ -268,34 +268,41 @@ body.only #stage{height:100dvh}
 #avatarPicker{min-height:34px;width:auto;flex:1;min-width:0;max-width:52%;padding:4px 6px;border-radius:9px}
 #refreshAvatar{min-height:34px;padding:4px 10px;font-size:12px;border-radius:9px;background:#363053;color:#e1d6ff;white-space:nowrap}
 #refreshAvatar[data-new=true]{color:#21193c;background:#cebbff}
-#popAvatar[aria-pressed=true]{color:#21193c;background:#cebbff}
+#broadcast{width:min(426px,94vw);word-break:keep-all;overscroll-behavior:contain}
+#broadcast h3{font-size:14px;margin:0 0 9px}
+#broadcast details[open] summary,#vtsPanel[open] summary{margin-bottom:12px}
+#obsGuide{padding:14px 15px;border-radius:14px;background:#292840;margin:0}
+#obsGuide summary{font-size:14px;font-weight:650;color:#d8ccff}
+#obsGuide ol{margin:0;padding-left:19px;font-size:13px;color:#d8dae9;line-height:1.65}
+#obsGuide li+li{margin-top:6px}
+#obsGuide strong{color:#faf7ff}
+#obsGuide .hint:last-child,#gameGuide .hint:last-child{margin-bottom:0}
+#webOutput{border-bottom:1px solid var(--rule);padding-bottom:14px;margin-bottom:14px}
+#localOutput{margin-bottom:14px}
+#floating{width:100%}
+#vtsPanel{margin:12px 0 0}
 #gameSetup{padding:15px;background:#24263b;border:1px solid #aea2fa35;border-radius:16px;margin:0 0 16px}
 #gameSetup h3{font-size:15px;margin:0}
 #gameSetup ol{margin:0;padding-left:18px;font-size:13px;line-height:1.65;color:#e2e1f9;word-break:keep-all}
 #gameSetup li+li{margin-top:4px}
 #gameSetup #gameStatus{color:#ffccc1}
-#gameStart{width:100%;margin:0}
+#gameStart{width:100%;margin:11px 0 0}
 #avatarScreens button{width:100%;margin-bottom:8px}
 #avatarScreens .hint{margin:0 0 14px}
 #broadcast{max-height:86dvh;overflow-y:auto}
 .eye-option span{font-size:11px;color:var(--secondary);margin-left:3px}
-/* Keep the pop-out label visible when the settings panel narrows the stage. */
+/* Keep the remaining shortcuts usable on small screens. */
 .lower-rail{container-type:inline-size}
 @container(max-width:535px){
   .lower-rail .glass{height:36px}
-  #sizeShortcut,#quickOnly,#popAvatar{font-size:12px;gap:5px;padding:0 9px}
+  #sizeShortcut,#quickOnly{font-size:12px;gap:5px;padding:0 9px}
   #panel{width:36px}
 }
-@container(max-width:450px){
+@container(max-width:312px){
   #quickOnly{width:36px;font-size:0;gap:0;padding:0}
   #quickOnly svg{display:block}
   #sizeShortcut svg{display:none}
 }
-@container(max-width:330px){
-  #popAvatar svg{display:none}
-  #popAvatar{padding:0 6px}
-}
-
 #resetLayout{margin-left:auto;font-size:12px;color:var(--secondary);background:#252638;padding:6px 10px;border-radius:8px}
 
 #extraPoses{row-gap:16px}
