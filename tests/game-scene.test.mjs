@@ -162,3 +162,89 @@ test('No display picker under disabled policy and native display remains selecta
   assert.equal(b.$('sceneBadge').hidden,true);
   assert.deepEqual(b.calls,[]);
 });
+
+function combined(){
+  const f=fixture(),ops=[];
+  const {host,state,$}=f;
+  host.document.createElement=tag=>{
+    assert.equal(tag,'canvas');
+    return {toBlob:callback=>callback(new Blob(['avatar'],{type:'image/png'}))};
+  };
+  host.fetch=async(url,init)=>{
+    const action=url.split('/').at(-1);
+    ops.push(action);
+    assert.equal(init.credentials,'omit');
+    if(action==='open'){
+      if(state.busy)return new Response(null,{status:409});
+      if(state.waitBridge)await state.waitBridge;
+      return Response.json({token:'1'.repeat(64),layout:1,receiver:2});
+    }
+    if(action==='frame'){
+      assert.equal(init.body.type,'image/png');
+      return new Response(null,{status:state.closed?410:204});
+    }
+    return new Response(null,{status:204});
+  };
+  $('displayMode').value='both';
+  $('displayMode').onchange();
+  return {...f,ops};
+}
+
+test('Combined mode starts the mirror only after a valid selection and stops both on browser end',async()=>{
+  const {view,state,ops,calls,click,$,preferences}=combined();
+  assert.equal(preferences.get('lunaria.quickDisplay.v1'),'both');
+  assert.equal($('sceneBadge').textContent,'게임 + 방송');
+  state.reject=true;
+  await click();
+  assert.deepEqual(ops,[]);
+  state.reject=false;
+  await click();
+  assert.equal(calls.length,2);
+  assert.deepEqual(ops,['open']);
+  assert.ok(view.active&&view.scene.active);
+  assert.equal($('quickWindowLabel').textContent,'두 출력 종료');
+  assert.notEqual(view.target({}),$('gameVideo'));
+  view.present();
+  await Promise.resolve();
+  assert.deepEqual(ops,['open','frame']);
+  state.track.dispatchEvent(new Event('ended'));
+  assert.deepEqual(ops,['open','frame','stop']);
+  assert.ok(!view.active&&!view.scene.active);
+  assert.equal($('displayMode').disabled,false);
+});
+
+test('Desktop refusal or manual close leaves broadcast running and allows retry without another share',async()=>{
+  const {view,state,ops,calls,click,$}=combined();
+  state.busy=true;
+  await click();
+  assert.ok(view.scene.active&&!view.active);
+  assert.equal($('retryDesktop').hidden,false);
+  assert.equal($('sceneBadge').textContent,'방송만');
+  state.busy=false;
+  await $('retryDesktop').onclick();
+  assert.ok(view.scene.active&&view.active);
+  assert.deepEqual(ops,['open','open']);
+  assert.equal(calls.length,1);
+  state.closed=true;
+  view.target({});view.present();
+  await Promise.resolve();
+  assert.ok(view.scene.active&&!view.active);
+  assert.equal($('retryDesktop').hidden,false);
+  await click();
+  assert.equal(state.track.readyState,'ended');
+  assert.equal(view.scene.active,false);
+});
+
+test('Ending game share during native startup retires a late desktop connection',async()=>{
+  const {view,state,ops,click}=combined();
+  let release;
+  state.waitBridge=new Promise(resolve=>{release=resolve;});
+  const opening=click();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(ops,['open']);
+  state.track.dispatchEvent(new Event('ended'));
+  release();
+  await opening;
+  assert.deepEqual(ops,['open','stop']);
+  assert.ok(!view.active&&!view.scene.active&&!view.opening);
+});

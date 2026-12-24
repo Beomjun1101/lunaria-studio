@@ -105,6 +105,7 @@ export function gameScene($,host,changed,notify,{recording=()=>false,stopRecordi
         if(!e.target.closest('.tools')){controls(!clean);changed();}
       },{signal});
       changed();
+      return true;
     }catch(error){
       if(session!==current)return;
       stop(error.name==='NotAllowedError'||error.name==='AbortError'?

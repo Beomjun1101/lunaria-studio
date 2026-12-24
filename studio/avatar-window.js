@@ -38,11 +38,29 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   };
   const game=$('gameStart'),status=$('gameStatus');
   const mode=$('displayMode'),pref='lunaria.quickDisplay.v1';
-  const scene=gameScene($,window,()=>{update(false);onChange();},toast,hooks);
+  const initialTitle=window.document?.title;
+  const scene=gameScene($,window,()=>{
+    if(!scene.active&&!scene.pending&&mode.value==='both'){
+      // The browser can end the share while the local permission prompt
+      // is still open. Invalidate both the pending request and its token.
+      if(opening||bridge.active){
+        attempt++;
+        opening=false;
+        bridge.close();
+        owner=frame=null;
+      }
+      help.hidden=status.hidden=true;
+      if(initialTitle)window.document.title=initialTitle;
+    }
+    update(false);onChange();
+  },toast,hooks);
   const canMix=hosted&&scene.supported;
   mode.hidden=!canMix;
   mode.value=canMix?'scene':'desktop';
-  if(canMix)try{if(window.localStorage?.getItem(pref)==='desktop')mode.value='desktop';}catch{}
+  if(canMix)try{
+    const saved=window.localStorage?.getItem(pref);
+    if(saved==='desktop'||saved==='both')mode.value=saved;
+  }catch{}
   mode.onchange=()=>{
     try{window.localStorage?.setItem(pref,mode.value);}catch{}
     status.hidden=true;
@@ -57,9 +75,11 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     /Linux/.test(platform)?'bash overlay-linux.sh':'루나리아 투명 창.command';
   let output=null,opening=false,owner=null,attempt=0,frame=null;
   function framing(){
-    const scene=source(),screen=window.screen;
-    return mirrorFrame(scene.width||screen?.availWidth||1280,scene.height||screen?.availHeight||720,
-      screen,scene.settings??{placeSize:1},scene.project??projection,scene.quality);
+    const studio=source(),screen=window.screen;
+    const surface=scene.active?scene.fit():null;
+    return mirrorFrame(surface?.clientWidth||studio.width||screen?.availWidth||1280,
+      surface?.clientHeight||studio.height||screen?.availHeight||720,
+      screen,studio.settings??{placeSize:1},studio.project??projection,studio.quality);
   }
   function bounds(rect){
     const screen=window.screen;
@@ -99,6 +119,10 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   const bridge=gameOverlay(window,(manual,reason)=>{
     owner=frame=null;
     if(local?.mirrorActive)void local.toggleDesktop();
+    if(scene.active){
+      status.textContent=manual?'투명 창이 닫혀 방송 합성만 진행 중이에요.':'투명 출력 연결이 끊겨 방송 합성만 진행 중이에요.';
+      status.hidden=false;
+    }
     update(false);onChange();
     if(manual)toast('투명 창을 닫았어요.');
     else explain(reason==='no-paint'?'아바타가 투명 창에 그려지지 않아 연결을 종료했어요.':'투명 출력 연결이 끊겼어요.');
@@ -114,26 +138,35 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       if(previous!==bridge.active){owner=frame=null;onChange();}
     }
     const native=bridge.active||!!local?.desktopActive;
-    const mix=canMix&&mode.value==='scene'&&!native;
+    const both=canMix&&mode.value==='both';
+    const mix=both||canMix&&mode.value==='scene'&&!native;
     const active=!!output||native||scene.active;
     const busy=opening||localPending||scene.pending;
     mode.disabled=busy||native||scene.active;
-    $('sceneHint').hidden=!mix;
+    $('sceneHint').hidden=!mix||both;
     $('desktopHint').hidden=mix;
-    $('sceneBadge').hidden=!mix||scene.active||busy;
+    $('bothHint').hidden=!both;
+    $('retryDesktop').hidden=!both||!scene.active||native||busy;
+    $('sceneBadge').hidden=!mix||busy||scene.active&&(!both||native);
+    $('sceneBadge').textContent=both&&!scene.active?'게임 + 방송':scene.active?'방송만':'방송용';
+    if(both&&scene.active&&initialTitle){
+      const label=opening||bridge.waiting?'투명 출력 연결 중':native?'게임 + 방송':'방송만 · 투명 출력 꺼짐';
+      window.document.title=label+' | '+initialTitle;
+    }
     $('closeAvatarWindow').hidden=!output;
     $('onair').setAttribute('data-window',active?'active':'off');
-    $('gameGuide').hidden=bridge.active||mix;
-    game.textContent=mix?(scene.active?'게임 공유 종료':'게임 창 선택'):
+    $('gameGuide').hidden=bridge.active||mix&&!both;
+    const endText=both&&native?'두 출력 종료':'게임 공유 종료';
+    game.textContent=mix?(scene.active?endText:both?'게임 창 선택 후 동시 표시':'게임 창 선택'):
       bridge.active?'투명 창 닫기':opening?'연결 중…':'게임 위에 투명 창 띄우기';
-    quick.disabled=busy||(!native&&!scene.active&&$('avatarPicker').disabled===true);
+    quick.disabled=!scene.active&&(busy||(!native&&$('avatarPicker').disabled===true));
     game.disabled=quick.disabled;
     top.disabled=separate.disabled=busy||native||scene.active;
     quick.setAttribute('aria-pressed',String(native||scene.active));
     quick.setAttribute('aria-busy',String(busy||bridge.waiting));
-    $('quickWindowLabel').textContent=scene.pending?'게임 창 선택 중…':scene.active?'게임 공유 종료':localPending&&native?'내리는 중…':
+    $('quickWindowLabel').textContent=scene.pending?'게임 창 선택 중…':scene.active?endText:localPending&&native?'내리는 중…':
       busy||bridge.waiting?'띄우는 중…':native?'화면에서 내리기':'화면에 띄우기';
-    quick.title=scene.active?'게임 공유 종료 · Esc':mix?
+    quick.title=scene.active?endText+' · Esc':both?'게임 창을 선택해 방송 화면과 게임 위에 동시 표시 · 이 컴퓨터의 투명 출력 필요':mix?
       '게임 창을 선택해 이 탭에 합성 · 더블 클릭으로 설정 표시 · Esc로 종료 · 방식 변경은 방송 출력에서':
       bridge.waiting?'투명 출력 취소':native?'화면에서 아바타 내리기':
       '게임과 다른 앱 위에 배경과 테두리 없이 아바타만 표시';
@@ -212,12 +245,12 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       const message=error.message==='update'?'투명 출력 실행 파일을 최신 버전으로 업데이트해 주세요.':
         busy?'다른 탭에서 투명 출력을 사용 중이에요. 그 탭에서 먼저 내려 주세요.':
         '이 컴퓨터의 투명 출력에 연결하지 못했어요.';
-      status.textContent=message;
+      status.textContent=scene.active?message+' 방송 합성만 유지 중이에요.':message;
       status.hidden=false;
       $('gameGuide').open=!busy;
       if(!$('broadcast').open){
         if(busy)toast(message);
-        else explain(message);
+        else explain(status.textContent);
       }
     }finally{if(token===attempt){opening=false;update();}}
   }
@@ -304,13 +337,19 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   function toggle(){
     if(quick.disabled)return;
     if(local?.native)return openLocal();
-    if(!canMix||mode.value!=='scene'||bridge.active)return transparent();
+    if(!canMix||mode.value==='desktop')return transparent();
     $('broadcast').close();
     help.hidden=status.hidden=true;
     if(scene.active)return scene.stop('게임 공유가 종료됐어요.');
     if(output)close();
-    return scene.start();
+    const both=mode.value==='both';
+    return scene.start().then(started=>{
+      if(started&&both&&scene.active)return transparent();
+    });
   }
+  $('retryDesktop').onclick=()=>{
+    if(scene.active&&!bridge.active&&mode.value==='both')return transparent();
+  };
   game.onclick=toggle;
   quick.onclick=()=>{
     if(quick.disabled||quick.hidden)return;
