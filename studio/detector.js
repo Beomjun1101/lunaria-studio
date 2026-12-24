@@ -254,7 +254,7 @@ export class Detector {
     this.lastFit=time;
     if(partial)return null;
     this.lastPair=time;
-    return {roll:Math.atan2((b.y-a.y)/aspect,a.x-b.x),shift:center.x,height:center.y};
+    return {roll:Math.atan2((b.y-a.y)/aspect,a.x-b.x),shift:center.x,height:center.y,sampleTime:this.lastBody};
   }
   constructor(faceModel,handModel,poseModel) {
     this.faceModel=faceModel;

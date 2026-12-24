@@ -48,6 +48,11 @@ const head = new Set(['x','y','yaw','pitch','roll']);
 const eyelids = new Set(['closedL','closedR']);
 const emptyHands = [null,null];
 
+// Measure in units of a large one-sample movement. Roll is in radians,
+// while shoulder height and lateral shift are in face widths.
+const shoulderChange=(a,b)=>Math.max(
+  Math.abs(a.roll-b.roll)/.16,Math.abs(a.height-b.height)/.24,Math.abs(a.shift-b.shift)/.28);
+
 // Keep the filter in linear camera space so speed, recovery and the two
 // calibration ranges remain comparable. Emphasize comfortable small turns
 // only after prediction. Blend back into the exact guided pose at ±.92.
@@ -286,6 +291,7 @@ export class TrackingFilter {
   lastFace = -Infinity;
   faceReceived = -Infinity;
   lastShoulders = -Infinity;
+  shoulderStamp = -Infinity;
   lastSample = -Infinity;
   received = -Infinity;
   pose = {...rest};
@@ -303,17 +309,34 @@ export class TrackingFilter {
   eyeHold=90;
   blinkUntil = {closedL:-Infinity,closedR:-Infinity};
 
+  #sampleShoulders(sample,time){
+    // The body detector updates more slowly than the face. A repeated
+    // skeleton must never confirm its own jump or extend a stale hold.
+    const stamp=sample.sampleTime??time;
+    if(![stamp,sample.roll,sample.shift,sample.height].every(Number.isFinite)||
+       stamp<=this.shoulderStamp)return;
+    const interval=stamp-this.shoulderStamp;
+    this.shoulderStamp=stamp;
+    if(this.shoulders&&this.neutralShoulders&&interval<300){
+      const change=shoulderChange(sample,this.shoulders);
+      if(change>1&&(!this.pendingShoulders||shoulderChange(sample,this.pendingShoulders)>.6*change)){
+        this.pendingShoulders=sample;
+        return;
+      }
+    }
+    this.pendingShoulders=null;
+    this.shoulders=sample;
+    this.neutralShoulders??=sample;
+    this.lastShoulders=this.received;
+  }
+
   push(raw, time, arrival=time) {
     if (!Number.isFinite(time) || time<=this.lastSample) return;
     // At 8 Hz a 125 ms inference leaves almost no display time if hands
     // expire from capture alone. Bound this grace so a stalled worker
     // cannot revive an old gesture by replying seconds later.
     this.received=time+(Number.isFinite(arrival)?clamp(arrival-time,0,175):0);
-    if(raw?.shoulders){
-      this.shoulders=raw.shoulders;
-      this.neutralShoulders??=raw.shoulders;
-      this.lastShoulders=this.received;
-    }
+    if(raw?.shoulders)this.#sampleShoulders(raw.shoulders,time);
     this.independent=!!raw?.independent;
     const dt=time-this.lastSample;
     const delay=this.received-time;
@@ -386,12 +409,15 @@ export class TrackingFilter {
     // A sample can arrive long after its capture timestamp. Recover from
     // the displayed state at arrival, without extrapolating the whole gap.
     const gap=this.received-this.faceReceived;
-    const previous=recovering ? this.read(this.received) || rest : this.pose;
+    const previous=recovering ? this.read(this.received) || {...rest} : this.pose;
     if(recovering){
-      // Match the neck hold in HeadContinuity. A face returning to the
-      // same place must never have to travel there again from neutral.
-      const retain=1-ease((gap-310)/170);
-      for(const key of head)previous[key]=this.pose[key]*retain;
+      // Resume a held lean from the same 500 ms fade as HeadContinuity.
+      // A real change of direction should not retain the old tilt as long.
+      const held=1-ease((gap-310)/500),released=1-ease((gap-310)/170);
+      for(const key of head){
+        const changed=ease((Math.abs(target[key]-this.pose[key])-.10)/.22);
+        previous[key]=this.pose[key]*lerp(held,released,changed);
+      }
     }
     const seconds=(first || recovering ? interval : elapsed)/1000;
     const yawDelta=first||recovering||profile?null:raw.yaw-this.raw.yaw;
@@ -414,8 +440,12 @@ export class TrackingFilter {
         // repaints of the same image. Other channels, including a genuine
         // blink or syllable on the bad sample, still advance.
         const pending=this.unconfirmed[key];
-        const threshold=(yaw?.33:.18)+.0035*elapsed;
-        const suspect=!profile && elapsed<95 && Math.abs(target[key]-this.accepted[key])>threshold;
+        // At 8–10 Hz a single bad sample lasts several display frames.
+        // Limit the extra travel allowed for a slow detector once two
+        // samples establish its direction. Keep the initial lean responsive.
+        const threshold=(yaw?.33:.18)+.0035*Math.min(elapsed,65);
+        const suspect=!profile&&!recovering&&(elapsed<95||this.yawDelta!=null)&&
+          Math.abs(target[key]-this.accepted[key])>threshold;
         const confirmed=pending!=null && Math.sign(pending-previous[key])===Math.sign(offset)
           && Math.abs(target[key]-pending)<Math.abs(offset)*.65;
         this.unconfirmed[key]=suspect&&!confirmed ? target[key] : null;

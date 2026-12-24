@@ -123,3 +123,41 @@ test('The chin follows the mouth and the nose leads both on either side of the t
     assert.ok(previous>18);
   }
 });
+
+test('The Maltese smile tapers from an open lash band to a lower crescent with two short outer tips',()=>{
+  for(const i of [0,1]){
+    let last;
+    for(let n=0;n<=64;n++){
+      const strokes=[];
+      let path;
+      const ctx=new Proxy({
+        beginPath(){path=[];},
+        moveTo(...p){path.push(p);},
+        quadraticCurveTo(...p){path.push(p);},
+        bezierCurveTo(...p){path.push(p);},
+        fill(){strokes.push(path);}
+      },{get:(obj,k)=>obj[k]??(()=>{})});
+      const t=n/64;
+      puppyEye(ctx,{},{...rest,smile:1,joy:1,closedL:t,closedR:t},i,'upper');
+      const [band,...tips]=strokes;
+      const mid=(start,y1,y2,end)=>(start+3*y1+3*y2+end)/8;
+      const inner=band[1][5],outer=band[0][1];
+      const lid=mid(outer,band[1][1],band[1][3],inner);
+      const edge=mid(inner,band[2][1],band[2][3],band[2][5]);
+      const width=lid-edge;
+      assert.ok(width>6&&width<14);
+      if(last!=null)assert.ok(Math.abs(last-width)<.25);
+      last=width;
+      if(n===0)assert.ok(width>12);
+      if(n===64){
+        assert.ok(width<8);
+        assert.ok(inner-lid>15&&inner-lid<24);
+        assert.equal(tips.length,2);
+        for(const [root,tip] of tips){
+          assert.ok(root[0]<-37);
+          assert.ok(root[1]-tip[3]<8);
+        }
+      }
+    }
+  }
+});
