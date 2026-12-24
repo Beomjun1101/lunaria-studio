@@ -122,6 +122,7 @@ class Guide {
     if(step==='done')return;
     this.position=null;
     if(raw?.eyeCovered)return this.reset('보정하는 동안 손을 눈에서 내려 주세요.');
+    if(raw?.mouthCovered)return this.reset('보정하는 동안 입을 가린 손을 내려 주세요.');
     if(!raw || raw.eyeMissing || !validWidth(raw) ||
        raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
       return this.reset('얼굴 전체가 카메라에 보이게 해 주세요.');

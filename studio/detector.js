@@ -1,6 +1,8 @@
 import {measureHand} from './hands.js';
 import {HandTracker} from './hand-tracker.js';
 import {Eyelids} from './eyelids.js';
+import {faceAxes,mouthShape} from './face-nodes.js';
+import {collectFaceNodes} from './node-view.js';
 
 const validXY=p=>Number.isFinite(p?.x) && Number.isFinite(p?.y);
 
@@ -39,17 +41,17 @@ function eyeCenters(points){
   return [center(points?.[362],points?.[263]),center(points?.[33],points?.[133])];
 }
 
-// A finger can pass over a lid while the palm stays below the chin.
+// A finger can pass over a lid or lip while the palm stays below the chin.
 // Use distances in image-width units, including on a portrait camera.
-function masksEye(hand,eye,width,aspect){
+function masksPoint(hand,point,width,aspect){
   if(hand?.length!==21||!hand.every(validXY))return false;
   const palm=distance(hand[0],hand[9],aspect);
-  if(distance(eye,mean(hand[0],hand[9]),aspect)<Math.min(.32*width,.52*palm))return true;
+  if(distance(point,mean(hand[0],hand[9]),aspect)<Math.min(.32*width,.52*palm))return true;
   const radius=Math.min(.055*width,.12*palm);
   for(let tip=4;tip<=20;tip+=4)for(let j=tip-3;j<tip;j++){
     const a=hand[j],b=hand[j+1];
     const dx=b.x-a.x,dy=(b.y-a.y)/aspect;
-    const x=eye.x-a.x,y=(eye.y-a.y)/aspect;
+    const x=point.x-a.x,y=(point.y-a.y)/aspect;
     const length2=dx*dx+dy*dy;
     if(length2===0||length2>(.4*width)**2)continue;
     const t=clamp01((dx*x+dy*y)/length2);
@@ -322,7 +324,7 @@ export class Detector {
     if(age>1500)this.halfSpan=undefined;
     let reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
     const covered=eyes.map(eye=>!!(reference&&eye&&hands?.landmarks?.some(
-      h=>masksEye(h,eye,reference.width,aspect))));
+      h=>masksPoint(h,eye,reference.width,aspect))));
     if(covered.some(Boolean)){
       // Reject masked samples before fitting the pivot or learning an
       // aperture. A fully covered frame must not seed the next rotation.
@@ -420,13 +422,29 @@ export class Detector {
     });
     const m=result?.facialTransformationMatrixes?.[0]?.data;
     const categories=result?.faceBlendshapes?.[0]?.categories;
-    const rotation=reference&&faceRotation(points,aspect,m,this.rotation,timestamp);
+    const axes=reference&&faceAxes(points,aspect);
+    const rotation=reference&&faceRotation(axes,m,this.rotation,timestamp);
     if(!rotation){
       return {occluded:true,hands:guided,nodes,shoulders,independent:guided.some(Boolean)};
     }
     this.rotation={...rotation,time:timestamp};
     nodes.eyes=eyes;
-    const pose=measurePose(reference,guided,rotation,categories??[],eyes);
+    const mouth=validXY(points[13])&&validXY(points[14])?mean(points[13],points[14]):null;
+    const mouthCovered=mouth&&hands?.landmarks?.some(h=>masksPoint(h,mouth,reference.width,aspect));
+    const scores=Object.fromEntries((categories??[]).filter(item=>Number.isFinite(item?.score)).map(item=>[item.categoryName,item.score]));
+    const pose=measurePose(reference,guided,rotation,scores,eyes);
+    if(mouthCovered){
+      pose.mouthCovered=true;
+      // Keep a brief hand crossing from cutting off a syllable. Do not
+      // renew this sample or expose the held values as current readings.
+      const last=this.lastMouth;
+      const hold=last?clamp01((260-(timestamp-last.time))/150):0;
+      for(const key of ['jaw','round','smile','frown'])pose[key]=(last?.[key]??0)*hold;
+    }else{
+      const shape=mouthShape(points,aspect,axes?.width??reference.width,scores);
+      if(shape)Object.assign(pose,shape);
+      this.lastMouth={time:timestamp,jaw:pose.jaw,round:pose.round,smile:pose.smile,frown:pose.frown};
+    }
     const blink=this.eyelids.measure(points,aspect,pose,timestamp,covered);
     for(const [i,key] of ['closedL','closedR'].entries()){
       const brow=i?'browR':'browL';
@@ -444,7 +462,8 @@ export class Detector {
     for(const [id,j] of Object.entries({nose:1,chin:152,browL:334,browR:105})){
       if(validXY(points[j]))nodes.features[id]={x:points[j].x,y:points[j].y};
     }
-    if(validXY(points[13])&&validXY(points[14]))nodes.features.mouth=mean(points[13],points[14]);
+    if(mouth&&!mouthCovered)nodes.features.mouth=mouth;
+    nodes.detail=collectFaceNodes(points,eyes,pose);
     nodes.blink=blink;
     if(covered.some(Boolean))pose.eyeCovered=true;
     else if(!eyes.every(Boolean))pose.eyeMissing=true;
@@ -461,34 +480,27 @@ export class Detector {
 // Use the 3D cheek axis when the transform drops out in a turn. Its
 // depth sign is opposite to camera-space Z. Normalize on the unmirrored
 // image and mirror only once. Raw coordinates never leave the detector.
-function faceRotation(points,aspect,m,last,time){
-  const a=points[454],b=points[234];
-  const dx=a.x-b.x,dy=(a.y-b.y)/aspect,dz=a.z-b.z;
-  const span=Math.hypot(dx,dy);
-  const usable=Number.isFinite(dz)&&span>.032&&dx>.012&&Math.hypot(span,dz)>.055;
+function faceRotation(axes,m,last,time){
   const recent=last&&time-last.time<380;
-  const geo=usable?-Math.atan2(dz,span):0;
   if(!m||![0,1,8,9,10].every(k=>Number.isFinite(m[k]))||
       Math.hypot(m[8],m[10])<.45||Math.hypot(m[0],m[1])<.12){
-    if(!usable)return null;
-    return {yaw:geo,pitch:recent?last.pitch:0,roll:-Math.atan2(dy,dx)};
+    if(!axes)return null;
+    return {yaw:axes.yaw,pitch:recent?last.pitch:0,roll:axes.roll};
   }
   let yaw=-Math.atan2(m[8],m[10]);
   const pitch=-Math.atan2(m[9],Math.hypot(m[8],m[10]));
   let roll=Math.atan2(m[1],m[0]);
-  if(usable&&recent&&Math.abs(dz)>.012){
+  if(axes&&recent&&(axes.multiple||Math.abs(Math.sin(axes.yaw)*axes.width)>.012)){
     // A single bad matrix may flip or reset while the cheeks keep
     // turning. Only use the second observation when it is consistent.
-    if(Math.abs(yaw-geo)>.27&&Math.abs(geo-last.yaw)<.22&&Math.abs(yaw-last.yaw)>.3)
-      yaw=geo;
-    const line=-Math.atan2(dy,dx);
-    if(Math.abs(roll-line)>.42&&Math.abs(line-last.roll)<.22)roll=line;
+    if(Math.abs(yaw-axes.yaw)>.27&&Math.abs(axes.yaw-last.yaw)<.22&&Math.abs(yaw-last.yaw)>.3)
+      yaw=axes.yaw;
+    if(Math.abs(roll-axes.roll)>.42&&Math.abs(axes.roll-last.roll)<.22)roll=axes.roll;
   }
   return {yaw,pitch,roll};
 }
 
-function measurePose(reference,pair,rotation,categories,eyes) {
-  const scores=Object.fromEntries(categories.filter(item=>Number.isFinite(item?.score)).map(item=>[item.categoryName,item.score]));
+function measurePose(reference,pair,rotation,scores,eyes) {
   const b=new Proxy(scores,{get:(target,key)=>target[key]??0});
   const l=eyes[0]?(eyes[1]?1:2):0,r=2-l;
   // MediaPipe uses camera coordinates. Mirror horizontally for the performer's view.

@@ -9,6 +9,7 @@ import {runInNewContext} from 'node:vm';
 import {FrameClock,interval} from '../studio/clock.js';
 import {Greeting} from '../studio/greeting.js';
 import {avatarWindow} from '../studio/avatar-window.js';
+import {createShareWindow} from '../studio/share-window.js';
 import {mirrorFrame,studioOrigin} from '../studio/game-overlay.js';
 import {Rig,ExpressionMixer,demo,rest,clamp,BlinkGate,HeadContinuity} from '../studio/physics.js';
 
@@ -76,6 +77,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     MediaRecorder:supports('recorder')?class {}:undefined};
   const nodes={privateCameraData:true};
   const context={
+    createShareWindow,
     liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
     location:{reload(){state.reloaded=true;}},
     fetch:async()=>({ok:true,headers:{get:()=>state.remoteBuild}}),

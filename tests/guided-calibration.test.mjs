@@ -221,3 +221,14 @@ test('A small comfortable turn reaches the indicated side and confirms independe
   hold({...rest,yaw:.26},6);
   assert.equal(filter.guide.step,'closed');
 });
+
+test('A hand crossing the mouth invalidates calibration samples until lips are visible',()=>{
+  const {filter,hold}=fixture();
+  const front={...rest,faceWidth:.36};
+  hold({...front,mouthCovered:true});
+  assert.equal(filter.guide.step,'front');
+  assert.equal(filter.guide.progress,0);
+  assert.match(filter.guide.hint,/입/);
+  hold(front);
+  assert.equal(filter.guide.step,'left');
+});

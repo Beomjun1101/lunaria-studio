@@ -98,7 +98,7 @@ test('Motion correction is reach-independent, bounded and leaves detector sample
   }
 });
 
-// Follow the lifetime of camera pixels through every offscreen canvas.
+// Only a synthetic node layer and the avatar may reach the editor.
 // No browser, media device, local model or network connection is needed.
 function setup(t){
   function element(){
@@ -109,30 +109,37 @@ function setup(t){
   }
   const layers=[];
   function canvas(){
-    const obj={...element(),width:960,height:680,raw:false,images:0,captures:0,
+    const obj={...element(),width:960,height:680,painted:false,images:0,captures:0,dots:[],
       getBoundingClientRect:()=>({left:47,top:12,width:480,height:340}),setPointerCapture(){this.captures++;}};
-    const ctx=new Proxy({canvas:obj,clearRect(){obj.raw=false;},fillRect(){obj.raw=false;},
+    const ctx=new Proxy({canvas:obj,clearRect(){obj.painted=false;obj.dots=[];},fillRect(){obj.painted=true;},
+      arc(x,y){obj.dots.push([x,y]);},
+      putImageData(){assert.fail('Pixel input is not allowed');},
       drawImage(src){
-        if(src.unavailable)throw Error('Camera stopped');
-        obj.raw||=src.raw;
+        assert.ok(layers.includes(src),'Only local canvases are accepted');
+        assert.ok(src===ids.avatar||src===layers[3]||src===layers[4]);
+        obj.painted=true;
         obj.images++;
       }},{get:(obj,key)=>obj[key]??(()=>{})});
     obj.getContext=()=>ctx;
     layers.push(obj);
     return obj;
   }
-  const doc={...element(),createElement:canvas,body:{classList:{contains:()=>false}}};
+  const doc={...element(),createElement(tag){assert.equal(tag,'canvas');return canvas();},
+    body:{classList:{contains:()=>false}}};
   const prior=globalThis.document;
   globalThis.document=doc;
   t.after(()=>{if(prior)globalThis.document=prior;else delete globalThis.document;});
   const ids={avatar:canvas(),alignMap:canvas(),alignedPreview:canvas(),
-    input:{...element(),raw:true,readyState:2},alignOpacity:{...element(),value:54},
+    alignOpacity:{...element(),value:54},
     alignDialog:{...element(),showModal(){this.open=true;},close(){this.open=false;this.emit('close');}}};
-  const $=id=>ids[id]??=element();
+  const $=id=>{
+    assert.ok(!['input','gameVideo','jointImage'].includes(id),'Unexpected surface '+id);
+    return ids[id]??=element();
+  };
   ids.alignedPreview.hidden=true;
   const align=createAlignment($,()=>{});
   const {nodes,rig,hands}=sample();
-  const draw=()=>align.draw(nodes,rig,view);
+  const draw=(sample=nodes)=>align.draw(sample,rig,view);
   const preview=value=>{$('overlayCamera').checked=value;$('overlayCamera').emit('change');};
   const drag=(side,dx,dy,id='0eye')=>{
     const f=jointFrame(nodes,rig,960,680);
@@ -143,8 +150,8 @@ function setup(t){
     map.onpointermove(at(p.x+dx*f.scale,p.y+dy*f.scale));
     map.onlostpointercapture();
   };
-  return {$,doc,align,draw,preview,drag,nodes,live:{...rest,hands},
-    cleared:()=>layers.every(layer=>!layer.raw)};
+  return {$,doc,align,draw,preview,drag,nodes,rig,skeleton:layers[3],live:{...rest,hands},
+    cleared:()=>layers.every(layer=>!layer.painted)};
 }
 
 test('Drag edits on a scaled canvas freeze the frame and commit only on Apply',t=>{
@@ -210,17 +217,21 @@ test('A fingertip over an eye cannot drag the eye underneath it',t=>{
   assert.equal($('alignMap').captures,1);
 });
 
-test('Preview never paints into the avatar and erases camera layers on exit or broadcast',t=>{
-  const {draw,$,doc,preview,cleared,align}=setup(t);
+test('Only synthetic skeleton and avatar layers are visible, and exit clears both',t=>{
+  const {draw,$,doc,preview,cleared,align,skeleton,nodes,rig}=setup(t);
   draw();
   assert.ok(cleared());
-  for(const stop of [()=>preview(false),()=>$('input').emit('emptied'),()=>doc.emit('fullscreenchange'),
+  for(const stop of [()=>preview(false),align.close,()=>doc.emit('fullscreenchange'),
     ()=>{doc.hidden=true;doc.emit('visibilitychange');doc.hidden=false;},
     ...['only','logout','panel','onair','reset'].map(id=>()=>$(id).emit('click'))]){
     preview(true);
     draw();
-    assert.ok($('alignedPreview').raw);
-    assert.equal($('avatar').raw,false);
+    assert.ok($('alignedPreview').painted);
+    assert.equal(skeleton.images,0);
+    assert.equal(skeleton.dots.length,46);
+    const frame=jointFrame(nodes,rig,960,680);
+    assert.deepEqual(skeleton.dots[0],[frame.source['0shoulder'].x,frame.source['0shoulder'].y]);
+    assert.equal($('avatar').painted,false);
     assert.equal($('avatar').images,0);
     stop();
     assert.equal(align.active,false);
@@ -229,25 +240,20 @@ test('Preview never paints into the avatar and erases camera layers on exit or b
   }
 });
 
-test('Missing video and mid-draw disconnects cannot repaint old pixels via the opacity slider',t=>{
-  const {draw,$,preview,cleared}=setup(t);
+test('Missing landmarks clear even frozen handles before the opacity slider can repaint',t=>{
+  const {draw,$,preview,cleared,nodes}=setup(t);
   preview(true);
   $('alignOpen').emit('click');
-  draw();
-  assert.ok($('alignMap').raw);
-  $('alignFreeze').emit('click');
-  $('input').readyState=1;
-  draw();
-  $('alignOpacity').emit('input');
-  $('alignTarget').emit('click');
-  assert.ok(cleared());
-  $('input').readyState=2;
-  draw();
-  assert.ok($('alignMap').raw);
-  $('input').unavailable=true;
-  draw();
-  $('alignOpacity').emit('input');
-  assert.ok(cleared());
+  for(const missing of [null,{...nodes,reference:null},{reference:nodes.reference,aspect:1.5}]){
+    draw();
+    assert.ok($('alignMap').painted);
+    $('alignFreeze').emit('click');
+    draw(missing);
+    $('alignOpacity').emit('input');
+    $('alignTarget').emit('click');
+    assert.ok($('alignedPreview').hidden);
+    assert.ok(cleared());
+  }
 });
 
 test('Switching avatars keeps only that rig’s applied offsets, never camera nodes',t=>{

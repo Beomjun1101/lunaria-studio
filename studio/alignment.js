@@ -1,6 +1,7 @@
 import {avatarFor} from './avatars.js';
 import {projection} from './render.js';
 import {clamp,eyes as anchors} from './physics.js';
+import {drawNodeView} from './node-view.js';
 
 const zero={x:0,y:0};
 const mean=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
@@ -135,7 +136,7 @@ function drawSkeleton(ctx,frame,source,offsets,selected){
 }
 
 export function createAlignment($,onOpen){
-  const dialog=$('alignDialog'),map=$('alignMap'),video=$('input');
+  const dialog=$('alignDialog'),map=$('alignMap');
   const preview=$('alignedPreview'),toggle=$('overlayCamera');
   const base=document.createElement('canvas'),model=document.createElement('canvas');
   for(const layer of [base,model]){layer.width=map.width;layer.height=map.height;}
@@ -185,11 +186,11 @@ export function createAlignment($,onOpen){
     if(dialog.open)dialog.close();
     discard();
   }
-  function compose(ctx,webcam,portrait){
+  function compose(ctx,skeleton,portrait){
     ctx.save();
     ctx.fillStyle='#101322';
     ctx.fillRect(0,0,ctx.canvas.width,ctx.canvas.height);
-    ctx.drawImage(webcam,0,0,ctx.canvas.width,ctx.canvas.height);
+    ctx.drawImage(skeleton,0,0,ctx.canvas.width,ctx.canvas.height);
     ctx.globalAlpha=Number($('alignOpacity').value)/100;
     ctx.drawImage(portrait,0,0,ctx.canvas.width,ctx.canvas.height);
     ctx.restore();
@@ -280,32 +281,23 @@ export function createAlignment($,onOpen){
   $('reset').addEventListener('click',()=>{close();applied={};persist();});
   document.addEventListener('visibilitychange',()=>{if(document.hidden)close();});
   document.addEventListener('fullscreenchange',close);
-  video.addEventListener('emptied',close);
   toggle.onchange=()=>{
     if(toggle.checked)return onOpen();
     clearPreview();
     if(!dialog.open)discard();
   };
-  function drawLayers(cameraCanvas,portraitCanvas,f,rig,view){
-    const cam=cameraCanvas.getContext('2d'),ink=portraitCanvas.getContext('2d');
-    cam.fillStyle='#101322';
-    cam.fillRect(0,0,cameraCanvas.width,cameraCanvas.height);
-    cam.save();
-    cam.translate(f.left+f.w,f.top);cam.scale(-1,1);
-    try{cam.drawImage(video,0,0,f.w,f.h);}
-    catch{return false;} // The stream may end after checking readyState.
-    finally{cam.restore();}
-    clear(portraitCanvas);
+  function drawLayers(nodes,f,rig,view){
+    drawNodeView(base.getContext('2d'),nodes,{overlay:true,width:base.width,height:base.height});
+    clear(model);
     const avatar=$('avatar');
     const viewport=projection(avatar.width,avatar.height,view,rig.settings);
     const scale=f.scale/viewport.scale;
-    ink.drawImage(avatar,f.x-viewport.x*scale,f.y-viewport.y*scale,
+    model.getContext('2d').drawImage(avatar,f.x-viewport.x*scale,f.y-viewport.y*scale,
       avatar.width*scale,avatar.height*scale);
-    return true;
   }
   function lostFrame(){
-    // Opacity and side controls can repaint even between camera frames.
-    // Invalidate their handles and raw pixels too, preserving draft offsets.
+    // Invalidate frozen handles and both cached layers before the opacity
+    // control can repaint a stale pose. Keep the user's draft offsets.
     clearPreview();
     clearFrame();
     status('카메라에서 관절을 찾고 있어요.');
@@ -313,10 +305,12 @@ export function createAlignment($,onOpen){
   function draw(nodes,rig,view){
     if(!dialog.open&&!toggle.checked)return;
     if(document.hidden||document.body.classList.contains('only'))return close();
-    if(video.readyState<2)return lostFrame();
+    if(!nodes)return lostFrame();
+    const measured=jointFrame(nodes,rig,map.width,map.height);
+    if(!measured||!Object.keys(measured.source).length)return lostFrame();
     if(dialog.open&&frozen)return;
-    frame=jointFrame(nodes,rig,map.width,map.height);
-    if(!frame||!drawLayers(base,model,frame,rig,view))return lostFrame();
+    frame=measured;
+    drawLayers(nodes,frame,rig,view);
     if(dialog.open){
       paint();
       status('관절 '+Object.keys(handles).length+'개 연결 · 눈·어깨·팔꿈치만 보정할 수 있어요.');

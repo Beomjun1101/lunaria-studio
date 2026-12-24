@@ -180,9 +180,8 @@ input[type=checkbox]{accent-color:var(--accent);margin:0 7px 0 0;width:15px;heig
 .joint-header,.joint-legend,.joint-legend span{display:flex;align-items:center}
 .joint-header{justify-content:space-between;gap:8px;margin-bottom:7px}
 .joint-header h3{font-size:14px;margin:0;font-weight:600}
-#jointImage{min-height:32px;padding:0 10px;border-radius:9px;gap:6px;background:var(--control);color:#cec3fa;font-size:13px}
-#jointImage svg{width:16px;height:16px}
-#jointImage[aria-pressed=true]{background:#443956;color:#fbe5ff}
+#testNodes{min-height:32px;padding:0 10px;border-radius:9px;gap:6px;background:var(--control);color:#cec3fa;font-size:13px}
+#testNodes svg{width:16px;height:16px}
 #jointMap{display:block;width:100%;height:auto;aspect-ratio:4/3;border-radius:12px;border:1px solid var(--rule);background:radial-gradient(circle,#9c9ac12b .8px,transparent 1px) center/16px 16px,linear-gradient(165deg,#1b2035,#0c0f1e)}
 .joint-legend{justify-content:space-between;margin-top:9px;gap:6px;flex-wrap:wrap;font-size:13px}
 .joint-legend span{gap:5px;color:var(--secondary)}
@@ -436,3 +435,27 @@ body:not(.only,.game-active) #stage[data-scene=custom] #backgroundLayer{display:
 #liveCheck{margin-top:12px;color:#d5c9ff;font-size:.9rem}
 #liveCheck summary{cursor:pointer;font-weight:600}
 #liveSummary{white-space:pre-line;line-height:1.65;font-size:.875rem;font-variant-numeric:tabular-nums;color:#f8f7ff}
+
+/* Private share controls stay in Studio; the output document uses its own CSS. */
+#shareSetup{border:1px solid #afa5ff4d;border-radius:16px;background:#24243d;padding:16px;margin:16px 0}
+#broadcast #shareHeading{display:flex;gap:9px;align-items:center;font-size:17px;letter-spacing:-.03em}
+#shareHeading svg{color:#c7baff}
+#shareSetup p,#discordGuide ol,#shareSetup .option{font-size:14px;line-height:1.6;margin:9px 0;color:#d1d1e6}
+#shareSetup .option{display:flex;align-items:center;gap:8px;margin-top:12px}
+#shareSetup .share-actions{display:grid;gap:8px;grid-template-columns:1fr 1fr;margin-top:14px}
+#shareSetup button{display:flex;align-items:center;gap:7px;min-height:44px;padding:7px 4px;margin:0;border-radius:11px;font-weight:650;font-size:14px}
+#shareNodes{background:#3a3758;color:#f1ebff}
+#shareNodes:hover{background:#504a70}
+#shareSetup #shareState{font-size:13px;color:#bbbcd5}
+#discordGuide{padding:12px 0 0;margin:12px 0 0;border-top:1px solid #ffffff21}
+#discordGuide summary{font-size:14px;color:#cec2ff;font-weight:600}
+#discordGuide ol{padding-left:20px}
+#discordGuide li+li{margin-top:6px}
+#discordGuide strong{color:#faf8ff}
+#stopShare,#closeShare{color:#ffdfda;background:#572e42}
+#stopShare{position:absolute;top:78px;left:auto;right:24px;z-index:5;pointer-events:auto;justify-content:center;display:inline-flex;gap:7px;padding:0 14px;font-size:14px;font-weight:650}
+#stopShare svg{width:15px;height:15px;fill:currentColor}
+#closeShare{width:100%}
+#jointFace{font-size:14px;color:#cdf2eb;line-height:1.5;margin:10px 0 0}
+@media(max-width:400px){#shareSetup .share-actions{grid-template-columns:1fr}}
+body.only #stage #stopShare,body.clean #stage #stopShare{display:none}

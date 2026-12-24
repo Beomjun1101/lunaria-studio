@@ -464,6 +464,21 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     if(mirror)dropGPU(mirror.canvas);
     mirror=null;
   }
+  // Render the same solved pose on a dedicated display surface. No studio
+  // preview, user-selected background, game, or camera is copied here.
+  let shared,sharedHead,sharedRig;
+  function releaseShared(){
+    if(shared)dropGPU(shared.canvas);
+    shared=sharedHead=sharedRig=null;
+  }
+  function renderShared(rig,target,layout){
+    if(lost||disposed||rig!==sharedRig||!sharedHead)throw Error('No avatar frame');
+    if(shared&&target!==shared.canvas)throw Error('Unexpected share target');
+    shared??={canvas:target,...renderer(target,parts)};
+    const scale=Math.min(target.width/2600,target.height/1570);
+    const centered={x:target.width/2-552*scale,y:target.height-1440*scale,scale};
+    paint(target,layout?{broadcast:true}:{viewport:centered},rig,sharedHead,shared.begin,shared.draw);
+  }
   function dispose(){
     if(disposed)return;
     disposed=true;
@@ -472,6 +487,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     canvas.removeEventListener?.('webglcontextlost',onLoss);
     canvas.removeEventListener?.('webglcontextrestored',restore);
     live?.dispose();live=driver=null;
+    releaseShared();
     releaseMirror();
     dropGPU(canvas);
   }
@@ -544,6 +560,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   }
 
   function render(rig,view,target=null,viewport=null) {
+    sharedRig=sharedHead=null;
     if(lost||disposed){
       if(staged)throw Error('Renderer unavailable');
       return;
@@ -561,6 +578,8 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose,rig);
     else face.paint(pose,!!budget&&!budget.gpu);
+    sharedHead=head;
+    sharedRig=rig;
     // Both windows share a single face paint and Cubism update. The
     // secondary renderer receives only the avatar layers.
     if(view)paint(canvas,view,rig,head,begin,draw);
@@ -654,5 +673,5 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     staged=false;
     status('Live2D 연결됨');
   }
-  return {render,thumbnail,select,releaseMirror,dispose,activate,get budget(){return budget;}};
+  return {render,thumbnail,select,releaseMirror,renderShared,releaseShared,dispose,activate,get budget(){return budget;}};
 }

@@ -33,9 +33,11 @@ function aperture(points,aspect,[first,last,...pairs]){
     const gap=Math.max(0,Math.min(space,visible*1.3))/width;
     if(gap<.65)gaps.push(gap);
   }
-  // Use a median so a single drifting landmark cannot trigger a wink.
+  // Require two consistent pairs before a gap can teach a resting width.
+  // A single remaining pair may be the one that drifted off the eyelid.
   gaps.sort((a,b)=>a-b);
-  const gap=gaps.length===3?gaps[1]:gaps.length===2?(gaps[0]+gaps[1])/2:gaps[0];
+  const gap=gaps.length===3?gaps[1]:
+    gaps.length===2&&gaps[1]-gaps[0]<.12?(gaps[0]+gaps[1])/2:undefined;
   return {gap,projected,width};
 }
 
@@ -100,7 +102,18 @@ export class Eyelids {
     // lag by one sample. Never turn a one-sided wink into a blink.
     const leftScore=scores?.closedL-(this.left.floor??0);
     const rightScore=scores?.closedR-(this.right.floor??0);
-    if(l&&r&&Math.min(leftScore,rightScore)>.32&&Math.abs(scores.yaw??0)<.95){
+    // A strong wink can also lift the cheek under the open eye. Protect
+    // the open side when the two contours clearly disagree, even if the
+    // blendshapes have cross-talk. A partial, fast wink needs *both* the
+    // muscle signal and some actual movement on that side.
+    const asymmetry=Math.abs(closedL-closedR);
+    if(l&&r&&asymmetry>.25&&Math.abs(scores?.yaw??0)<.75){
+      if(closedL>.34&&leftScore>.65&&closedR<.14&&rightScore<.25)
+        closedL=Math.max(closedL,clamp((leftScore-.47)/.28));
+      if(closedR>.34&&rightScore>.65&&closedL<.14&&leftScore<.25)
+        closedR=Math.max(closedR,clamp((rightScore-.47)/.28));
+    }
+    if(l&&r&&asymmetry<.62&&Math.min(leftScore,rightScore)>.32&&Math.abs(scores.yaw??0)<.95){
       const strength=clamp((Math.min(leftScore,rightScore)-.32)/.30);
       const measured=Math.min(closedL,closedR);
       const both=strength*clamp((measured+.12)/.32+strength*.62);

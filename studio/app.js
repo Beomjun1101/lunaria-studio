@@ -1,5 +1,6 @@
 import {liveCheck} from './live-check.js';
 import {avatarWindow} from './avatar-window.js';
+import {createShareWindow} from './share-window.js';
 import {prepareAvatar} from './refresh.js';
 import {BlinkGate,HeadContinuity} from './physics.js';
 import {avatarFor} from './avatars.js';
@@ -103,6 +104,7 @@ const popout=avatarWindow($,toast,()=>{
 },window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project,quality:mirrorQuality}),
   {recording:()=>!!recording,stopRecording,hidePreviews(){alignment.close();updateJoints(null,false);}});
 const gameScene=popout.scene;
+const sharing=createShareWindow($,window,()=>syncClock());
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -147,28 +149,32 @@ function modeButton() {
   $('mode').title = tracking === 'off' ? '데모 재생 또는 일시 정지' : '웹캠 연결 해제';
 }
 
-const updateJoints=createJointMonitor($,$('input'));
+const updateJoints=createJointMonitor($);
 const alignment=createAlignment($,()=>setAttention(false));
 setAttention(false);
-const camera = createCamera($('input'),(state,message)=>{
+// The decoder is intentionally detached. Only the detector receives it.
+const decoder=document.createElement('video');
+decoder.muted=decoder.playsInline=decoder.disablePictureInPicture=decoder.disableRemotePlayback=true;
+const camera = createCamera(decoder,(state,message)=>{
   const connected = state !== 'off';
   // A failed input must never silently start a scripted performance.
   if(!connected&&message&&!vts.connected)lostInput=true;
   if(state==='live'||state==='arms')lostInput=false;
   tracking = state;
   if(!connected||state==='reconnecting'){
+    sharing.interrupt();
+    alignment.close();
+    updateJoints(null,false);
     lastFitState='';
     $('faceLibrary').hidden=$('performance').hidden=true;
   }
   if(!connected){
     check=null;
     blinks.reset();continuity=new motion.HeadContinuity();
-    alignment.close();
-    updateJoints(null,false);
   }
   $('webcam').classList.toggle('active',connected);
   const status = {
-    off:'카메라 영상은 이 기기에서만 처리돼요.',
+    off:'웹캠은 이 기기에서 동작만 분석해요. 원본 영상은 표시하지 않아요.',
     starting:'브라우저에서 카메라 사용을 허용해 주세요.',
     loading:'얼굴·팔·손 추적 모델을 불러오고 있어요.',
     arms:'팔과 손을 따라가고 있어요. 얼굴이 보이면 표정 추적도 다시 시작해요.',
@@ -308,6 +314,7 @@ $('mode').onclick = ()=>{
   modeButton();
 };
 function shutdown() {
+  sharing.close();
   keys.clear();
   greeting.reset();
   popout.close();
@@ -328,7 +335,7 @@ $('logout').onclick=async()=>{
 };
 function studioBusy(){
   return camera.active||vts.active||voice?.active||output.active||output.locksAvatar||
-    popout.active||popout.opening||gameScene.active||recording||finalizing.size||pendingShots||$('avatarPicker').disabled;
+    sharing.active||popout.active||popout.opening||gameScene.active||recording||finalizing.size||pendingShots||$('avatarPicker').disabled;
 }
 function updateNotice(){
   if($('edition').hidden)return;
@@ -783,9 +790,15 @@ function showPerformance(now){
   updateNotice();
 }
 function renderFrame(now) {
+  try{drawFrame(now);}catch(error){
+    if(sharing.active)sharing.fail();
+    throw error;
+  }
+}
+function drawFrame(now) {
   if(!frameClock.due(now)) return;
   showPerformance(now);
-  if(backgroundClock&&!output.active&&!recording&&!popout.active&&!gameScene.active)syncClock();
+  if(backgroundClock&&!output.active&&!recording&&!popout.active&&!gameScene.active&&!sharing.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const local=alignment.correct(camera.read(now),settings.reach);
@@ -800,6 +813,7 @@ function renderFrame(now) {
   const lastFace=external?vts.lastFace:camera.lastFace;
   showGuide(now);
   const nodes=camera.nodes(now);
+  if(sharing.active&&!sharing.avatar)sharing.drawNodes(camera.active&&tracking!=='reconnecting'?nodes:null);
   updateJoints(nodes,camera.active&&!gameScene.active);
   const speech=speechAt(now,voice?.speech(dt));
   diagnostics.sample(now,lastFace,nodes,speech,trackingInput);
@@ -855,7 +869,7 @@ function renderFrame(now) {
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
   const preview=!document.hidden||!!recording||gameScene.active;
-  if(preview||popout.active){
+  if(preview||popout.active||sharing.avatar){
     if(model.budget){
       model.budget.update(dt);
       resize();
@@ -874,9 +888,10 @@ function renderFrame(now) {
         if(preview)model.render(rig,view);
         toast('아바타 창을 닫았어요. 스튜디오 연결은 유지됩니다.');
       }
-    }else model.render(rig,view);
-    // Camera pixels and joint handles are local preview layers. The shot
-    // and recording paths below read only the separate avatar canvas.
+    }else model.render(rig,preview?view:null);
+    if(sharing.avatar)sharing.drawAvatar(model,rig,camera.active||vts.active||lostInput,
+      trackingFace&&!!live&&now-lastFace<480);
+    // Node guides and alignment handles are confined to the local preview.
     if(preview&&!gameScene.active)alignment.draw(nodes,rig,view);
   }
   if(recording){
@@ -887,7 +902,7 @@ function renderFrame(now) {
 }
 let backgroundClock;
 function syncClock(){
-  const live=output.active||recording||popout.active||gameScene.active;
+  const live=output.active||recording||popout.active||gameScene.active||sharing.active;
   if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;
@@ -1002,7 +1017,7 @@ try {
     }),
     blocked:()=>picker.disabled?'모델을 불러온 뒤 다시 시도해 주세요.':
       output.locksAvatar||recording?'방송 출력이나 녹화를 종료한 뒤 불러와 주세요.':
-      alignment.active?'관절 맞추기와 웹캠 겹쳐 보기를 닫은 뒤 불러와 주세요.':'',
+      alignment.active?'관절 맞추기와 노드 겹쳐 보기를 닫은 뒤 불러와 주세요.':'',
     async apply(preset){
       const record=$('record'),wasDisabled=record.disabled;
       record.disabled=true;
