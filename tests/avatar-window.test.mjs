@@ -86,22 +86,107 @@ for(const activation of [true,false])test('Denied PiP falls back to a popup with
   await ui.quickWindow.onclick();
   if(!activation){
     assert.equal(view.active,false);
-    assert.match(log[0],/한 번 더/);
+    assert.equal(ui.windowHelp.hidden,false);
+    assert.match(ui.windowIssue.textContent,/한 번 더/);
+    assert.equal(ui.quickWindowLabel.textContent,'별도 창 열기');
     await ui.quickWindow.onclick();
   }
   assert.equal(requests,1);
   assert.equal(log.filter(x=>x==='popup').length,1);
   assert.ok(view.active);
+  assert.equal(ui.windowHelp.hidden,true);
   view.close();
 });
 
 test('Hosted shortcut never contacts the companion even if popups are blocked',async()=>{
-  const {ui,view,calls,notes}=companion();
+  const {ui,view,calls}=companion();
   await ui.quickWindow.onclick();
   assert.equal(view.active,false);
   assert.deepEqual(calls,[]);
-  assert.match(notes.at(-1),/팝업/);
+  assert.equal(ui.windowHelp.hidden,false);
+  assert.match(ui.windowIssue.textContent,/팝업/);
+  ui.dismissWindowHelp.onclick();
+  assert.equal(ui.windowHelp.hidden,true);
   assert.equal(ui.quickWindow.disabled,false);
+});
+
+test('An embedded browser can close a zero-sized PiP before its first frame',async()=>{
+  const {ui,view,host,log,win}=setup(true);
+  const phantom={closed:false,innerWidth:0,innerHeight:0,close(){this.closed=true;}};
+  const stored=new Map();
+  host.sessionStorage={setItem:(k,v)=>stored.set(k,v),getItem:k=>stored.get(k)};
+  host.navigator={userActivation:{isActive:false}};
+  let requests=0;
+  host.documentPictureInPicture.requestWindow=async()=>{requests++;return phantom;};
+  const opening=ui.quickWindow.onclick();
+  setTimeout(()=>phantom.close(),2);
+  await opening;
+  assert.ok(!view.active&&!view.opening&&!ui.quickWindow.disabled);
+  assert.equal(ui.windowHelp.hidden,false);
+  assert.deepEqual(log,[]);
+  await ui.quickWindow.onclick();
+  assert.equal(view.target({}).tag,'canvas');
+  assert.equal(ui.quickWindow['aria-pressed'],'true');
+  assert.equal(requests,1);
+  win.close();
+  assert.equal(ui.quickWindowLabel.textContent,'별도 창 열기');
+  assert.deepEqual([...stored.values()],['1']);
+});
+
+for(const state of [null,{closed:true}])test('Invalid PiP result falls back without a phantom active state '+String(state),async()=>{
+  const {host,ui,log,view}=setup(true);
+  host.documentPictureInPicture.requestWindow=async()=>state;
+  await ui.quickWindow.onclick();
+  assert.equal(log[0],'popup');
+  assert.equal(view.active,true);
+  view.close();
+});
+
+test('A temporarily zero-sized real window can finish layout without a second window',async()=>{
+  const {ui,win,view,log}=setup(true);
+  win.innerWidth=win.innerHeight=0;
+  const starting=ui.quickWindow.onclick();
+  setTimeout(()=>Object.assign(win,{innerWidth:314,innerHeight:277}),3);
+  await starting;
+  assert.equal(view.active,true);
+  assert.deepEqual(log,['float']);
+  view.close();
+});
+
+test('A timed-out PiP cannot take over the fallback or lock the controls',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {ui,view,host,win}=setup(true);
+  let resolve;
+  host.documentPictureInPicture.requestWindow=()=>new Promise(r=>{resolve=r;});
+  const opening=ui.quickWindow.onclick();
+  t.mock.timers.tick(2400);
+  await opening;
+  assert.ok(!view.opening&&!ui.quickWindow.disabled&&view.active);
+  const late={close(){this.closed=true;}};
+  resolve(late);await Promise.resolve();
+  assert.ok(late.closed&&!win.closed&&view.active);
+  view.close();
+});
+
+test('Closing during launch cancels a pending request and never starts a popup',async()=>{
+  const {ui,view,host,log,win}=setup(true);
+  let resolve;
+  host.documentPictureInPicture.requestWindow=()=>new Promise(r=>{resolve=r;});
+  const opening=ui.quickWindow.onclick();
+  view.close();
+  await opening;
+  resolve(win);await Promise.resolve();
+  assert.ok(win.closed&&!view.active&&!ui.quickWindow.disabled);
+  assert.deepEqual(log,[]);
+});
+
+test('Copy studio never shares the signed-in path, query or fragments',async()=>{
+  const {ui,host}=setup(true);
+  const copied=[];
+  host.location=new URL('https://studio.example/any/?t=test#hash');
+  host.navigator={clipboard:{writeText:value=>copied.push(value)}};
+  await ui.copyStudio.onclick();
+  assert.deepEqual(copied,['https://studio.example/']);
 });
 
 for(const floating of [false,true])test('The broadcast dialog opens an avatar-only '+(floating?'floating window':'popup')+' and exposes its close button',async()=>{

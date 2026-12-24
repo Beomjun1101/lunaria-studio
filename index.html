@@ -27,6 +27,14 @@
       <button class="glass" id="quickWindow" type="button" aria-pressed="false" hidden disabled><i data-icon="pip"></i><span id="quickWindowLabel">화면에 띄우기</span></button>
       <button class="glass square" title="설정 패널" aria-label="설정 패널" id="panel" aria-expanded="true"><i data-icon="panel"></i></button>
     </div>
+    <div id="windowHelp" class="glass tools" hidden>
+      <div>
+        <strong id="windowIssue" role="status"></strong>
+        <p>다른 앱 위에 고정하려면 Chrome에서 스튜디오 주소를 열고 ‘화면에 띄우기’를 눌러 주세요.</p>
+        <button id="copyStudio" type="button">스튜디오 주소 복사</button>
+      </div>
+      <button id="dismissWindowHelp" type="button" aria-label="아바타 창 안내 닫기">×</button>
+    </div>
     <div id="notice" role="status" hidden></div>
     <p id="loading">모델 불러오는 중…</p>
     <video playsinline muted hidden id="input"></video>

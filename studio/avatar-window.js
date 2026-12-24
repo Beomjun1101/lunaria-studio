@@ -12,7 +12,34 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   const top=$('topAvatar'),separate=$('separateAvatar');
   const quick=$('quickWindow');
   quick.hidden=!floats&&!popup;
-  let retryPopup=false;
+  const help=$('windowHelp'),copy=$('copyStudio');
+  const popupKey='lunaria.popupFallback';
+  let retryPopup=false,cancelOpening;
+  // Embedded browsers can expose the Chrome API but discard the window.
+  // Remember only that failure for this tab, not the user's normal settings.
+  try{retryPopup=popup&&window.sessionStorage?.getItem(popupKey)==='1';}catch{}
+  function preferPopup(value){
+    retryPopup=value;
+    try{
+      if(value)window.sessionStorage?.setItem(popupKey,'1');
+      else window.sessionStorage?.removeItem(popupKey);
+    }catch{}
+  }
+  function explain(message){
+    $('windowIssue').textContent=message;
+    copy.textContent='스튜디오 주소 복사';
+    help.hidden=false;
+  }
+  $('dismissWindowHelp').onclick=()=>{help.hidden=true;quick.focus?.();};
+  copy.onclick=async()=>{
+    const address=window.location.origin+'/';
+    try{
+      await window.navigator.clipboard.writeText(address);
+      copy.textContent='주소를 복사했어요';
+    }catch{
+      $('windowIssue').textContent=address;
+    }
+  };
   const game=$('gameStart'),status=$('gameStatus');
   top.hidden=!floats;
   separate.hidden=!popup;
@@ -84,12 +111,15 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     top.disabled=separate.disabled=opening||bridge.active||local?.desktopActive===true;
     quick.disabled=top.disabled||(!output&&$('avatarPicker').disabled===true);
     quick.setAttribute('aria-pressed',String(!!output));
-    $('quickWindowLabel').textContent=output?'아바타 창 닫기':'화면에 띄우기';
+    $('quickWindowLabel').textContent=output?'아바타 창 닫기':opening?'여는 중…':
+      retryPopup?'별도 창 열기':'화면에 띄우기';
     quick.title=output?'아바타 창 닫기':floats&&!retryPopup?
       '설치 없이 아바타를 항상 위에 띄우기':'설치 없이 아바타를 별도 브라우저 창에 띄우기';
   }
   function close(){
     attempt++;
+    cancelOpening?.();
+    help.hidden=true;
     const prior=output,connected=bridge.active;
     bridge.close();
     output=owner=frame=null;
@@ -97,6 +127,47 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     update(false);
     if(prior)try{prior.win.close();}catch{}
     if(prior||connected)onChange();
+  }
+  // A resolved request can still represent a closed or 0x0 surface. Don't
+  // commit a mirror until the browser supplies a real viewport. Bound both
+  // the API call and the layout wait, including late results after logout.
+  function readyWindow(create){
+    return new Promise((resolve,reject)=>{
+      let panel,done=false,poll;
+      const discard=w=>{try{if(w&&w!==window&&w!==output?.win)w.close();}catch{}};
+      const fail=()=>{
+        if(done)return;
+        finish();
+        discard(panel);
+        reject(Error('No visible window'));
+      };
+      const timer=setTimeout(fail,2200);
+      cancelOpening=fail;
+      function finish(){
+        done=true;
+        clearTimeout(timer);
+        clearTimeout(poll);
+        cancelOpening=null;
+      }
+      function check(){
+        if(done)return;
+        try{
+          if(!panel||panel===window||panel.closed)return fail();
+          if(panel.innerWidth>0&&panel.innerHeight>0){
+            finish();
+            resolve(panel);
+          }else poll=setTimeout(check,32);
+        }catch{fail();}
+      }
+      // Call create synchronously while the click still authorizes a window.
+      try{
+        Promise.resolve(create()).then(w=>{
+          if(done){discard(w);return;}
+          panel=w;
+          check();
+        },fail);
+      }catch{fail();}
+    });
   }
   async function transparent(){
     if(!hosted||opening)return;
@@ -128,6 +199,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       output.win.focus();$('broadcast').close();return;
     }
     const token=++attempt;
+    help.hidden=true;
     opening=true;update();
     let win;
     try{
@@ -135,21 +207,25 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       const {width,height,left,top}=bounds(framing().layout);
       if(floating){
         try{
-          win=await pip.requestWindow({width,height,preferInitialWindowPlacement:true});
+          const request=()=>pip.requestWindow({width,height,preferInitialWindowPlacement:true});
+          win=shortcut?await readyWindow(request):await request();
         }catch(error){
           if(token!==attempt)return;
           if(!shortcut||!popup)throw error;
           // A denied PiP request may consume this click. In that case the
           // next click opens the popup directly, without requesting PiP again.
-          retryPopup=true;
+          preferPopup(true);
           if(window.navigator?.userActivation?.isActive===false){
-            toast('항상 위 창이 제한돼요. 한 번 더 누르면 별도 창으로 열립니다.');
+            explain('항상 위 창이 열리지 않았어요. 아래 ‘별도 창 열기’를 한 번 더 눌러 주세요.');
             return;
           }
           floating=false;
         }
       }
-      if(!floating)win=window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
+      if(!floating){
+        const request=()=>window.open('','_blank',`popup=yes,width=${width},height=${height},left=${left},top=${top},resizable=no`);
+        win=shortcut?await readyWindow(request):request();
+      }
       if(!win||win===window||win.closed)throw Error('Blocked');
       if(token!==attempt){win.close();return;}
       if(!floating)win.opener=null;
@@ -165,7 +241,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       doc.body.replaceChildren(canvas);
       const prior=output;
       output={win,canvas,floating};
-      retryPopup=false;
+      if(floating&&retryPopup)preferPopup(false);
       if(floating){
         measurePiP(output);
         win.addEventListener('resize',()=>{
@@ -181,17 +257,31 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       }
       owner=null;
       win.addEventListener('pagehide',()=>{
-        if(output?.win===win){output=owner=frame=null;update();onChange();}
+        if(output?.win!==win)return;
+        const empty=shortcut&&!frame&&floating&&popup&&(!win.innerWidth||!win.innerHeight);
+        output=owner=frame=null;
+        if(empty){
+          preferPopup(true);
+          explain('항상 위 창이 바로 닫혔어요. 아래 ‘별도 창 열기’를 눌러 주세요.');
+        }
+        update();onChange();
       },{once:true});
       win.addEventListener('keydown',e=>{if(e.key==='Escape'&&output?.win===win)close();});
       prior?.win.close();
       if(!shortcut)$('broadcast').close();
       onChange();
-      if(shortcut&&!floating)toast('아바타를 별도 창에 띄웠어요. 이 창은 항상 위에 고정되지 않아요.');
+      if(shortcut&&!floating){
+        try{win.focus?.();}catch{}
+        toast('아바타를 별도 창에 띄웠어요. 이 창은 항상 위에 고정되지 않아요.');
+      }
     }catch{
+      if(token!==attempt)return;
+      if(output?.win===win&&win){output=owner=frame=null;}
       if(win&&win!==window&&win!==output?.win)win.close();
       if(!shortcut)$('broadcast').close();
-      if(!floating)toast('이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
+      if(shortcut)explain(floating?'이 브라우저에서 항상 위 창을 열 수 없어요.':
+        '별도 창을 열지 못했어요. 이 사이트의 팝업을 허용하고 다시 눌러 주세요.');
+      else if(!floating)toast('이 사이트의 팝업을 허용한 뒤 다시 열어 주세요.');
       else toast(popup?'항상 위 창을 열 수 없어요. 방송 출력에서 별도 창을 선택하세요.':
         '이 브라우저에서는 아바타 창을 열 수 없어요. Chrome에서 시도해 주세요.');
     }finally{if(token===attempt){opening=false;update();}}
