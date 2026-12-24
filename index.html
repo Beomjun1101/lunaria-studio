@@ -410,6 +410,13 @@
       <p class="hint" id="gameStatus" role="status" hidden></p>
       <button class="sub" id="retryDesktop" hidden>투명 출력 다시 연결</button>
       <button class="primary" id="gameStart">게임 위에 투명 창 띄우기</button>
+      <details id="startupGuide">
+        <summary>자동 시작과 연결</summary>
+        <p class="hint">컴퓨터에 로그인할 때 투명 출력을 준비하려면 아바타를 내린 후 Mac의 달 메뉴에서 ‘로그인 시 자동 시작’을 켜세요. Windows와 Linux에서는 투명 출력 아이콘의 설정을 열거나 실행 파일을 다시 여세요.</p>
+        <label class="option"><input id="autoConnect" type="checkbox" autocomplete="off" aria-describedby="connectState">접속할 때 투명 출력 연결 확인</label>
+        <p class="hint" id="connectState" role="status"></p>
+        <p class="hint">이 브라우저에서만 기억해요. 카메라와 마이크, 아바타 창은 직접 켤 때만 작동해요.</p>
+      </details>
       <details id="gameGuide">
         <summary>투명 출력 연결 방법</summary>
         <ol>

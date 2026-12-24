@@ -1,5 +1,6 @@
 import AppKit
 import WebKit
+import ServiceManagement
 
 // NSScreen's visible frame excludes the Dock and menu bar. Its origin is
 // the lower left, including on displays with negative desktop coordinates.
@@ -49,15 +50,63 @@ final class DragSurface: NSView {
     override func rightMouseDown(with event: NSEvent) { NSApp.terminate(nil) }
 }
 
-// A session-only menu for the hosted studio. No panel or WebKit instance
+// A standby menu for the hosted studio. No panel or WebKit instance
 // exists until the studio requests a real avatar. The viewer then supplies
 // its own menu until it closes. The bridge never receives a user-supplied URL.
-final class Standby: NSObject, NSApplicationDelegate {
+final class Standby: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let bridge = Process()
     private let lifetime = Pipe()
     private var status: NSStatusItem!
     private var signals: [DispatchSourceSignal] = []
     private var stopping = false
+    private var loginItem: NSMenuItem?
+
+    // System settings belong to the local menu. The site and the network
+    // process have no route to either of these actions.
+    func menuWillOpen(_ menu: NSMenu) {
+        guard #available(macOS 13.0, *), let item = loginItem else { return }
+        let state = SMAppService.mainApp.status
+        item.state = state == .enabled ? .on : (state == .requiresApproval ? .mixed : .off)
+        item.title = state == .requiresApproval ? "로그인 시 자동 시작 요청 취소" : "로그인 시 자동 시작"
+    }
+
+    @available(macOS 13.0, *)
+    @objc private func openLoginSettings() {
+        SMAppService.openSystemSettingsLoginItems()
+    }
+
+    @available(macOS 13.0, *)
+    @objc private func toggleLogin() {
+        let service = SMAppService.mainApp
+        let alert = NSAlert()
+        do {
+            if service.status == .enabled || service.status == .requiresApproval {
+                try service.unregister()
+                return
+            }
+            alert.messageText = "로그인할 때 루나리아 투명 출력을 시작할까요?"
+            alert.informativeText = "이 Mac의 사용자 계정에 로그인하면 달 메뉴가 대기합니다. 카메라와 마이크는 꺼져 있고, 아바타는 스튜디오에서 직접 띄울 때만 보여요."
+            alert.addButton(withTitle: "자동 시작 켜기")
+            alert.addButton(withTitle: "취소")
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+            try service.register()
+            if service.status == .enabled { return }
+        } catch {
+            if service.status != .requiresApproval {
+                let failure = NSAlert()
+                failure.messageText = "자동 시작 설정을 변경하지 못했어요."
+                failure.informativeText = error.localizedDescription
+                failure.runModal()
+                return
+            }
+        }
+        let pending = NSAlert()
+        pending.messageText = "로그인 항목에서 루나리아를 확인해 주세요."
+        pending.informativeText = "macOS의 승인이 필요할 수 있습니다."
+        pending.addButton(withTitle: "시스템 설정 열기")
+        pending.addButton(withTitle: "나중에")
+        if pending.runModal() == .alertFirstButtonReturn { openLoginSettings() }
+    }
 
     init(node: URL, project: URL) {
         bridge.executableURL = node
@@ -77,6 +126,13 @@ final class Standby: NSObject, NSApplicationDelegate {
         status.button?.toolTip = "루나리아 · 투명 출력 대기 중"
         let menu = NSMenu()
         menu.addItem(withTitle: "루나리아 · 투명 출력 대기 중", action: nil, keyEquivalent: "")
+        if #available(macOS 13.0, *), Bundle.main.bundleIdentifier == standbyIdentifier {
+            menu.delegate = self
+            let item = menu.addItem(withTitle:"로그인 시 자동 시작", action:#selector(toggleLogin), keyEquivalent:"")
+            item.target = self
+            loginItem = item
+            menu.addItem(withTitle:"macOS 로그인 항목 열기", action:#selector(openLoginSettings), keyEquivalent:"").target = self
+        }
         menu.addItem(.separator())
         menu.addItem(withTitle: "투명 출력 종료", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         status.menu = menu
@@ -233,13 +289,16 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
     func webViewWebContentProcessDidTerminate(_ webView:WKWebView) { webView.reload() }
 }
 
+let standbyIdentifier = "studio.lunaria.avatar.standby"
 let delegate: NSApplicationDelegate
 let args = CommandLine.arguments
-if args.count == 3 && args[1] == "--standby" {
-    let project = URL(fileURLWithPath: args[0]).resolvingSymlinksInPath()
-        .deletingLastPathComponent().deletingLastPathComponent()
-    let node = URL(fileURLWithPath: args[2])
-    guard args[2].hasPrefix("/"), node.lastPathComponent == "node",
+let bundled = Bundle.main.bundleIdentifier == standbyIdentifier
+if bundled || (args.count == 3 && args[1] == "--standby") {
+    let location = bundled ? Bundle.main.bundleURL : URL(fileURLWithPath: args[0])
+    let project = location.resolvingSymlinksInPath().deletingLastPathComponent().deletingLastPathComponent()
+    let path = bundled ? (Bundle.main.object(forInfoDictionaryKey:"LunariaNode") as? String ?? "") : args[2]
+    let node = URL(fileURLWithPath: path)
+    guard path.hasPrefix("/"), node.lastPathComponent == "node",
           FileManager.default.isExecutableFile(atPath: node.path),
           FileManager.default.isReadableFile(atPath: project.appendingPathComponent("desktop/bridge.mjs").path)
     else {

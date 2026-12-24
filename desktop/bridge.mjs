@@ -9,7 +9,7 @@ import {desktopAvailable,desktopCommand} from './runtime.mjs';
 
 const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const random=()=>randomBytes(32).toString('hex');
-const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop']);
+const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status']);
 
 export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{}}={}){
   let active;
@@ -79,6 +79,14 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(!token)return res.writeHead(403).end();
     if(req.url!=='/overlay/frame'&&(h['transfer-encoding']||Number(h['content-length']||0)!==0))
       return res.writeHead(400).end();
+    // Read-only probe for opted-in studios. It never launches a window or
+    // modifies login items, creates tokens or keeps a session alive.
+    if(req.url==='/overlay/status'){
+      if(token!=='check')return res.writeHead(403).end();
+      res.setHeader('Access-Control-Expose-Headers','X-Lunaria-Standby');
+      res.setHeader('X-Lunaria-Standby','1');
+      return res.writeHead(active?409:desktopAvailable(command)?204:503).end();
+    }
     if(req.url==='/overlay/open')return token==='start'?open(origin,res):res.writeHead(403).end();
     const session=active;
     if(!session||token!==session.token)return res.writeHead(410).end();

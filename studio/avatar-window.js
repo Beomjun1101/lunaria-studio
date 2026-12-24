@@ -1,5 +1,5 @@
 import {projection} from './render.js';
-import {gameOverlay,studioOrigin,mirrorFrame} from './game-overlay.js';
+import {gameOverlay,studioOrigin,mirrorFrame,standbyCheck} from './game-overlay.js';
 import {gameScene} from './game-scene.js';
 
 // Only the studio owns the camera and the microphone. Native windows use
@@ -70,6 +70,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   separate.hidden=!popup;
   $('windowNote').hidden=!floats&&!popup;
   $('gameSetup').hidden=!hosted;
+  if(hosted)standbyCheck($,window);
   const platform=window.navigator?.platform||'';
   $('gameLauncher').textContent=/Win/.test(platform)?'overlay-windows.cmd':
     /Linux/.test(platform)?'bash overlay-linux.sh':'루나리아 투명 창.command';

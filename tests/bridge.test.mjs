@@ -220,3 +220,25 @@ test('Validated changes in studio geometry reach the same window only once, afte
   assert.equal(child.stdin.read().toString(),JSON.stringify(next)+'\n');
   assert.equal(children.length,1);
 });
+
+test('Standby checks cannot open or close a window, change login settings or expose a token',async t=>{
+  const {post,children,open}=await fixture(t);
+  for(const action of ['enable-login','autostart','login','settings']){
+    assert.equal((await post(action,'check')).status,404);
+  }
+  assert.equal((await post('status','start')).status,403);
+  assert.equal((await post('status','check','x')).status,400);
+  assert.equal((await post('status','check',null,{cookie:'a=b'})).status,403);
+  assert.equal((await post('status','check',null,{origin:'https://not-the-studio.example'})).status,403);
+  const ready=await post('status','check');
+  assert.equal(ready.status,204);
+  assert.equal(ready.headers.get('X-Lunaria-Standby'),'1');
+  assert.equal(await ready.text(),'');
+  assert.equal(children.length,0);
+  const {child,token}=await open();
+  assert.equal((await post('status','check')).status,409);
+  assert.equal(child.killed,undefined);
+  assert.equal((await post('stop',token)).status,204);
+  assert.equal((await post('status','check')).status,204);
+  assert.equal(children.length,1);
+});

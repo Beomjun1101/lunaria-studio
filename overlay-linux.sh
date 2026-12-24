@@ -6,4 +6,4 @@ if [[ ! -x desktop/node_modules/electron/dist/electron ]]; then
   npm ci --prefix desktop --ignore-scripts --no-fund
   node desktop/node_modules/electron/install.js
 fi
-exec node desktop/bridge.mjs
+exec desktop/node_modules/electron/dist/electron "$PWD/desktop/standby.cjs" --settings

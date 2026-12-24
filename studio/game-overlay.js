@@ -1,7 +1,55 @@
-// The companion is only contacted on explicit request from the production
-// studio. No credentials or camera data are sent to its loopback port.
+// Only the production studio may connect. A saved opt-in permits a single
+// readiness probe. Opening the avatar still requires a click.
 const endpoint='http://127.0.0.1:18765/overlay/';
 export const studioOrigin='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
+export function standbyCheck($,host){
+  const checkbox=$('autoConnect'),status=$('connectState');
+  if(host.location?.origin!==studioOrigin||!checkbox||!status)return;
+  const key='lunaria.overlay.checkOnEntry';
+  let request;
+  function cancel(){
+    request?.abort();
+    request=null;
+  }
+  async function check(){
+    cancel();
+    if(!checkbox.checked){
+      status.textContent='화면에 띄우기를 누를 때만 연결해요.';
+      return;
+    }
+    const current=request=new AbortController();
+    status.textContent='이 컴퓨터의 투명 출력 확인 중…';
+    const timer=setTimeout(()=>current.abort(),4500);
+    try{
+      const response=await host.fetch(endpoint+'status',{
+        method:'POST',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
+        cache:'no-store',mode:'cors',signal:current.signal,headers:{'X-Lunaria-Overlay':'check'}
+      });
+      if(request!==current)return;
+      if(response.headers?.get('X-Lunaria-Standby')!=='1')throw Error('Unavailable');
+      status.textContent=response.status===204?'투명 출력 준비 완료 · 하단에서 아바타를 띄우세요.':
+        response.status===409?'이 컴퓨터에서 투명 출력 사용 중':'투명 창 실행 파일을 확인해 주세요.';
+    }catch{
+      if(request===current)status.textContent='연결을 확인할 수 없어요. 투명 출력 버전과 로컬 네트워크 권한을 확인하세요.';
+    }finally{
+      clearTimeout(timer);
+      if(request===current)request=null;
+    }
+  }
+  checkbox.checked=false;
+  try{checkbox.checked=host.localStorage?.getItem(key)==='1';}catch{}
+  checkbox.onchange=()=>{
+    try{host.localStorage.setItem(key,checkbox.checked?'1':'0');}catch{
+      cancel();
+      checkbox.checked=false;
+      status.textContent='이 브라우저에서 자동 연결 설정을 저장할 수 없어요.';
+      return;
+    }
+    return check();
+  };
+  host.addEventListener?.('pagehide',cancel,{once:true});
+  void check();
+}
 const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 
 // Use the *effective* studio transform after pan, zoom and bounds checks.

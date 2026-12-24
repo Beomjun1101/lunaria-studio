@@ -8,5 +8,5 @@ if not exist "desktop\node_modules\electron\dist\electron.exe" (
   node desktop\node_modules\electron\install.js
   if errorlevel 1 (pause & exit /b 1)
 )
-node desktop\bridge.mjs
+start "" "%CD%\desktop\node_modules\electron\dist\electron.exe" "%CD%\desktop\standby.cjs" --settings
 if errorlevel 1 pause
