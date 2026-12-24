@@ -22,12 +22,12 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
     samples=totalMs=0;
     return mean;
   }
-  function send(status){
+  function send(status,idle=false){
     if(!waiting)return;
     const res=waiting;
     waiting=null;
     clearTimeout(expiry);
-    if(status!==200)return res.writeHead(status).end();
+    if(status!==200)return res.writeHead(status,idle?{'X-Lunaria-Idle':'1'}:{}).end();
     stats.delivered++;
     deliveredSeq=seq;
     deliveredAt=latest.time;
@@ -58,14 +58,20 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
         waiting=res;
         res.on('close',()=>{if(waiting===res){waiting=null;clearTimeout(expiry);}});
         const prev=Number(h['x-last-frame']);
+        const poll=h['x-lunaria-poll']==='1';
+        // A frame can have been received but discarded by the decoder.
+        // Avoid resending it, without reporting it as a successful draw.
+        const seen=poll?Number(h['x-read-frame']):prev;
         if(prev>lastPainted&&prev===deliveredSeq){
           stats.painted++;
           lastPainted=prev;
           samples++;
           totalMs+=performance.now()-deliveredAt;
         }
-        if(latest&&seq!==prev&&performance.now()-latest.time<650)return send(200);
-        expiry=setTimeout(()=>send(204),1150);
+        if(latest&&seq!==prev&&seq!==seen&&performance.now()-latest.time<650)return send(200);
+        // Stop may have landed during a decode, with no pending reader.
+        if(!latest&&poll&&(seen>0||prev>0))return send(204);
+        expiry=setTimeout(()=>send(204,poll&&!!latest),1150);
         return;
       }
       default:return res.writeHead(404).end();

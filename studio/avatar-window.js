@@ -403,5 +403,6 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   }
   function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
   return {close,target,update,present,scene,sampleRate:bridge.sampleRate,syncTicks:bridge.syncTicks,get viewport(){return frame?.viewport;},
+    get mirroring(){return bridge.active;},
     get opening(){return opening||scene.pending;},get active(){return !!output||bridge.active;}};
 }

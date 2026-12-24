@@ -53,6 +53,14 @@ export function createPortrait(origin,child,onFrame){
   const prefix='/output/'+randomBytes(32).toString('hex')+'/';
   const pipe=child.stdin;
   let image,imageAt,waiting,closed=false,ready=false,painted=false,last='',pending='',blocked=false;
+  let heartbeat,finishPaint;
+  function waitForPaint(ms){
+    if(closed||painted)return;
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>finishPaint(),ms).unref();
+      finishPaint=()=>{clearTimeout(timer);finishPaint=null;resolve();};
+    });
+  }
   function write(line){
     if(closed||pipe.destroyed||pipe.writableEnded)return;
     if(blocked){pending=line;return;}
@@ -69,6 +77,8 @@ export function createPortrait(origin,child,onFrame){
   write(origin+prefix+'\n');
   function close(){
     closed=true;
+    finishPaint?.();
+    clearTimeout(heartbeat);
     waiting?.writeHead(410).end();
     waiting=image=null;
   }
@@ -77,6 +87,7 @@ export function createPortrait(origin,child,onFrame){
     // After decoder backoff the pending reader must wait for fresh
     // pixels instead of reviving a frame its stale timer just cleared.
     if(Date.now()-imageAt>=1200){image=null;return;}
+    clearTimeout(heartbeat);
     ready=true;
     waiting.writeHead(200,{'Content-Type':'image/png'}).end(image);
     waiting=image=null;
@@ -87,11 +98,25 @@ export function createPortrait(origin,child,onFrame){
        req.headers.cookie||(req.headers.origin&&req.headers.origin!==origin))return res.writeHead(404).end();
     const key=req.url.slice(prefix.length);
     if(key==='frame'){
-      if(ready&&req.headers['x-lunaria-painted']==='1')painted=true;
+      if(ready&&req.headers['x-lunaria-painted']==='1'){
+        painted=true;
+        finishPaint?.();
+      }
+      clearTimeout(heartbeat);
       waiting?.writeHead(409).end();
       waiting=res;
-      res.on('close',()=>{if(waiting===res)waiting=null;});
-      return deliver();
+      res.on('close',()=>{if(waiting===res){waiting=null;clearTimeout(heartbeat);}});
+      deliver();
+      // Only newer readers understand an empty, still-live poll. No image
+      // is replayed and a read never renews the writer's idle lease.
+      if(waiting&&req.headers['x-lunaria-poll']==='1'){
+        heartbeat=setTimeout(()=>{
+          if(waiting!==res)return;
+          waiting=null;
+          res.writeHead(204,{'X-Lunaria-Idle':'1'}).end();
+        },1000).unref();
+      }
+      return;
     }
     const asset=assets.get(key);
     if(!asset)return res.writeHead(404).end();
@@ -114,7 +139,7 @@ export function createPortrait(origin,child,onFrame){
       }
     }catch{return 400;}
     if(closed||pipe.destroyed||pipe.writableEnded)return 410;
-    const data=Buffer.concat(chunks,size);
+    const data=chunks.length===1?chunks[0]:Buffer.concat(chunks,size);
     if(!validPNG(data))return 400;
     if(layout)write(layout);
     image=data;
@@ -125,5 +150,5 @@ export function createPortrait(origin,child,onFrame){
     if(onFrame&&layout)onFrame(data,layout.trim());
     return 204;
   }
-  return {prefix,accept,receive,close,get ready(){return ready;},get painted(){return painted;}};
+  return {prefix,accept,receive,close,waitForPaint,get ready(){return ready;},get painted(){return painted;}};
 }

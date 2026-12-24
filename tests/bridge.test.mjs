@@ -107,6 +107,51 @@ test('OBS timing counts each delivered draw once, ignoring repeated and invented
   assert.equal(preview.stats.painted,1);
 });
 
+test('Idle polls hold a live source without frame replay or acknowledgement inflation',async t=>{
+  const preview=createObsPreview();
+  const {base,open,post}=await fixture(t,{preview});
+  const {url,token}=await open();
+  const obs=base+preview.path+'frame';
+  const write=data=>post('frame',token,data,{'X-Lunaria-Layout':JSON.stringify({x:0,y:0,w:1,h:1,aspect:1})});
+  const headers={'X-Lunaria-Poll':'1'};
+  const last={'X-Read-Frame':'1','X-Last-Frame':'1',...headers};
+  const read=async(address,h)=>Buffer.from(await (await fetch(address,{headers:h})).arrayBuffer());
+  await write(png(1));
+  assert.deepEqual(await read(obs,headers),png(1));
+  assert.deepEqual(await read(url+'frame',headers),png(1));
+  const idle=await Promise.all([fetch(obs,{headers:last}),fetch(url+'frame',{headers})]);
+  for(const response of idle){
+    assert.equal(response.status,204);
+    assert.equal(response.headers.get('X-Lunaria-Idle'),'1');
+  }
+  assert.deepEqual(preview.stats,{received:1,delivered:1,painted:1});
+  await write(png(2));
+  await write(png(3));
+  assert.deepEqual(await read(obs,last),png(3));
+  assert.deepEqual(await read(url+'frame',headers),png(3));
+  // A slow bitmap was discarded without painting. Don't send it again.
+  const after=read(obs,{...last,'X-Read-Frame':'3'});
+  await write(png(4));
+  assert.deepEqual(await after,png(4));
+  assert.deepEqual(preview.stats,{received:4,delivered:3,painted:1});
+  await post('stop',token);
+  const stopped=await fetch(obs,{headers:{...last,'X-Read-Frame':'4'}});
+  assert.equal(stopped.status,204);
+  assert.equal(stopped.headers.get('X-Lunaria-Idle'),null);
+});
+
+test('The first upload can confirm a real draw without requiring another PNG',async t=>{
+  const {open,post}=await fixture(t);
+  const {url,token}=await open();
+  const read=fetch(url+'frame');
+  const write=post('frame',token,png(42));
+  assert.deepEqual(Buffer.from(await (await read).arrayBuffer()),png(42));
+  const pending=fetch(url+'frame',{headers:{'X-Lunaria-Painted':'1'}});
+  assert.equal((await write).headers.get('X-Overlay-Ready'),'1');
+  await post('stop',token);
+  assert.equal((await pending).status,410);
+});
+
 test('Only the exact hosted origin can preflight or open an overlay on loopback',async t=>{
   const {base,post,children}=await fixture(t);
   const preflight=(extra={})=>fetch(base+'/overlay/open',{method:'OPTIONS',headers:{

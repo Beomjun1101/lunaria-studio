@@ -10,34 +10,50 @@ async function playback(...sequence){
   const ctx={drawImage(image){paints.push(image.name);},clearRect(){paints.push('clear');}};
   const canvas={getContext:()=>ctx};
   const events=[];
-  let stale,elapsed=0;
+  let stale,elapsed=0,now=0;
   await runInNewContext(source,{
+    Date:{now:()=>now},
     document:{querySelector:()=>canvas},
     clearTimeout(){stale=null;},
     setTimeout(resolve,ms){
-      if(ms===1200){stale=resolve;elapsed=0;return 1;}
+      if(ms===5000){stale=resolve;elapsed=0;return 1;}
       waits.push(ms);elapsed+=ms;
-      if(elapsed>=1200&&stale){stale();stale=null;}
+      if(elapsed>=5000&&stale){stale();stale=null;}
       resolve();
     },
     async fetch(path,config){
       assert.equal(path,'frame');
       assert.equal(config.credentials,'omit');
       assert.equal(config.redirect,'error');
+      assert.equal(config.headers['X-Lunaria-Poll'],'1');
       assert.equal(config.headers['X-Lunaria-Painted'],paints.some(v=>v!=='clear')?'1':undefined);
       if(!sequence.length)return {ok:false,status:410};
       const name=sequence.shift();
       events.push(name);
+      if(name==='idle'){
+        now+=1000;
+        elapsed+=1000;
+        if(elapsed>=5000&&stale)stale();
+        return {ok:true,status:204,headers:new Headers({'X-Lunaria-Idle':'1'})};
+      }
       if(name==='offline')throw Error('connection dropped');
       return {ok:typeof name==='string',status:typeof name==='string'?200:name,blob:async()=>name};
     },
     async createImageBitmap(name){
       if(name==='bad')throw Error('decoder busy');
+      if(name==='late')now+=350;
       return {name,width:30,height:20,close(){events.push('close');}};
     }
   });
   return {paints,waits,events};
 }
+
+test('Idle polls hold a single desktop draw, skip a suspended decode and resume without backoff',async()=>{
+  const {paints,waits,events}=await playback('first',...Array(7).fill('idle'),'late','live',410);
+  assert.deepEqual(paints,['first','live','clear']);
+  assert.equal(events.filter(v=>v==='close').length,3);
+  assert.deepEqual(waits,[]);
+});
 
 test('The desktop viewer keeps the last good image across temporary decoding and fetch errors',async()=>{
   const {paints,waits,events}=await playback('a','bad','offline',503,'b',410);
@@ -64,6 +80,50 @@ test('An active receiver clears stale pixels during repeated drops and resumes o
     assert.equal(Math.max(...waits),2000);
     assert.ok(!events.includes('revoked'));
   }
+});
+
+test('OBS keeps its last draw over idle, packet loss and failed decodes, clearing on stop and revocation',async()=>{
+  const script=readFileSync(new URL('../desktop/obs-player.js',import.meta.url),'utf8');
+  const frames=[1,'idle','timeout',503,2,3,4,'stop',5,410];
+  const draws=[],reads=[],closed=[],delays=[];
+  const ctx={
+    drawImage(image,...box){draws.push([image.id,...box]);},
+    clearRect(){draws.push('clear');}
+  };
+  const canvas={width:1920,height:1080,getContext:()=>ctx};
+  let now=0,stale;
+  await runInNewContext(script,{
+    document:{querySelector:()=>canvas},Date:{now:()=>now},
+    AbortSignal:{timeout:()=>({aborted:false})},
+    clearTimeout(){stale=null;},
+    setTimeout(fn,ms){
+      if(ms===5000){stale=fn;return 1;}
+      delays.push(ms);
+      fn();
+    },
+    async fetch(path,{headers,signal}){
+      const frame=frames.shift()??410;
+      reads.push([headers['X-Last-Frame'],headers['X-Read-Frame']]);
+      if(frame==='timeout'){signal.aborted=true;throw Error('late poll');}
+      if(frame==='idle'||frame==='stop')
+        return {status:204,headers:new Headers(frame==='idle'?{'X-Lunaria-Idle':'1'}:{})};
+      if(frame>=400)return {ok:false,status:frame};
+      const layout={x:.7,y:.5,w:.3,h:.5,aspect:16/9};
+      return {ok:true,status:200,blob:async()=>frame,
+        headers:new Headers({'X-Frame':String(frame),'X-Layout':JSON.stringify(layout)})};
+    },
+    async createImageBitmap(id){
+      if(id===2)now+=350;
+      if(id===3)throw Error('decode failed');
+      return {id,close(){closed.push(id);}};
+    }
+  });
+  assert.equal(ctx.globalCompositeOperation,'copy');
+  assert.deepEqual(draws,[[1,1344,540,576,540],[4,1344,540,576,540],'clear',[5,1344,540,576,540],'clear']);
+  assert.deepEqual(reads.slice(4),[['1','1'],['1','2'],['1','3'],['4','4'],['0','0'],['5','5']]);
+  assert.deepEqual(closed,[1,2,4,5]);
+  assert.deepEqual(delays,[32,64]);
+  assert.equal(stale,null);
 });
 
 function writer(...statuses){

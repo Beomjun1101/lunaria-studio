@@ -317,7 +317,11 @@ export class Detector {
     // every frame. Stagger idle probes only after four empty hand scans.
     // A visible wrist or active hand always keeps the full scan cadence.
     const gap=time-this.lastScan;
-    const sparse=this.loaded!==false&&gap>=80&&gap<240;
+    // Once inference itself consistently exceeds 180 ms, a 300 ms gap
+    // is normal cadence. Do not restart every idle network at that point.
+    // A one-off stall (or a slow camera with cheap inference) still gets
+    // a full scan, as does reacquisition after a long interruption.
+    const sparse=this.loaded!==false&&gap>=80&&gap<(this.overloaded?480:240);
     const idle=this.emptyHands>=4&&!this.visibleWrist(time);
     const skipPalm=idle&&(sparse?this.lastPalm===this.lastScan:time-this.lastPalm<(this.loaded?106:74));
     const bodyInterval=idle&&sparse&&!skipPalm?Math.max(180,gap+1):this.loaded?95:this.poseModel?48:50;

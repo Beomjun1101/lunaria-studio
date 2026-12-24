@@ -44,7 +44,8 @@ async function sendBody(frame,time){
   const worker=bodyWorker;
   pending=lastBody=time;
   bodyTimer=setTimeout(stopBody,2500);
-  const scale=Math.min(1,640/Math.max(frame.width,frame.height));
+  const edge=detector.overloaded?448:640;
+  const scale=Math.min(1,edge/Math.max(frame.width,frame.height));
   let copy;
   try{
     copy=await createImageBitmap(frame,{
@@ -71,7 +72,19 @@ function detectBody(frame,time){
   self.postMessage({type:'body',time,points});
 }
 
-const turn=()=>new Promise(resolve=>setTimeout(resolve,0));
+// Yield one worker task for a pending body reply. Timer-based yields can
+// hold every face frame behind throttled timers when another app is active.
+// Even if the copy resolves first, its queued wake-up belongs only to it.
+let turns;
+function turn(){
+  if(typeof MessageChannel!=='function')return new Promise(resolve=>setTimeout(resolve,0));
+  if(!turns){
+    const {port1,port2}=new MessageChannel(),queue=[];
+    port1.onmessage=()=>queue.shift()();
+    turns=resolve=>{queue.push(resolve);port2.postMessage(0);};
+  }
+  return new Promise(turns);
+}
 
 self.onmessage=async ({data})=>{
   const {frame,time,type}=data;
@@ -104,6 +117,7 @@ self.onmessage=async ({data})=>{
     }
     if(type==='body')return detectBody(frame,time);
     detector.loaded=!!data.loaded;
+    detector.overloaded=!!data.overloaded;
     const plan=detector.scanPlan?.(time);
     if(ready && pending===null && time-lastBody>=(plan?.bodyInterval??(detector.loaded?95:50))){
       // Send immediately resolved copies before starting synchronous WASM.

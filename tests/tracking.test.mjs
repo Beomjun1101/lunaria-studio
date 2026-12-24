@@ -426,6 +426,45 @@ test('Sustained worker load reduces inference size without reopening the webcam'
   camera.stop();
 });
 
+test('Sustained severe load reduces fresh bitmaps only while facial detail is sufficient',async t=>{
+  const options=[];
+  const {camera,video,workers,streams,sent}=mockCamera(t,async(source,opts)=>{
+    options.push(opts);
+    return {close(){}};
+  });
+  video.videoWidth=1280;
+  video.videoHeight=720;
+  await camera.start();
+  const [worker]=workers;
+  worker.onmessage({data:{type:'ready'}});
+  let now=0;
+  video.next(now,{mediaTime:0});
+  const reply=async(lag,width=.24,yaw=0)=>{
+    await new Promise(setImmediate);
+    assert.equal(sent.at(-1),now);
+    const pose={...rest,yaw,nodes:{face:width?{width}:null}};
+    const time=now;
+    now+=lag;
+    video.currentTime=now/1000;
+    video.next(now,{mediaTime:video.currentTime});
+    worker.onmessage({data:{type:'pose',time,pose}});
+    return options.at(-1);
+  };
+  assert.equal(await reply(320),undefined);
+  assert.equal(await reply(306),undefined);
+  assert.deepEqual(await reply(370),{resizeWidth:640,resizeHeight:360,resizeQuality:'low'});
+  assert.equal((await reply(300,.13)).resizeWidth,864);
+  assert.equal((await reply(300,.18,.8)).resizeWidth,864);
+  assert.equal((await reply(300,0)).resizeWidth,864);
+  assert.equal((await reply(300)).resizeWidth,640);
+  for(let i=0;i<6;i++)await reply(72);
+  assert.equal(options.at(-1).resizeWidth,864);
+  for(let i=0;i<24;i++)await reply(32);
+  assert.equal(options.at(-1),undefined);
+  assert.equal(streams.length,1);
+  camera.stop();
+});
+
 test('A yaw sweep survives missing, non-finite and briefly reset transform matrices',()=>{
   for(const dir of [-1,1]){
     const d=new Detector();

@@ -89,6 +89,67 @@ function preferCanvas(){
   return softwareOnly;
 }
 
+// Below about 430 portrait pixels we can reduce mesh work under pressure.
+// Keep the garment's horizontal seams, the facial centreline and a common
+// grid for the fringe and its shadow. Texture resolution is independent.
+const smallGrids=new Map([
+  ['knit',[18,56]],['dogFace',[28,30]],['nape',[12,10]],
+  ['fringe',[20,24]],['fringeShadow',[20,24]]
+]);
+
+// The studio, transparent window and shared window use different viewports
+// but the same solved vertices. Project once and stream a single packed
+// buffer to each GL context. Never retain a projection callback or a pose.
+class Geometry {
+  data=new Float32Array(4*12288);
+  layers=[];
+  grids=new Map();
+  reset(){
+    this.ready=false;
+    this.length=this.count=0;
+  }
+  grid(cols,rows){
+    const id=cols*1000+rows;
+    if(this.grids.has(id))return this.grids.get(id);
+    const uv=new Float32Array((cols+1)*(rows+1)*2);
+    const indices=new Uint16Array(cols*rows*6);
+    let i=0,j=0;
+    for(let y=0;y<=rows;y++)for(let x=0;x<=cols;x++){
+      uv[i++]=x/cols;
+      uv[i++]=y/rows;
+      if(x===cols||y===rows)continue;
+      const a=y*(cols+1)+x,b=a+cols+1;
+      indices[j++]=a;indices[j++]=b;indices[j++]=a+1;
+      indices[j++]=b;indices[j++]=b+1;indices[j++]=a+1;
+    }
+    const grid={uv,indices};
+    this.grids.set(id,grid);
+    return grid;
+  }
+  draw=(key,cols,rows,project,opacity=1)=>{
+    if(opacity<=0)return;
+    if(this.small&&smallGrids.has(key))[cols,rows]=smallGrids.get(key);
+    const grid=this.grid(cols,rows);
+    const layer=this.layers[this.count]??={};
+    this.count++;
+    layer.key=key;layer.opacity=opacity;layer.grid=grid;
+    layer.offset=this.length*4;
+    const {uv}=grid;
+    const size=this.length+uv.length*2;
+    if(size>this.data.length){
+      const next=new Float32Array(Math.max(size,2*this.data.length));
+      next.set(this.data);
+      this.data=next;
+    }
+    const out=this.data;
+    for(let i=0,j=this.length;i<uv.length;i+=2,j+=4){
+      const u=uv[i],v=uv[i+1],p=project(u,v);
+      out[j]=p.x;out[j+1]=p.y;out[j+2]=u;out[j+3]=v;
+    }
+    this.length=size;
+  };
+}
+
 function renderer(canvas, parts) {
   if(preferCanvas()&&canvas.getContext('2d',{willReadFrequently:true}))return canvasRenderer(canvas,parts);
   const options={alpha:true,antialias:true,premultipliedAlpha:true};
@@ -102,7 +163,6 @@ function renderer(canvas, parts) {
   const attributes = gl.getAttribLocation(program,'positionUV');
   gl.enableVertexAttribArray(attributes);
   gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
-  gl.vertexAttribPointer(attributes,4,gl.FLOAT,false,0,0);
   const viewport = gl.getUniformLocation(program,'viewport');
   const opacityLocation=gl.getUniformLocation(program,'opacity');
   // A turned face is compressed more horizontally than vertically.
@@ -142,41 +202,21 @@ function renderer(canvas, parts) {
   // gesture. Unused mouth/eye sources are painted into the face canvas.
   for(const key of handSprites)bind(key);
 
-  function mesh(cols, rows) {
-    const vertices = new Float32Array((cols+1)*(rows+1)*4);
-    const indices = [];
-    let position = 0;
-    for (let y=0; y<=rows; y++) {
-      for (let x=0; x<=cols; x++) {
-        vertices[position+2] = x/cols;
-        vertices[position+3] = y/rows;
-        position += 4;
-        if (x===cols || y===rows) continue;
-        const a = y*(cols+1)+x, b = a+cols+1;
-        indices.push(a,b,a+1,b,b+1,a+1);
-      }
+  function submit(batch) {
+    gl.bufferData(gl.ARRAY_BUFFER,batch.data.subarray(0,batch.length),gl.STREAM_DRAW);
+    for(let i=0;i<batch.count;i++){
+      const {key,opacity,grid,offset}=batch.layers[i];
+      bind(key);
+      gl.uniform1f(opacityLocation,opacity);
+      gl.vertexAttribPointer(attributes,4,gl.FLOAT,false,0,offset);
+      if(!meshes.has(grid)){
+        const elements=gl.createBuffer();
+        meshes.set(grid,elements);
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,grid.indices,gl.STATIC_DRAW);
+      }else gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,meshes.get(grid));
+      gl.drawElements(gl.TRIANGLES,grid.indices.length,gl.UNSIGNED_SHORT,0);
     }
-    const elements = gl.createBuffer();
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
-    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER,new Uint16Array(indices),gl.STATIC_DRAW);
-    return {vertices,elements,count:indices.length};
-  }
-
-  function draw(key, cols, rows, project, opacity=1) {
-    if(opacity<=0)return;
-    bind(key);
-    gl.uniform1f(opacityLocation,opacity);
-    const id = cols * 1000 + rows;
-    if (!meshes.has(id)) meshes.set(id,mesh(cols,rows));
-    const {vertices,elements,count} = meshes.get(id);
-    for (let i=0; i<vertices.length; i+=4) {
-      const p = project(vertices[i+2],vertices[i+3]);
-      vertices[i] = p.x;
-      vertices[i+1] = p.y;
-    }
-    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER,elements);
-    gl.bufferData(gl.ARRAY_BUFFER,vertices,gl.DYNAMIC_DRAW);
-    gl.drawElements(gl.TRIANGLES,count,gl.UNSIGNED_SHORT,0);
   }
 
   function begin(x,y,scale,bottom) {
@@ -198,10 +238,12 @@ function renderer(canvas, parts) {
   budget.update=dt=>{
     const previous=budget.scale;
     adjust(dt);
-    budget.scale=Math.max(.72,budget.scale);
+    // Under sustained contention let a Retina preview drop to roughly
+    // one device pixel per CSS pixel. Output scale is managed separately.
+    budget.scale=Math.max(.55,budget.scale);
     return budget.scale!==previous;
   };
-  return {begin,draw,budget};
+  return {begin,submit,budget};
 }
 
 // Browsers with GPU rendering disabled still use the same animated joints.
@@ -438,7 +480,8 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   shade.fillStyle=falloff;
   shade.fillRect(-1,-1,2,2);
   parts.shadow=shadow;
-  let {begin,draw,budget} = renderer(canvas,parts);
+  const geometry=new Geometry();
+  let primary=renderer(canvas,parts);
   let lost=false,driver,live,mirror,disposed=false;
   function status(label){
     if(staged||disposed)return;
@@ -491,7 +534,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     shared??={canvas:target,...renderer(target,parts)};
     const scale=Math.min(target.width/2600,target.height/(1570+headroom(rig.settings)));
     const centered={x:target.width/2-552*scale,y:target.height-1440*scale,scale};
-    paint(target,layout?{broadcast:true}:{viewport:centered},rig,sharedHead,shared.begin,shared.draw);
+    paint(target,layout?{broadcast:true}:{viewport:centered},rig,sharedHead,shared);
   }
   function dispose(){
     if(disposed)return;
@@ -508,7 +551,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   const hide=e=>{if(!e.persisted)dispose();};
   const onLoss=e=>{e.preventDefault();lost=true;};
   const restore=()=>{
-    ({begin,draw,budget}=renderer(canvas,parts));
+    primary=renderer(canvas,parts);
     lost=false;
   };
   if(typeof window!=='undefined')window.addEventListener('pagehide',hide);
@@ -584,6 +627,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
 
   function render(rig,view,target=null,viewport=null) {
     sharedRig=sharedHead=null;
+    geometry.reset();
     if(lost||disposed){
       if(staged)throw Error('Renderer unavailable');
       return;
@@ -602,24 +646,38 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose,rig,undefined,shape);
-    else face.paint(pose,!!budget&&!budget.gpu,shape);
+    else face.paint(pose,!primary.budget.gpu,shape);
     sharedHead=head;
     sharedRig=rig;
     // Both windows share a single face paint and Cubism update. The
     // secondary renderer receives only the avatar layers.
-    if(view)paint(canvas,view,rig,head,begin,draw);
+    if(view)paint(canvas,view,rig,head,primary);
     if(target!==mirror?.canvas)releaseMirror();
     if(target){
       mirror??={canvas:target,...renderer(target,parts)};
-      paint(target,viewport?{viewport}:{broadcast:true},rig,head,mirror.begin,mirror.draw);
+      paint(target,viewport?{viewport}:{broadcast:true},rig,head,mirror);
     }
   }
-  function paint(canvas,view,rig,head,begin,draw){
-    draw=fitLayers(draw,sharedFit);
+  function paint(canvas,view,rig,head,surface){
     const w = canvas.width, h = canvas.height;
     const {x,y,scale}=view.viewport??projection(w,h,view,rig.settings);
     const crop=!!view.viewport||((view.broadcast||view.desktop)&&Number.isFinite(rig.settings.placeSize));
-    begin(x,y,scale,crop?Math.round(y+1440*scale):h);
+    surface.begin(x,y,scale,crop?Math.round(y+1440*scale):h);
+    // The software renderer subdivides in screen space at its own scale.
+    if(!surface.submit)return paintLayers(rig,head,surface.draw);
+    const small=active&&(primary.budget.scale<.9||rig.settings.eco)&&
+      scale*Math.max(1,sharedShape?.width??1,sharedShape?.height??1)<=.30;
+    // A larger second viewport (e.g. a close-up share) needs full detail.
+    if(!geometry.ready||geometry.small&&!small){
+      geometry.reset();
+      geometry.small=small;
+      paintLayers(rig,head,geometry.draw);
+      geometry.ready=true;
+    }
+    surface.submit(geometry);
+  }
+  function paintLayers(rig,head,draw){
+    draw=fitLayers(draw,sharedFit);
     const jewelry = rig.settings.jewels/72;
     const dangle = (key, root, angle, width, height, pivot) => {
       const sin = Math.sin(angle), cos = Math.cos(angle);
@@ -663,7 +721,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw),sharedShape);
+    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw),sharedShape,dog.fringeMesh);
     else {
       draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
       garment(rig,draw);
@@ -700,5 +758,5 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     staged=false;
     status('Live2D 연결됨');
   }
-  return {render,thumbnail,select,releaseMirror,renderShared,releaseShared,dispose,activate,get budget(){return budget;}};
+  return {render,thumbnail,select,releaseMirror,renderShared,releaseShared,dispose,activate,get budget(){return primary.budget;}};
 }

@@ -944,6 +944,31 @@ test('Slow overlay delivery reduces texture cost while the live rig stays at 32 
   assert.equal(state.mediaRequests,0);
   await ui.gameStart.onclick();
 });
+test('Severe transfer pressure cuts texture cost promptly and keeps the studio rig current',async()=>{
+  let finish;
+  const canvas={toBlob(done){finish=done;}};
+  const host={location:{origin:studioOrigin},document:{createElement:()=>canvas},
+    async fetch(){return {ok:true,status:204,json:async()=>({token:'b'.repeat(64),layout:1})};}};
+  const {ui,tick,state}=await studio([],new Map(),host);
+  ui.webcam.onclick();
+  await ui.gameStart.onclick();
+  tick();
+  const initial=canvas.width,rig=state.render.rig;
+  for(let i=0;i<32;i++){
+    if(i%8===0)await finish({type:'image/png'});
+    tick();
+  }
+  assert.ok(canvas.width<=initial*.41);
+  assert.match(ui.performance.textContent,/투명 창 전송 4 FPS/);
+  assert.equal(ui.renderRate.textContent,'32 FPS');
+  state.live={yaw:.35};
+  tick();
+  assert.equal(state.packet.goal.yaw,.35);
+  assert.equal(state.render.rig,rig);
+  assert.equal(state.render.target,canvas);
+  assert.deepEqual(state.cameraEvents,['start']);
+  await ui.gameStart.onclick();
+});
 test('Studio displays live timing, deferring the code update until capture has ended',async()=>{
   const {state,ui,tick}=await studio();
   const second=()=>{for(let i=0;i<33;i++)tick();};

@@ -996,7 +996,12 @@ export function createCamera(video, update) {
     // slow frame. Keep the camera track and preview at their native size.
     const lag=Math.max(0,arrival-time);
     session.pressure=clamp((session.pressure||0)+(lag>78?1:lag<46?-0.25:0),0,6);
-    if(session.pressure===6)session.reduce=true;
+    // Escalate only after sustained slow replies, not simply a low-FPS
+    // camera. Recovery takes several fast samples to avoid resolution churn.
+    session.overload=clamp((session.overload||0)+(lag>180?1:lag<105?-.5:0),0,3);
+    if(session.overload===3)session.overloaded=true;
+    if(!session.overload)session.overloaded=false;
+    if(session.pressure===6||session.overloaded)session.reduce=true;
     if(!session.pressure)session.reduce=false;
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,cheekSignal,...measurement}=pose??{};
@@ -1011,6 +1016,9 @@ export function createCamera(video, update) {
         if(arrival-session.stableSince>=2000)session.attempt=0;
       }
       session.nodes=nodes;
+      // Projected face size guards the eyelid and 80 px cheek contour
+      // measurements. Restore the larger input immediately on face loss.
+      session.faceSpan=nodes?.face?.width*Math.cos(clamp(Math.abs(measurement.yaw??0),0,1));
       if(nodes?.face)measurement.faceWidth=nodes.face.width;
       session.filter.push(pose?measurement:null,time,arrival,cheekSignal);
       if(nodes?.detail&&session.filter.lastFace===time&&!measurement.mouthCovered){
@@ -1029,7 +1037,11 @@ export function createCamera(video, update) {
     }
     const pending=session.pending;
     session.pending=null;
-    if(session.worker && pending)capture(session,pending.time,pending.mediaTime);
+    // A stale pending timestamp would charge its whole queueing delay to
+    // a *new* bitmap, suppressing expressions and possibly dropping it.
+    // The next video callback or background poll captures the fresh frame.
+    if(session.worker && pending && arrival-pending.time<=140)
+      capture(session,pending.time,pending.mediaTime);
   }
 
   async function start() {
@@ -1144,8 +1156,11 @@ export function createCamera(video, update) {
     s.busy = true;
     if (s.worker) {
       const edge=Math.max(video.videoWidth,video.videoHeight);
-      const scale=864/edge;
-      const bitmap=s.reduce && !s.noResize && edge>864 && video.videoWidth && video.videoHeight ?
+      // Avoid a full-size decode/transfer under game + OBS contention.
+      // Protect small and turned faces, including portrait camera inputs.
+      const edgeLimit=s.overloaded&&s.faceSpan*video.videoWidth/edge>=.16?640:864;
+      const scale=edgeLimit/edge;
+      const bitmap=s.reduce && !s.noResize && edge>edgeLimit && video.videoWidth && video.videoHeight ?
         createImageBitmap(video,{resizeWidth:Math.round(video.videoWidth*scale),
           resizeHeight:Math.round(video.videoHeight*scale),resizeQuality:'low'}).catch(()=>{
             s.noResize=true;
@@ -1154,7 +1169,7 @@ export function createCamera(video, update) {
       bitmap.then(frame=>{
         if(!frame)return;
         if (current!==s || !s.worker) return frame.close();
-        try { s.worker.postMessage({frame,time,loaded:!!s.reduce},[frame]); }
+        try { s.worker.postMessage({frame,time,loaded:!!s.reduce,overloaded:!!s.overloaded},[frame]); }
         catch { frame.close();fallback(s); }
       }).catch(()=>fallback(s));
     } else if (s.detector) {

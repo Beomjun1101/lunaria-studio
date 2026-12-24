@@ -85,7 +85,7 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
   // without changing the layout or reducing detail at the normal size.
   const fraction=1440*scale;
   const supersample=1+Math.min(1,fraction/.25);
-  const density=clamp(quality,.65,1)*Math.min(supersample*(screen?.availHeight||height),
+  const density=clamp(quality,.40,1)*Math.min(supersample*(screen?.availHeight||height),
     (settings.eco?365:645)/fraction,1280/Math.max(px,py),
     Math.sqrt(1024*1024/(px*py)));
   const cols=Math.max(1,Math.floor(px*density)),rows=Math.max(1,Math.floor(py*density));
@@ -164,23 +164,54 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     discardNext(frame);
     frame.encoder?.terminate();
     frame.encoder=null;
+    frame.direct=false;
+    // Switch back to a DOM canvas if a worker/bitmap path is unavailable.
+    if(frame.detached){
+      frame.canvas=host.document.createElement('canvas');
+      frame.detached=false;
+    }
     frame.pending=null;
   }
   function attach(token){
     const canvas=host.document.createElement('canvas');
     if(typeof canvas.toBlob!=='function')throw Error('unsupported');
-    const frame=active={token,canvas,pending:null,uploading:false,queued:null,accepted:0,failures:0,retryAt:0,serial:0};
+    const frame=active={token,canvas,pending:null,uploading:false,queued:null,accepted:0,failures:0,retryAt:0,serial:0,retiredThrough:0};
+    attachEncoder(frame);
+  }
+  function attachEncoder(frame){
+    const {token}=frame;
     if(!host.Worker||!host.OffscreenCanvas||!host.createImageBitmap)return;
     // A background tab may wait a full second for the main-thread PNG
     // idle task. Encode the isolated portrait in a worker, even when the
     // studio is visible, so changing tabs can't strand an in-flight paint.
     try{
       const worker=frame.encoder=new host.Worker(new URL('./overlay-encoder.js',import.meta.url));
+      if(token&&host.location?.origin===studioOrigin&&Number.isFinite(host.performance?.timeOrigin)&&
+          typeof host.OffscreenCanvas.prototype?.transferToImageBitmap==='function'){
+        frame.direct=true;
+        frame.detached=true;
+        frame.canvas=new host.OffscreenCanvas(1,1);
+        worker.postMessage({relay:'connect',token});
+      }
       worker.onerror=worker.onmessageerror=()=>{
         if(frame===active&&worker===frame.encoder)retire(frame);
       };
       worker.onmessage=({data})=>{
-        if(frame!==active||worker!==frame.encoder||data.id!==frame.pending?.id)return;
+        if(frame!==active||worker!==frame.encoder||data.id<=frame.retiredThrough)return;
+        if(data.relay==='ack'){
+          if(data.status===204)acknowledge(frame,data.painted);
+          else if(!revoked(frame,data.status))fail(frame);
+          return;
+        }
+        if(data.relay==='retry'){
+          frame.direct=false;
+          if(!frame.queued||frame.queued.id<data.id){
+            frame.queued={...data,time:data.at-host.performance.timeOrigin};
+          }
+          return send(frame);
+        }
+        if(data.id!==frame.pending?.id)return;
+        if(data.relay==='encoded')return encoded(frame,frame.pending,null,true);
         if(data.blob?.type!=='image/png'){retire(frame);return;}
         return encoded(frame,frame.pending,data.blob);
       };
@@ -236,6 +267,21 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(++frame.failures===3)recovery(true);
     if(frame.failures>1)frame.retryAt=now+Math.min(800,32*2**(frame.failures-2));
   }
+  function acknowledge(frame,painted){
+    frame.accepted++;
+    if(frame.timer&&painted){
+      clearTimeout(frame.timer);
+      frame.timer=null;
+      onPaint();
+    }
+    if(frame.failures>=3)recovery(false);
+    frame.outage=undefined;
+    frame.failures=frame.retryAt=0;
+  }
+  function revoked(frame,status){
+    if(status<400||status>=500||status===408||status===429)return false;
+    close();disconnected(status===410);return true;
+  }
   // Encode the next pose during the previous POST. Never run concurrent
   // uploads or build a backlog. A newer PNG replaces a waiting one.
   async function send(frame){
@@ -250,30 +296,22 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
             redirect:'error',signal:AbortSignal.timeout(1200),body:blob,
             headers:{'Content-Type':'image/png','X-Lunaria-Layout':bounds}});
         if(frame!==active)return;
-        if(response.status>=400&&response.status<500&&response.status!==408&&response.status!==429){
-          close();disconnected(response.status===410);return;
-        }
+        if(revoked(frame,response.status))return;
         if(!response.ok)throw Error();
-        frame.accepted++;
-        if(frame.timer&&response.headers?.get('X-Overlay-Ready')==='1'){
-          clearTimeout(frame.timer);
-          frame.timer=null;
-          onPaint();
-        }
-        if(frame.failures>=3)recovery(false);
-        frame.outage=undefined;
-        frame.failures=frame.retryAt=0;
+        acknowledge(frame,response.headers?.get('X-Overlay-Ready')==='1');
       }catch{
         if(frame===active)fail(frame);
       }finally{frame.uploading=false;}
     }
   }
-  function encoded(frame,capture,blob){
+  function encoded(frame,capture,blob,relayed=false){
     if(frame!==active||capture!==frame.pending)return;
     frame.pending=null;
-    if(!blob||blob.type!=='image/png'){fail(frame);return;}
-    if(!frame.encoder&&clock()-capture.time>=250)frame.slowEncoder=true;
-    frame.queued={...capture,blob};
+    if(!relayed){
+      if(!blob||blob.type!=='image/png'){fail(frame);return;}
+      if(!frame.encoder&&clock()-capture.time>=250)frame.slowEncoder=true;
+      frame.queued={...capture,blob};
+    }
     if(frame.next){
       if(clock()-frame.next.time>=1000/32)discardNext(frame);
       else{
@@ -290,12 +328,23 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(frame!==active||capture!==frame.pending){bitmap.close();return;}
     capture.bitmap=null;
     try{
-      frame.encoder.postMessage({id:capture.id,bitmap},[bitmap]);
+      const message={id:capture.id,bitmap};
+      if(frame.direct){
+        message.bounds=capture.bounds;
+        message.at=host.performance.timeOrigin+capture.time;
+      }
+      frame.encoder.postMessage(message,[bitmap]);
       capture.dispatched=true;
     }catch{bitmap.close();retire(frame);}
   }
   function snapshot(frame,capture){
     // Copy the isolated canvas before WebGL discards its drawing buffer.
+    if(frame.detached){
+      const bitmap=frame.canvas.transferToImageBitmap();
+      if(capture===frame.next)capture.bitmap=bitmap;
+      else dispatch(frame,capture,bitmap);
+      return;
+    }
     host.createImageBitmap(frame.canvas).then(bitmap=>{
       if(frame===active&&capture===frame.next)capture.bitmap=bitmap;
       else dispatch(frame,capture,bitmap);
@@ -318,9 +367,12 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
         }
         return;
       }
+      const paintedSurface=frame.canvas;
       retire(frame);
       fail(frame);
-      if(frame!==active||now<frame.retryAt)return;
+      // A detached target was just replaced by an empty fallback canvas.
+      // Let the model paint it before doing the first compatibility upload.
+      if(frame!==active||now<frame.retryAt||paintedSurface!==frame.canvas)return;
     }
     const capture=frame.pending={time:now,bounds:JSON.stringify(layout),id:++frame.serial};
     try{
@@ -342,7 +394,12 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(!active)return null;
     if(renew){
       discardNext(active);
-      active.canvas=active.canvas.cloneNode(false);
+      active.retiredThrough=active.serial;
+      if(active.direct){
+        // Terminate any upload still waiting in the old model's worker.
+        retire(active);
+        attachEncoder(active);
+      }else active.canvas=active.detached?new host.OffscreenCanvas(1,1):active.canvas.cloneNode(false);
       active.pending=active.queued=null;
     }
     return active.canvas;

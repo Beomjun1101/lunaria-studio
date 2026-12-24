@@ -303,7 +303,10 @@ export function makeMaltese(parts,software=false){
     paintEar(c,parts.left,0);
     paintEar(c,parts.right,1);
   }
-  return {face,paint,thumbnail};
+  // Scratch for the two matching 28 × 32 hair passes. This belongs to
+  // one avatar, never to a global or to the serializable rig.
+  const fringeMesh=new Float64Array(29*33*4);
+  return {face,paint,thumbnail,fringeMesh};
 }
 
 // The artwork already curves in below the lace, then flares at the hem.
@@ -323,7 +326,7 @@ export function knitPoint(rig,u,v){
     535+1330*v+22*rib+drape*10*across**2+drop);
 }
 
-export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.settings)){
+export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.settings),fringeMesh){
   if(!front){
     // Use skull space here. The nose's positive parallax and the jaw's
     // speech motion must never reach the back of the head.
@@ -432,11 +435,22 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
   // A small light offset is fixed in head space, not screen space.
   const sx=-4*rig.yaw,sy=6-3*rig.nod;
   const dx=sx*rig.cos-sy*rig.sin,dy=sx*rig.sin+sy*rig.cos;
+  let saved=0,cursor=0;
   draw('fringeShadow',28,32,(u,v)=>{
     const pt=fringe(u,v);
+    if(fringeMesh&&saved<fringeMesh.length){
+      fringeMesh[saved++]=u;fringeMesh[saved++]=v;
+      fringeMesh[saved++]=pt.x;fringeMesh[saved++]=pt.y;
+    }
     return {x:pt.x+dx,y:pt.y+dy};
   });
-  draw('fringe',28,32,fringe);
+  // Reuse only points evaluated during this paint. The software renderer
+  // may traverse a different grid, so check both coordinates before reuse.
+  draw('fringe',28,32,(u,v)=>{
+    const j=cursor;cursor+=4;
+    return j<saved&&fringeMesh[j]===u&&fringeMesh[j+1]===v?
+      {x:fringeMesh[j+2],y:fringeMesh[j+3]}:fringe(u,v);
+  });
   for(const [i,key] of ['left','right'].entries()){
     const side=i?1:-1;
     const amount=rig.settings.earrings/75;

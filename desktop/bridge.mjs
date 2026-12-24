@@ -123,7 +123,13 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(req.url==='/overlay/ticks')return streamTicks(session,res);
     const status=await session.portrait.accept(h,req);
     if(status===204&&active===session){
+      const first=!session.timer;
       keepAlive(session);
+      // The reader acknowledges its actual draw on the next GET. Give
+      // that GET a chance to confirm even a one-frame start. Never gate
+      // later uploads on the renderer, including during a slow boot.
+      if(first)await session.portrait.waitForPaint(Math.min(80,idleMs/2));
+      if(active!==session)return res.writeHead(410).end();
       res.setHeader('Access-Control-Expose-Headers','X-Overlay-Ready');
       res.setHeader('X-Overlay-Ready',session.portrait.painted?'1':'0');
     }

@@ -46,10 +46,14 @@ function harness(options={}){
   }
   const self={postMessage:data=>replies.push(data)};
   runInNewContext(source,{
+    MessageChannel:options.channel,
     self,models,Worker:options.single?undefined:Worker,
     clearTimeout:id=>timers.delete(id),
     setTimeout(fn,delay){
-      if(delay===0)return setImmediate(fn);
+      if(delay===0){
+        if(options.channel)throw Error('background timers are throttled');
+        return setImmediate(fn);
+      }
       timers.set(fn,delay);
       return fn;
     },
@@ -68,6 +72,29 @@ function harness(options={}){
   };
   return {message,run,children,copies,timers,events,detector,replies};
 }
+
+test('Under OBS load a task yield merges body replies without relying on background timers',async()=>{
+  class Channel {
+    port1={};
+    port2={postMessage:()=>setImmediate(()=>this.port1.onmessage())};
+  }
+  const h=harness({immediate:true,channel:Channel});
+  await h.message({type:'load'});
+  h.children[0].reply({type:'bodyReady'});
+  for(const time of [0,310,645]){
+    const frame=bitmap(640,360);
+    await h.message({time,frame,loaded:true,overloaded:true});
+    assert.equal(frame.closed,1);
+    assert.equal(h.replies.at(-1).pose.bodyTime,time);
+    assert.equal(h.detector.overloaded,true);
+    assert.equal(h.copies.at(-1).width,448);
+    assert.equal(h.copies.at(-1).height,252);
+  }
+  await h.run(890);
+  assert.equal(h.detector.overloaded,false);
+  assert.equal(h.copies.at(-1).width,640);
+  assert.equal(h.timers.size,0);
+});
 
 test('Parallel scan merges a queued same-frame reply and sends at most 20 body frames per second',async()=>{
   const h=harness({immediate:true});

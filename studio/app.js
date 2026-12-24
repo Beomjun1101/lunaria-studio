@@ -74,6 +74,7 @@ let time = 0, paused = false, selected = 'happy';
 let lostInput=false;
 let tracking = 'off', toastTimer, drag, uiTimer;
 let model,mirrorQuality=1,slowWindows=0,fastWindows=0;
+let previewStride=1,previewIndex=0,previewDirty=true,lastPixelRatio;
 // Check browser support without opening a camera, microphone or audio context.
 // A missing API should leave the other tools and the offline demo usable.
 const policy=document.permissionsPolicy??document.featurePolicy;
@@ -100,10 +101,15 @@ if(!canRecord)$('monitorHint').textContent='울림을 막으려면 이어폰을 
 const voice=canVoice?setupVoice($,toast,canRecord):null;
 const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
-  if(!popout.active)model?.releaseMirror?.();
+  if(!popout.active){
+    model?.releaseMirror?.();
+    previewStride=mirrorQuality=1;
+    previewIndex=slowWindows=fastWindows=0;
+  }
   resize();
   syncClock();
-},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project,quality:mirrorQuality}),
+},window,output,()=>({width:window.screen?.width||stage.clientWidth,height:window.screen?.height||stage.clientHeight,
+  settings,project,quality:mirrorQuality}),
   {recording:()=>!!recording,stopRecording,hidePreviews(){alignment.close();updateJoints(null,false);}});
 const gameScene=popout.scene;
 const sharing=createShareWindow($,window,()=>syncClock());
@@ -665,6 +671,8 @@ $('expand').onclick = async ()=>{
 };
 
 function resize(full=false) {
+  previewDirty=full===true;
+  lastPixelRatio=devicePixelRatio;
   const scale=full===true?1:Math.min(settings.eco?.67:1,model?.budget?.scale??1);
   const {clientWidth,clientHeight}=gameScene.fit();
   const ratio=scale*Math.min(settings.eco?1:2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
@@ -862,6 +870,10 @@ function showTracking(pose,now){
 let frameCount=0,statsSince;
 function showPerformance(now){
   if(statsSince==null||now-statsSince>3000){
+    if(statsSince!=null&&popout.mirroring){
+      mirrorQuality=.4;
+      previewStride=3;
+    }
     popout.sampleRate(now);
     statsSince=now;frameCount=0;slowWindows=fastWindows=0;return;
   }
@@ -872,13 +884,26 @@ function showPerformance(now){
   const accepted=popout.sampleRate(now);
   // Keep physical size and the underlying camera resolution independent
   // of encoding quality. Slow encoders get fewer pixels, never stale poses.
-  if(popout.active){
+  if(popout.mirroring){
     const effective=Math.min(rate,accepted??rate);
-    slowWindows=effective<30?slowWindows+1:0;
-    fastWindows=effective>=32?fastWindows+1:0;
-    if(slowWindows>=2){mirrorQuality=Math.max(.65,mirrorQuality-.175);slowWindows=0;}
-    if(fastWindows>=9){mirrorQuality=Math.min(1,mirrorQuality+.175);fastWindows=0;}
-  }else{slowWindows=fastWindows=0;mirrorQuality=1;}
+    slowWindows=effective<31?slowWindows+1:0;
+    fastWindows=effective>=31?fastWindows+1:0;
+    // Drop the cost of a second GPU pass first. Keep the rig, encoder and
+    // sensor clocks independent of the local preview's cadence.
+    if(effective<12){mirrorQuality=.4;previewStride=3;}
+    else if(effective<30||slowWindows>=2){
+      mirrorQuality=Math.max(.4,mirrorQuality-(effective<30?.2:.1));
+      if(rate<30)previewStride=2;
+      slowWindows=0;
+    }
+    if(fastWindows>=3)previewStride=1;
+    // Recover intermediate sizes before probing the expensive full image.
+    // Do not oscillate between full size and reduced detail every second.
+    if(fastWindows%3===0&&fastWindows>0&&(mirrorQuality<.79||fastWindows>=9)){
+      mirrorQuality=Math.min(1,Math.round(mirrorQuality*10+2)/10);
+      if(fastWindows>=9)fastWindows=0;
+    }
+  }else{slowWindows=fastWindows=0;mirrorQuality=previewStride=1;}
   $('renderRate').textContent=rate+' FPS';
   const stats=$('performance'), lag=camera.processingMs;
   stats.hidden=!camera.active&&accepted===null;
@@ -917,7 +942,7 @@ function drawFrame(now) {
   showGuide(now);
   const nodes=camera.nodes(now);
   if(sharing.active&&!sharing.avatar)sharing.drawNodes(camera.active&&tracking!=='reconnecting'?nodes:null);
-  updateJoints(nodes,camera.active&&!gameScene.active);
+  if(!document.hidden)updateJoints(nodes,camera.active&&!gameScene.active);
   const speech=speechAt(now,voice?.speech(dt));
   diagnostics.sample(now,lastFace,nodes,speech,trackingInput);
   const indicator=$('speechStatus');
@@ -978,11 +1003,12 @@ function drawFrame(now) {
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
-  const preview=!document.hidden||!!recording||gameScene.active;
+  const preview=!!recording||gameScene.active||(!document.hidden&&
+    (!popout.mirroring||alignment.active||previewDirty||++previewIndex%previewStride===0));
   if(preview||popout.active||sharing.avatar){
     if(model.budget){
-      model.budget.update(dt);
-      resize();
+      if(model.budget.update(dt))previewDirty=true;
+      if(preview&&(previewDirty||lastPixelRatio!==devicePixelRatio||gameScene.active))resize();
     }
     const mode=broadcastView();
     view.broadcast=mode;
