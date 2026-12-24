@@ -208,11 +208,12 @@ function canvasRenderer(canvas,parts) {
   const main=canvas.getContext('2d');
   const blend=document.createElement('canvas');
   const layer=blend.getContext('2d',{willReadFrequently:softwareOnly});
-  let scale,originX,originY;
+  let scale,originX,originY,clipBottom;
   let clipped=false;
   function begin(x,y,zoom,bottom) {
     if(clipped)main.restore();
     clipped=bottom<canvas.height;
+    clipBottom=Math.min(bottom,canvas.height);
     scale=zoom;
     originX=x;
     originY=y;
@@ -251,13 +252,16 @@ function canvasRenderer(canvas,parts) {
     const fringe=key==='fringe'||key==='fringeShadow';
     const faceGrid=fringe?2*clamp(Math.round(Math.sqrt(88*scale)),4,14):
       key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
+    // The seam and the cables bend at different rates. Subdividing only
+    // one side of a shared edge can cut a slit just beneath the lace.
+    const knitGrid=key==='knit'?clamp(Math.ceil(Math.sqrt(34*scale)),3,8):0;
     // A full-width strip cannot follow two shoulders that move differently.
     // Fit small affine patches to all four corners instead. Sample past each
     // edge so even a diagonal wrist has no uncovered anti-aliased pixels.
     function patch(u,v,du,dv,a,b,c,d) {
       const w=du*width,h=dv*height;
       const error=Math.hypot(a.x+d.x-b.x-c.x,a.y+d.y-b.y-c.y)*.25;
-      if(!faceGrid && error*scale>.72 && (du*cols>1 || dv*rows>1)){
+      if(!faceGrid && !knitGrid && error*scale>.72 && (du*cols>1 || dv*rows>1)){
         if(du*cols>1 && (du*cols>=dv*rows||dv*rows<=1)){
           const l=project(u+du/2,v),r=project(u+du/2,v+dv);
           patch(u,v,du/2,dv,a,l,c,r);
@@ -282,9 +286,13 @@ function canvasRenderer(canvas,parts) {
     }
     // Keep subdivision budgets low on software-only renderers. Gentle
     // slopes need only a few samples, curved seams refine recursively.
-    const nx=faceGrid||Math.ceil(cols/8),ny=faceGrid||Math.ceil(rows/5);
+    const nx=knitGrid?knitGrid*2:faceGrid||Math.ceil(cols/8);
+    const ny=knitGrid?knitGrid*4+2:faceGrid||Math.ceil(rows/5);
     let prev=Array.from({length:nx+1},(_,i)=>project(i/nx,0));
     for(let j=0;j<ny;j++){
+      // The lower hem continues past the portrait. Skip hidden rows
+      // once the entire waist has cleared the output boundary.
+      if(knitGrid && j>=ny/2 && prev.every(p=>originY+p.y*scale>clipBottom+4))break;
       const next=Array.from({length:nx+1},(_,i)=>project(i/nx,(j+1)/ny));
       for(let i=0;i<nx;i++)patch(i/nx,j/ny,1/nx,1/ny,prev[i],prev[i+1],next[i],next[i+1]);
       prev=next;

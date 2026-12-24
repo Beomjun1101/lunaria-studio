@@ -148,22 +148,26 @@ export function makeMaltese(parts,software=false){
   return {face,paint,thumbnail};
 }
 
+// The artwork already curves in below the lace, then flares at the hem.
+// Relax the side seams independently of the vertical ribs and bow. Let the
+// extra length hang below the fold and take it up again below the crop.
+export function knitPoint(rig,u,v){
+  const across=2*u-1, distance=Math.abs(across);
+  const width=770+24*ease((v-.13)/.07)-52*ease((v-.265)/.14);
+  const rib=ease((v-.205)/.14)*ease((.57-v)/.21);
+  const drape=ease((v-.22)/.13)*ease((.505-v)/.12)*ease((.95-distance)/.3);
+  const curve=drape*Math.sin(across*Math.PI)*(10-5*ease((v-.31)/.11));
+  const seam=-6*ease((v-.31)/.047)+23*ease((v-.365)/.081)
+    +4*ease((v-.46)/.037)-34*ease((v-.505)/.086)-19*ease((v-.58)/.085);
+  const side=Math.sign(across)*ease((distance-.34)/.37);
+  const drop=86*ease((v-.34)/.30)*ease((1-v)/.31);
+  return rig.torso(552+(u-.5)*width+curve+drape*rig.chestYaw*12+side*seam,
+    535+1330*v+22*rib+drape*10*across**2+drop);
+}
+
 export function drawMaltese(draw,rig,head,front,garment){
   if(!front)return;
-  // Preserve the fitted collar at the shoulder roots. Ease the heavier
-  // cable knit outwards underneath the fold, away from the waist.
-  draw('knit',36,56,(u,v)=>{
-    const width=770+24*ease((v-.13)/.07)-52*ease((v-.265)/.14);
-    const rib=ease((v-.205)/.14)*ease((.57-v)/.21);
-    // Carry the cable pattern over the rounded fold. Leave the upper
-    // lace, centre bow and sleeve overlap fixed to the torso.
-    const across=2*u-1;
-    const drape=ease((v-.22)/.13)*ease((.505-v)/.12)
-      *ease((.95-Math.abs(across))/.3);
-    const curve=drape*Math.sin(across*Math.PI);
-    return rig.torso(552+(u-.5)*width+curve*10+drape*rig.chestYaw*12,
-      535+1330*v+22*rib+drape*10*across**2);
-  });
+  draw('knit',36,56,(u,v)=>knitPoint(rig,u,v));
   garment?.(rig);
   if(rig.settings.accessory!==0){
     const swing=rig.pendant.angle()*rig.settings.jewels/72;

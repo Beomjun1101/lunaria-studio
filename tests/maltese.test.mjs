@@ -1,8 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {paths} from '../studio/render.js';
-import {maltesePaths,drawMaltese} from '../studio/maltese.js';
+import {maltesePaths,drawMaltese,knitPoint} from '../studio/maltese.js';
 import {Rig,rest} from '../studio/physics.js';
+
+test('The Maltese sweater hangs past the ribs without pinching or flaring at the crop',()=>{
+  const rig=new Rig();
+  rig.step(rest,1/32,0,{avatar:1,breath:0});
+  // Left silhouette of the 730px knit, sampled at mesh rows 20 to 35.
+  // Transparent margins must be excluded when measuring garment width.
+  const outline=[49,53,61,73,89,94,100,106,108,105,98,82,68,59,54,45];
+  const widths=outline.map((edge,i)=>{
+    const v=(i+20)/56,u=edge/730;
+    const l=knitPoint(rig,u,v),r=knitPoint(rig,1-u,v);
+    assert.ok(Math.abs(l.x+r.x-1104)<.01);
+    const cable=knitPoint(rig,.3,v);
+    assert.ok(Math.abs(cable.x-402)<10);
+    return r.x-l.x;
+  });
+  const waist=Math.min(...widths);
+  assert.ok(waist>widths[0]*.85&&waist<widths[0]*.93);
+  assert.ok(widths.at(-1)>waist&&widths.at(-1)<waist*1.11);
+  assert.ok(widths.every((w,i)=>!i||Math.abs(w-widths[i-1])<21));
+  assert.ok(knitPoint(rig,.5,.5).y>1240);
+});
+
+test('Lifting one Maltese sleeve moves the lace without pulling the waist or opposite side',()=>{
+  const rig=new Rig();
+  rig.step(rest,1/32,0,{avatar:1,breath:0});
+  const sample=()=>[[.95,.285],[.91,.39],[.84,.5],[.05,.285],[.5,.27]]
+    .map(([u,v])=>knitPoint(rig,u,v));
+  const before=sample();
+  Object.assign(rig.arms[1],{raise:1,tilt:1.6});
+  const after=sample();
+  assert.ok(before[0].y-after[0].y>30);
+  assert.ok(after[0].x-before[0].x<45);
+  assert.ok(Math.hypot(after[1].x-before[1].x,after[1].y-before[1].y)<1);
+  assert.deepEqual(before.slice(2),after.slice(2));
+});
 
 test('Maltese assets are unique and in the authenticated model registry',()=>{
   assert.equal(new Set(Object.values(maltesePaths)).size,13);

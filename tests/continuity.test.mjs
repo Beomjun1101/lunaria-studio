@@ -263,6 +263,21 @@ test('Broadcast interpolates ten joint bends and rejects invalid depth or finger
   }
 });
 
+test('Maltese knit stays oriented below the neckline through shoulder turns and hand lifts',()=>{
+  const r=new Rig();
+  const cfg={avatar:1,turn:100,elastic:100,dress:100,damping:0,breath:100};
+  for(let i=0;i<192;i++){
+    const t=i/32;
+    r.step({...rest,yaw:Math.sin(t*7),roll:Math.cos(t*6),x:Math.sin(t*5),
+      shoulderShift:.47*Math.sin(t*6),shoulderTilt:.35*Math.cos(t*5),
+      shoulderLift:.39*Math.sin(t*8)},1/32,t,cfg,
+      gestureDemo(['pat','stretch','both','cross'][Math.floor(i/48)],t));
+    drawMaltese((name,w,h,project)=>{
+      if(name==='knit')checkMesh(name+' frame '+i,w,h,project,8);
+    },r,(x,y)=>r.head(x,y),true);
+  }
+});
+
 test('Maltese sockets and bob meshes stay oriented through fast reversals',()=>{
   const r=new Rig();
   const settings={avatar:1,turn:100,damping:0,sway:100,rear:100,front:100,elastic:100};

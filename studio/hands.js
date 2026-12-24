@@ -526,9 +526,13 @@ export class Arm {
     // Lift the lace from the shoulder seam outward. Rotating patches by
     // different amounts used to turn the outer pleats inside out.
     const sideWeight=ease((Math.abs(x-552)-208)/122);
-    const weight=sideWeight*ease((y-728)/230)*ease((1162-y)/112);
+    // The Maltese cuff joins an off-shoulder fold. Lift that fold but
+    // release the fabric just below the lace so the ribs stay on the trunk.
+    const knit=this.profile?.id==='maltese';
+    const release=knit?ease((1090-y)/194):ease((1162-y)/112);
+    const weight=sideWeight*ease((y-728)/230)*release;
     const lift=Math.sin(this.tilt*.8)*weight;
-    return {x:body.x+this.side*74*lift,y:body.y-100*lift};
+    return {x:body.x+this.side*(knit?40:74)*lift,y:body.y-(knit?78:100)*lift};
   }
 
   drawUpper(draw) {
