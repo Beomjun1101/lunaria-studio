@@ -195,6 +195,7 @@ export function setupVoice($,toast,canRecord=true){
     meter.value=0;
     if(s){
       s.controller.abort();
+      if(s.mode==='local'&&s.node)s.node.onprocessorerror=null;
       if(s.filter)s.filter.onprocessorerror=null;
       if(s.filterFailed)noise.checked=s.retryNoise;
       syncNoise();
@@ -240,6 +241,11 @@ export function setupVoice($,toast,canRecord=true){
       session.mic.onended=()=>{if(current===session)stop('마이크 연결이 끊겼어요.');};
       if(local)session.node=await createProcessor(context);
       if(session!==current)return;
+      // Local lip analysis is upstream of pitch conversion. If conversion
+      // fails, stop both together and never expose an unconverted route.
+      if(local)session.node.onprocessorerror=()=>{
+        if(current===session)stop('음성 변조가 중단되어 마이크를 껐어요. 다시 연결해 주세요.');
+      };
       const input=context.createMediaStreamSource(stream);
       const speechInput=context.createAnalyser();
       session.mouth=new SpeechMouth(speechInput,context.sampleRate);
@@ -296,5 +302,5 @@ export function setupVoice($,toast,canRecord=true){
   }
   showMode('local');
   reset();
-  return {start,stop,reset,speech,getSettings,applySettings,track:()=>current?.output?.stream.getAudioTracks()[0]};
+  return {start,stop,reset,speech,getSettings,applySettings,get active(){return !!current||listing;},track:()=>current?.output?.stream.getAudioTracks()[0]};
 }

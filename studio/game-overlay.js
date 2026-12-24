@@ -8,7 +8,7 @@ const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 // Keep the same centre and waist fractions and the same apparent height
 // even when the destination monitor is wider or narrower. Only the padded
 // avatar region is transmitted. Its transparent margins allow limb motion.
-export function mirrorFrame(width,height,screen,settings,project){
+export function mirrorFrame(width,height,screen,settings,project,quality=1){
   const stage=project(width,height,{broadcast:true},settings);
   const scale=stage.scale/height;
   const center=(stage.x+552*stage.scale)/width;
@@ -27,7 +27,7 @@ export function mirrorFrame(width,height,screen,settings,project){
   // without changing the layout or reducing detail at the normal size.
   const fraction=1440*scale;
   const supersample=1+Math.min(1,fraction/.25);
-  const density=Math.min(supersample*(screen?.availHeight||height),
+  const density=clamp(quality,.65,1)*Math.min(supersample*(screen?.availHeight||height),
     (settings.eco?365:645)/fraction,1280/Math.max(px,py),
     Math.sqrt(1024*1024/(px*py)));
   const cols=Math.max(1,Math.floor(px*density)),rows=Math.max(1,Math.floor(py*density));
@@ -39,12 +39,13 @@ export function mirrorFrame(width,height,screen,settings,project){
       y:(waist-top)*rows/h-1440*renderScale,scale:renderScale}};
 }
 
-export function gameOverlay(host,disconnected){
+export function gameOverlay(host,disconnected,recovery=()=>{}){
   let active=null,generation=0;
+  const clock=()=>host.performance?.now()??performance.now();
   const post=(action,token,body,layout)=>host.fetch(endpoint+action,{
     method:'POST',credentials:'omit',redirect:'error',cache:action==='frame'?'default':'no-store',
     referrerPolicy:'no-referrer',mode:'cors',keepalive:action==='stop',
-    signal:AbortSignal.timeout(action==='open'?18000:4000),
+    signal:AbortSignal.timeout(action==='open'?18000:action==='frame'?1200:4000),
     headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
   });
   const release=token=>post('stop',token).catch(()=>{});
@@ -57,7 +58,7 @@ export function gameOverlay(host,disconnected){
   function attach(token){
     const canvas=host.document.createElement('canvas');
     if(typeof canvas.toBlob!=='function')throw Error('unsupported');
-    active={token,canvas,pending:false,failures:0};
+    active={token,canvas,pending:null,failures:0,retryAt:0};
   }
   function syncLocal(enabled){
     if(enabled&&!active)attach(null);
@@ -69,47 +70,64 @@ export function gameOverlay(host,disconnected){
     const response=await post('open','start');
     if(response.status===409)throw Error('busy');
     if(!response.ok)throw Error('unavailable');
-    const {token,layout}=await response.json();
+    const {token,layout,receiver}=await response.json();
     if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))throw Error('invalid');
     if(ticket!==generation){release(token);return false;}
     try{
       if(layout!==1)throw Error('update');
       attach(token);
+      active.legacy=receiver!==2;
       return true;
     }catch(error){release(token);throw error;}
   }
 
+  function fail(frame){
+    const now=clock();
+    frame.outage??=now;
+    if(now-frame.outage>=10000){close();disconnected(false);return;}
+    if(++frame.failures===3)recovery(true);
+    if(frame.failures>1)frame.retryAt=now+Math.min(800,32*2**(frame.failures-2));
+  }
   // Capture the layout with the pixels. A slow encoder can skip poses, but
   // must never send an earlier pose with the next slider position.
   function present(layout){
     const frame=active;
     if(!frame)return;
-    const now=host.performance?.now()??performance.now();
+    const now=clock();
+    if(now<frame.retryAt)return;
     // A hidden canvas or a lost graphics context can strand a toBlob
     // callback. Retire only an encoder, never overlap two uploads.
     if(frame.pending){
       if(frame.pending.uploading||now-frame.pending.time<1500)return;
-      if(++frame.failures>=3){close();disconnected(false);return;}
+      frame.pending=null;
+      fail(frame);
+      if(frame!==active||now<frame.retryAt)return;
     }
     const bounds=JSON.stringify(layout);
     const capture=frame.pending={time:now,uploading:false};
-    frame.canvas.toBlob(async blob=>{
+    const upload=async blob=>{
       if(frame!==active||capture!==frame.pending)return;
       capture.uploading=true;
       try{
-        if(!blob||blob.type!=='image/png')throw Error();
+        if(clock()-capture.time>=1500||!blob||blob.type!=='image/png')throw Error();
         const response=frame.token?await post('frame',frame.token,blob,bounds):
           await host.fetch('/broadcast/portrait',{method:'POST',credentials:'same-origin',
-            redirect:'error',signal:AbortSignal.timeout(4000),body:blob,
+            redirect:'error',signal:AbortSignal.timeout(1200),body:blob,
             headers:{'Content-Type':'image/png','X-Lunaria-Layout':bounds}});
         if(frame!==active)return;
-        if(response.status===410){close();disconnected(true);return;}
+        if(response.status>=400&&response.status<500&&response.status!==408&&response.status!==429){
+          close();disconnected(response.status===410);return;
+        }
         if(!response.ok)throw Error();
-        frame.failures=0;
+        if(frame.failures>=3)recovery(false);
+        frame.outage=undefined;
+        frame.failures=frame.retryAt=0;
       }catch{
-        if(frame===active&&++frame.failures>=3){close();disconnected(false);}
+        if(frame===active)fail(frame);
       }finally{if(frame.pending===capture)frame.pending=null;}
-    },'image/png');
+    };
+    try{frame.canvas.toBlob(upload,'image/png');}
+    catch{frame.pending=null;fail(frame);}
   }
   function target(renew){
     if(!active)return null;
@@ -119,5 +137,5 @@ export function gameOverlay(host,disconnected){
     }
     return active.canvas;
   }
-  return {start,syncLocal,close,present,target,get active(){return !!active;}};
+  return {start,syncLocal,close,present,target,get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

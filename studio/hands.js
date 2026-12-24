@@ -79,6 +79,22 @@ const maltesePalm=[
   194,203, 218,137, 236,87, 254,41,
   242,232, 268,200, 289,159, 307,128
 ];
+
+// The puppy's pinky ends well below the other fingertips. Use the actual
+// two joints on each painted finger; a common cut line for all five barely
+// moves its last joint and pulls on the ring finger instead. The three
+// fractions bound total shortening even with both joints fully flexed.
+function belowJoint(joint,tip,y) {
+  const span=joint-tip;
+  return span*ease((joint-y)/span);
+}
+function palmFold(arm,i,y) {
+  const k=i*8,tip=maltesePalm[k+7];
+  return .27*(1-arm.fingers[i])*belowJoint(maltesePalm[k+1],tip,y)+
+    .16*arm.curl[2*i]*belowJoint(maltesePalm[k+3],tip,y)+
+    .105*arm.curl[2*i+1]*belowJoint(maltesePalm[k+5],tip,y);
+}
+
 const fingerNodes={
   palm:[
     234,519, 157,421, 115,354, 36,301,
@@ -271,6 +287,7 @@ export class Arm {
     this.behind=lerp(this.behind,behind?1:0,1-Math.exp(-dt*(behind?10:19)));
     const entering = this.raise === 0;
     if (!found || !raised) {
+      this.contactOrigin=null;
       this.guideAge+=dt;
       if(!raised){
         this.guide*=Math.exp(-dt*15);
@@ -316,6 +333,19 @@ export class Arm {
     }
     const x = origin.x + clamp(found.x*unit,-890,890);
     const y = clamp(origin.y-(profile?.wristOrigin??77)+found.y*unit,-95,1640);
+    // Near the face the wrist is measured relative to the eyes. Remove
+    // the shared head movement *before* smoothing the relative movement.
+    // Otherwise a hand resting on a cheek slips behind every turn.
+    const contact=profile?.id==='maltese'&&found.confidence!=null&&!found.poseOnly
+      ? ease((1.35-Math.hypot(found.x,found.y))/.38):0;
+    const prior=this.contactOrigin;
+    if(contact&&prior&&this.raise===1){
+      const dx=origin.x-prior.x,dy=origin.y-prior.y;
+      const weight=Math.min(contact,prior.weight)*ease((55-Math.hypot(dx,dy))/35);
+      this.x+=dx*weight;
+      this.y+=dy*weight;
+    }
+    this.contactOrigin=contact?{x:origin.x,y:origin.y,weight:contact}:null;
     if(this.live&&this.raise<1){
       // A camera already supplies the path. Pursue each sample from the
       // current cuff, even when tracking resumes during a return to rest.
@@ -342,16 +372,25 @@ export class Arm {
     this.y = lerp(this.y,y,travel);
     // When the fingers point at the lens their projection can reverse
     // in a single sample. Keep the last usable direction through that turn.
-    this.angle += wrap(found.angle-this.angle)*speed*(found.orientation??1);
+    // On a held pose even a few degrees of wrist noise sweep the fingers
+    // across a cheek. Use the shortest arc, releasing the extra damping
+    // as soon as the performer turns the hand or changes finger shape.
+    const turn=wrap(found.angle-this.angle);
+    const settle=contact*(1-ease((distance-4)/21));
+    const calm=1-Math.exp(-8*dt);
+    const follow=(delta,threshold)=>settle
+      ? lerp(speed,calm,settle*(1-ease((Math.abs(delta)/threshold-.35)/.65))):speed;
+    this.angle += turn*follow(turn,.13)*(found.orientation??1);
     const edge=found.poseOnly?0:1-ease((Math.abs(found.facing)-.06)/.44);
     this.edge=lerp(this.edge,edge,1-Math.exp(-dt*15));
-    this.spread = lerp(this.spread,found.spread,speed);
+    const smooth=(a,b,threshold)=>lerp(a,b,follow(b-a,threshold));
+    this.spread = smooth(this.spread,found.spread,.22);
     for(let i=0;i<5;i++){
-      this.fingers[i]=lerp(this.fingers[i],found.extended[i],speed);
-      this.splay[i]=lerp(this.splay[i],found.splay?.[i]??0,speed);
+      this.fingers[i]=smooth(this.fingers[i],found.extended[i],.22);
+      this.splay[i]=smooth(this.splay[i],found.splay?.[i]??0,.28);
     }
-    for(let j=0;j<10;j++)this.curl[j]=lerp(this.curl[j],found.curl?.[j]??0,speed);
-    this.depth = lerp(this.depth,clamp(found.size ?? .47,.25,.85),speed);
+    for(let j=0;j<10;j++)this.curl[j]=smooth(this.curl[j],found.curl?.[j]??0,.22);
+    this.depth = smooth(this.depth,clamp(found.size ?? .47,.25,.85),.085);
     const facing = found.facing*this.side;
     if (Math.abs(facing)>.21) this.back = facing<0;
     const style = this.back && ['palm','together'].includes(found.style) ? 'back' : found.style;
@@ -523,22 +562,34 @@ export class Arm {
       let x = (u*width-cx)*scale*zoom;
       let y = (v*height-cy)*scale*zoom;
       if (open) {
-        // The Maltese palm has a wider gap between thumb and index.
-        const column = clamp((u-(special?.12:.075))*4.45,0,4);
-        const a = Math.floor(column), b = Math.min(a+1,4);
-        const extension = lerp(this.fingers[a],this.fingers[b],ease(column-a));
-        const weight = ease((.5-v)/.43);
-        const bendAt=j=>lerp(this.curl[a*2+j],this.curl[b*2+j],column-a);
-        // The thumb ends lower down than the other four fingers.
-        const thumb=clamp(1-column);
-        const pip=bendAt(0)*ease((.39-v+.15*thumb)/.34);
-        const dip=bendAt(1)*ease((.27-v+.22*thumb)/.25);
-        const shift=weight*(1-extension)*60+pip*15+dip*8;
+        let shift,fan;
+        if(special){
+          // Tip positions are not uniformly spaced on the open palm.
+          // Blend between neighbouring digits away from their centres.
+          const px=u*width;
+          let a=0;
+          while(a<3&&px>maltesePalm[8*a+14])a++;
+          const b=a+1,left=maltesePalm[8*a+6],right=maltesePalm[8*b+6];
+          const mix=ease(((px-left)/(right-left)-.12)/.76);
+          shift=scale*lerp(palmFold(this,a,v*height),palmFold(this,b,v*height),mix);
+          // The last two spans are narrower. Limit opposing splay enough
+          // to keep straight adjacent digits from crossing their mesh.
+          fan=lerp(this.splay[a]*(a<2?1:.58),this.splay[b]*(b<2?1:.58),mix);
+        }else{
+          const column=clamp((u-.075)*4.45,0,4);
+          const a=Math.floor(column),b=Math.min(a+1,4);
+          const extension=lerp(this.fingers[a],this.fingers[b],ease(column-a));
+          const bendAt=j=>lerp(this.curl[a*2+j],this.curl[b*2+j],column-a);
+          const thumb=clamp(1-column);
+          const pip=bendAt(0)*ease((.39-v+.15*thumb)/.34);
+          const dip=bendAt(1)*ease((.27-v+.22*thumb)/.25);
+          shift=ease((.5-v)/.43)*(1-extension)*60+pip*15+dip*8;
+          fan=lerp(this.splay[a],this.splay[b],ease(column-a));
+        }
         y += shift*zoom;
         const row=v+flex*shift/(scale*height);
         // Move each fingertip around its own knuckle. Bound the shear
         // even for opposing adjacent digits and keep the cuff anchored.
-        const fan=lerp(this.splay[a],this.splay[b],ease(column-a));
         x += 10*zoom*fan*ease((.49-row)/.32);
         x *= 1 - (.84-this.spread)*ease((.5-row)/.43)*.31;
         x *= 1 - .32*this.edge*ease((.77-row)/.4);

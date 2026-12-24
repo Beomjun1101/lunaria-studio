@@ -52,7 +52,7 @@ function layoutLine(raw){
 export function createPortrait(origin,child){
   const prefix='/output/'+randomBytes(32).toString('hex')+'/';
   const pipe=child.stdin;
-  let image,waiting,closed=false,ready=false,last='',pending='',blocked=false;
+  let image,imageAt,waiting,closed=false,ready=false,last='',pending='',blocked=false;
   function write(line){
     if(closed||pipe.destroyed||pipe.writableEnded)return;
     if(blocked){pending=line;return;}
@@ -74,6 +74,9 @@ export function createPortrait(origin,child){
   }
   function deliver(){
     if(!waiting||!image)return;
+    // After decoder backoff the pending reader must wait for fresh
+    // pixels instead of reviving a frame its stale timer just cleared.
+    if(Date.now()-imageAt>=1200){image=null;return;}
     ready=true;
     waiting.writeHead(200,{'Content-Type':'image/png'}).end(image);
     waiting=image=null;
@@ -114,6 +117,7 @@ export function createPortrait(origin,child){
     if(!validPNG(data))return 400;
     if(layout)write(layout);
     image=data;
+    imageAt=Date.now();
     deliver();
     return 204;
   }

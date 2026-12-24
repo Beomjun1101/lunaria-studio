@@ -2,31 +2,42 @@
 // the previous one (including transparent pixels) in one paint operation.
 const canvas=document.querySelector('canvas');
 const ctx=canvas.getContext('2d');
+let stale;
+const clear=()=>ctx.clearRect(0,0,canvas.width,canvas.height);
 async function display(){
   ctx.globalCompositeOperation='copy';
-  let failures=0;
+  let failures=0,connected=false;
   for(;;){
     let image;
     try{
-      const response=await fetch('frame',{cache:'no-store',credentials:'omit',redirect:'error'});
+      // A lost long poll must not occupy the only read slot indefinitely.
+      const signal=globalThis.AbortSignal?.timeout?.(connected?1800:4000);
+      const response=await fetch('frame',{cache:'no-store',credentials:'omit',redirect:'error',signal});
       if(!response.ok){
-        if(response.status<500)return;
+        if(response.status<500&&response.status!==408&&response.status!==429)return;
         throw Error('Temporary frame transport error');
       }
+      connected=true;
       image=await createImageBitmap(await response.blob());
+      if(signal?.aborted)continue;
       if(canvas.width!==image.width||canvas.height!==image.height){
         canvas.width=image.width;
         canvas.height=image.height;
         ctx.globalCompositeOperation='copy';
       }
       ctx.drawImage(image,0,0);
+      clearTimeout(stale);
+      stale=setTimeout(clear,1200);
       failures=0;
     }catch{
-      // Keep the previous image visible while recovering. The next
-      // request receives only the latest image, never a replay queue.
-      if(failures>=6)return;
-      await new Promise(resolve=>setTimeout(resolve,32*2**failures++));
+      // A live viewer polls at most once every two seconds through a
+      // sustained outage. Only the same read-only path can resume it.
+      // Without even one authorized response, bound startup retries.
+      if(!connected&&failures>=11)return;
+      const delay=Math.min(2000,32*2**failures);
+      failures=Math.min(failures+1,11);
+      await new Promise(resolve=>setTimeout(resolve,delay));
     }finally{image?.close();}
   }
 }
-display().catch(()=>{}).finally(()=>ctx.clearRect(0,0,canvas.width,canvas.height));
+display().catch(()=>{}).finally(()=>{clearTimeout(stale);clear();});

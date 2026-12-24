@@ -67,7 +67,29 @@ function programFor(gl) {
   return program;
 }
 
+// A software WebGL driver can be much slower than the 2D mesh renderer,
+// especially with two 1080p surfaces. Decide before binding a context to
+// the live canvas. Only the boolean is retained, never the renderer name.
+let softwareOnly;
+function preferCanvas(){
+  if(softwareOnly!==undefined)return softwareOnly;
+  softwareOnly=false;
+  let probe;
+  try{
+    const surface=document.createElement('canvas');
+    surface.width=surface.height=1;
+    probe=surface.getContext('webgl2')||surface.getContext('webgl');
+    const ext=probe?.getExtension?.('WEBGL_debug_renderer_info');
+    if(ext)softwareOnly=/swiftshader|llvmpipe|softpipe|software rasterizer|microsoft basic render driver/i.test(
+      probe.getParameter(ext.UNMASKED_RENDERER_WEBGL));
+  }catch{}finally{
+    try{probe?.getExtension?.('WEBGL_lose_context')?.loseContext();}catch{}
+  }
+  return softwareOnly;
+}
+
 function renderer(canvas, parts) {
+  if(preferCanvas()&&canvas.getContext('2d',{willReadFrequently:true}))return canvasRenderer(canvas,parts);
   const options={alpha:true,antialias:true,premultipliedAlpha:true};
   const modern = canvas.getContext('webgl2',options);
   const gl = modern || canvas.getContext('webgl',options);
@@ -185,7 +207,7 @@ function renderer(canvas, parts) {
 function canvasRenderer(canvas,parts) {
   const main=canvas.getContext('2d');
   const blend=document.createElement('canvas');
-  const layer=blend.getContext('2d');
+  const layer=blend.getContext('2d',{willReadFrequently:softwareOnly});
   let scale,originX,originY;
   let clipped=false;
   function begin(x,y,zoom,bottom) {
@@ -468,7 +490,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
         const crop=document.createElement('canvas'),img=parts.cuff;
         crop.width=img.width;
         crop.height=Math.round(img.height*(end-start));
-        const layer=crop.getContext('2d');
+        const layer=crop.getContext('2d',{willReadFrequently:softwareOnly});
         const w=crop.width,h=crop.height;
         // Keep a rounded cap on each side of the flexing elbow.
         layer.beginPath();
@@ -492,7 +514,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
         layer.drawImage(img,0,-Math.round(start*img.height));
         parts[key]=crop;
       }
-      dog=makeMaltese(parts);
+      dog=makeMaltese(parts,softwareOnly);
       parts.dogFace=dog.face;
     }
     active=id==='maltese';

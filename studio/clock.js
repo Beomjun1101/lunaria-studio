@@ -100,6 +100,21 @@ export function validFrame(frame){
 
 const lids=['closedL','closedR'];
 const closed=value=>value>.91; // Match the contact trigger in LidMotion.
+const hold=160,lease=12000; // Mirror the local output service's idle limit.
+function ease(value){
+  const t=Math.min(1,Math.max(0,value));
+  return t*t*(3-2*t);
+}
+function relax(frame,age){
+  if(age<=hold)return frame;
+  // Release the targets, never the rig. Its existing wrist/arm solvers
+  // lower the hands from the last position. Continue hair and breathing
+  // locally without re-running any old expression or changing placement.
+  const weight=1-ease((age-hold)/360);
+  const goal={};
+  for(const [key,value] of Object.entries(frame.goal))goal[key]=weight?value*weight:0;
+  return {...frame,goal,hands:[],time:frame.time+(age-hold)/1000};
+}
 
 // Move the display clock independently of HTTP deliveries. One frame of
 // history handles variable transit times. The camera and OBS processes can
@@ -113,7 +128,15 @@ export class PoseStream {
   push(frame,arrival){
     if(!validFrame(frame)||!Number.isFinite(arrival))return;
     const stamp=Number.isFinite(frame.stamp)?frame.stamp:arrival;
-    if(arrival-this.lastArrival>350)this.clear();
+    const gap=arrival-this.lastArrival;
+    if(gap>hold){
+      const previous=this.queue.at(-1);
+      // EventSource may repeat its cached frame upon reconnect. This is
+      // not a new observation and cannot renew an old closed-eye pose.
+      if(previous&&gap<lease&&stamp<=previous.stamp)return;
+      this.clear();
+      if(previous&&gap<lease)this.resume={from:relax(previous.frame,gap),at:arrival};
+    }
     const previous=this.queue.at(-1);
     if(previous&&stamp<=previous.stamp)return;
     // Interpolation can split a one-tick closure across two paints, both
@@ -129,7 +152,8 @@ export class PoseStream {
     if(this.queue.length>6)this.queue.shift();
   }
   sample(now){
-    if(!this.queue.length||now-this.lastArrival>2700)return null;
+    const age=now-this.lastArrival;
+    if(!this.queue.length||age>=lease)return null;
     this.cursor=Math.max(this.cursor,now-this.offset-interval-6);
     while(this.queue.length>1&&this.queue[1].stamp<=this.cursor)this.queue.shift();
     const [left,right]=this.queue;
@@ -155,11 +179,26 @@ export class PoseStream {
         frame={...frame,goal:{...frame.goal,[key]:1}};
       }
     }
-    return frame;
+    if(this.resume){
+      const {from,at}=this.resume;
+      const t=ease((now-at)/160);
+      if(t===1)this.resume=null;
+      else{
+        const goal={};
+        for(const [key,value] of Object.entries(frame.goal)){
+          // LidMotion already drives the full close/reopen curve, and
+          // even a one-frame blink on the returning stream must land.
+          goal[key]=lids.includes(key)?value:mix(from.goal[key]??0,value,t);
+        }
+        frame={...frame,goal,time:mix(from.time+(now-at)/1000,frame.time,t)};
+      }
+    }
+    return relax(frame,age);
   }
   clear(){
     this.queue.length=0;
     this.contacts={};
+    this.resume=null;
     this.offset=null;
     this.lastArrival=this.cursor=-Infinity;
   }

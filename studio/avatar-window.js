@@ -22,7 +22,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   function framing(){
     const scene=source(),screen=window.screen;
     return mirrorFrame(scene.width||screen?.availWidth||1280,scene.height||screen?.availHeight||720,
-      screen,scene.settings??{placeSize:1},scene.project??projection);
+      screen,scene.settings??{placeSize:1},scene.project??projection,scene.quality);
   }
   function bounds(rect){
     const screen=window.screen;
@@ -64,7 +64,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     if(local?.mirrorActive)void local.toggleDesktop();
     update(false);onChange();
     toast(manual?'투명 창을 닫았어요.':'투명 창 연결이 끊겼어요. 연결 도우미를 확인하세요.');
-  });
+  },retrying=>toast(retrying?'투명 창을 다시 연결하고 있어요.':'투명 창이 다시 연결됐어요.'));
   function update(sync=true){
     if(sync){
       if(local?.desktopActive&&(output||opening))close();
@@ -102,7 +102,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
       if(await bridge.start()&&token===attempt){
         $('broadcast').close();
         onChange();
-        toast('투명 창을 열었어요. 크기는 스튜디오의 크기 슬라이더로 조절하세요.');
+        toast(bridge.legacy?'이전 도우미입니다. 자동 복구를 쓰려면 방송 후 도우미를 업데이트하세요.':'투명 창을 열었어요. 크기는 스튜디오의 크기 슬라이더로 조절하세요.');
       }
     }catch(error){
       if(token!==attempt)return;
@@ -216,5 +216,5 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   }
   function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
   return {close,target,update,present,get viewport(){return frame?.viewport;},
-    get active(){return !!output||bridge.active;}};
+    get opening(){return opening;},get active(){return !!output||bridge.active;}};
 }

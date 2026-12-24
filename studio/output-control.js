@@ -1,6 +1,7 @@
 export function connectOutput($,toast,onChange=()=>{}){
   let broadcasting=false,starting=null,pending=false,latest,epoch=0,failures=0,scene,clean,waiting=0;
   let desktopActive=false,obsActive=false,mirrorActive=false;
+  let retryAt=0,outage;
   const contacts=new Map(),held=new Set();
   const local=location.hostname==='127.0.0.1';
   $(local?'localOutput':'webOutput').hidden=false;
@@ -33,7 +34,8 @@ export function connectOutput($,toast,onChange=()=>{}){
       latest=null;
       contacts.clear();
       held.clear();
-      failures=0;
+      failures=retryAt=0;
+      outage=undefined;
     }
     broadcasting=active;
     desktopActive=desktop;
@@ -130,7 +132,7 @@ export function connectOutput($,toast,onChange=()=>{}){
     flush();
   }
   function flush(){
-    if(pending||!latest||!broadcasting)return;
+    if(pending||!latest||!broadcasting||performance.now()<retryAt)return;
     const generation=epoch, update=latest;
     latest=null;
     contacts.clear();
@@ -140,7 +142,15 @@ export function connectOutput($,toast,onChange=()=>{}){
       // A manual native close ends a desktop-only session (410) or
       // leaves its existing OBS stream and address intact.
       if(desktopActive&&!starting&&(r.status===410||(r.ok&&r.headers.get('X-Desktop-Active')==='0'))){
+        if(!r.ok&&obsActive)toast('방송 주소가 만료됐어요. 새 주소를 복사해 주세요.');
         change(false,r.ok&&obsActive);
+        return;
+      }
+      if(r.status>=400&&r.status<500&&r.status!==408&&r.status!==429){
+        // Never retry a rejected or expired session or reopen it on
+        // behalf of the user.
+        change(false);
+        toast('방송 연결을 확인한 뒤 새 OBS 주소를 복사해 주세요.');
         return;
       }
       if(!r.ok)throw Error();
@@ -151,12 +161,22 @@ export function connectOutput($,toast,onChange=()=>{}){
         toast('아바타 창을 확인해 주세요. OBS 주소로도 연결할 수 있어요.');
         waiting=0;
       }
-      failures=0;
+      if(failures>=4)toast('방송 출력이 다시 연결됐어요.');
+      failures=retryAt=0;
+      outage=undefined;
     }).catch(()=>{
-      if(generation===epoch && ++failures>=4&&broadcasting){
+      if(generation!==epoch||!broadcasting)return;
+      // Reuse the same session and drive retry from send() so a timer
+      // can never resurrect a stopped broadcast or replay an old pose.
+      const now=performance.now();
+      outage??=now;
+      if(now-outage>=10000){
         stop();
         toast('방송 출력이 끊겼어요. 다시 연결해 주세요.');
+        return;
       }
+      if(++failures===4)toast('방송 출력을 다시 연결하고 있어요.');
+      if(failures>1)retryAt=now+Math.min(800,32*2**(failures-2));
     }).finally(()=>{
       if(generation!==epoch)return;
       pending=false;

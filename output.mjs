@@ -119,7 +119,7 @@ export function outputService(origin){
     }
     if(action!=='/broadcast/frame'||!validFrame(body))
       return new Response(null,{status:400});
-    live.last=Date.now();
+    live.frameAt=live.last=Date.now();
     live.frame='data: '+JSON.stringify(body)+'\n\n';
     for(const c of live.clients)if(!c.writableNeedDrain)c.write(live.frame);
     return new Response(null,{status:204,headers:{
@@ -148,7 +148,9 @@ export function outputService(origin){
       if(live.clients.size>=6)return res.writeHead(429,headers).end();
       res.writeHead(200,{...headers,'Content-Type':'text/event-stream','Connection':'keep-alive'});
       res.write('retry: 1000\n\n');
-      if(live.frame)res.write(live.frame);
+      // A new viewer cannot tell how old a cached expression is. Wait
+      // for the next live frame if the producer has already stalled.
+      if(live.frame&&Date.now()-live.frameAt<=160)res.write(live.frame);
       if(live.refresh)res.write(live.refresh);
       live.clients.add(res);
       res.on('close',()=>live?.clients.delete(res));

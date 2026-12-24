@@ -70,6 +70,7 @@ export function setupVtsFace($,host,changed){
   const panel=$('vtsPanel'),toggle=$('vtsToggle'),status=$('vtsStatus');
   const headTransfer=new HeadTransfer();
   const contacts=new Map();
+  let stopping=false;
   let pose=null,lastFace=-Infinity,state='off',lastMessage='';
   function stale(){
     pose=null;
@@ -85,13 +86,14 @@ export function setupVtsFace($,host,changed){
     WebSocket:host.WebSocket,
     now:()=>host.performance.now(),
     onStatus(next,message){
+      const interrupted=next==='off'&&!stopping&&(state==='live'||state==='looking');
       state=next;
       // A socket failure can arrive while the camera is looking in the
       // opposite direction. Keep only the head state until the handoff ends.
       if(next==='off'){pose=null;contacts.clear();}
       status.textContent=lastMessage=message;
       toggle.textContent=client.active?'VTube Studio 연결 해제':'VTube Studio 연결';
-      changed();
+      changed(interrupted);
     },
     onFrame(data){
       if(!data){pose=null;contacts.clear();return;}
@@ -111,7 +113,8 @@ export function setupVtsFace($,host,changed){
     headTransfer.axes.clear();
     lastFace=-Infinity;
     contacts.clear();
-    client.stop();
+    stopping=true;
+    try{client.stop();}finally{stopping=false;}
   }
   toggle.onclick=()=>{
     if(client.active)stop();

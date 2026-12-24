@@ -57,6 +57,14 @@ export class HandTracker {
     // when one of the two just came back from an occlusion.
     const mismatch=1-Math.max(...rows.map(row=>row.fit));
     const guide=.075+2.9*mismatch;
+    // Two wrists can occupy the same point under the chin. At that instant
+    // labels may reverse while the two palm normals are still distinct.
+    // Use this cue only while both hands remain broadside and close, never
+    // while either wrist turns edge-on or is returning from an occlusion.
+    const opposed=(a,b)=>Math.abs(a.facing)>.35&&Math.abs(b.facing)>.35&&
+      a.facing*b.facing<0&&(a.orientation??1)>.5&&(b.orientation??1)>.5;
+    const touching=b&&tracks.every(t=>t&&now-t.time<160)&&
+      Math.hypot(a.x-b.x,a.y-b.y)<.21&&opposed(a,b)&&opposed(...tracks);
     const [first,second]=rows.map(({hand,hints,distance})=>{
       const cost=tracks.map((t,i)=>{
         const side=i?1:-1;
@@ -90,7 +98,10 @@ export class HandTracker {
         const weight=Math.max(Math.min(.29,.025+distance[i]),Math.min(.68,t.uncertainty*1.4),
           stale?.65:0,(.63+.62*disparity)*gap);
         const motion=Math.min(2.2,distance[i],stopped)*(1-.56*gap);
-        return motion+(stale?.11:0)+weight*label+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
+        const identity=touching
+          ? .32*weight*label+(t.facing*hand.facing<0 ? .35:0)
+          : weight*label;
+        return motion+identity+(stale?.11:0)+.08*(1-Math.cos(t.angle-hand.angle))-guide*hints[i];
       });
       return {hand,hints,delta:cost[0]-cost[1]};
     });
@@ -119,7 +130,8 @@ export class HandTracker {
       // A fast reversal makes a linear forecast less trustworthy, even if
       // it happens to land exactly on the other hand.
       const uncertainty=dt>0&&dt<200 ? Math.hypot(vx-t.vx,vy-t.vy)*dt : 0;
-      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,size:h.size,vx,vy,time:now,conflicts,uncertainty};
+      this.tracks[i]={x:h.x,y:h.y,angle:h.angle,size:h.size,facing:h.facing,
+        orientation:h.orientation,vx,vy,time:now,conflicts,uncertainty};
       return h;
     });
   }

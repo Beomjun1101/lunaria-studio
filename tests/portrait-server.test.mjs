@@ -60,8 +60,26 @@ async function fixture({preview=false}={}){
   const child=windows[0],viewer=child.stdin.read().toString().trim();
   assert.match(viewer,/^http:\/\/127\.0\.0\.1:8765\/output\/[a-f0-9]{64}\/$/);
   assert.notEqual(viewer,url);
-  return {service,windows,child,viewer,url,get,post,send,desktop,expire(){now+=13000;tick();}};
+  return {service,windows,child,viewer,url,get,post,send,desktop,
+    advance(ms){now+=ms;tick();},expire(){now+=13000;tick();}};
 }
+
+test('Returning receivers wait for a fresh expression or PNG after a source stall',async t=>{
+  t.mock.timers.enable({apis:['Date']});
+  const {viewer,url,get,post,send,advance}=await fixture();
+  await post('frame',{...pose,goal:{closedL:1}});
+  assert.match((await get(url+'frames')).data,/closedL/);
+  await send();
+  advance(3000);t.mock.timers.tick(3000);
+  const obs=await get(url+'frames'),desktop=await get(viewer+'frame');
+  assert.doesNotMatch(obs.data,/closedL/);
+  assert.equal(desktop.status,undefined);
+  await post('frame',{...pose,goal:{closedL:0}});
+  await send();
+  assert.match(obs.data,/"closedL":0/);
+  assert.equal(desktop.status,200);
+  await post('stop');
+});
 
 test('A signed-in studio can mirror its own exact transparent image and geometry independently of OBS',async()=>{
   const {windows,child,viewer,url,get,post,send,desktop}=await fixture();

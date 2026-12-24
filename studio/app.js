@@ -1,3 +1,4 @@
+import {liveCheck} from './live-check.js';
 import {avatarWindow} from './avatar-window.js';
 import {prepareAvatar} from './refresh.js';
 import {BlinkGate,HeadContinuity} from './physics.js';
@@ -17,6 +18,7 @@ import {expressionKeys,shortcutEditor} from './shortcuts.js';
 import {Greeting} from './greeting.js';
 
 const $ = id=>document.getElementById(id);
+const diagnostics=liveCheck($);
 const stage = $('stage');
 let avatar = $('avatar');
 let motion={Rig,ExpressionMixer,BlinkGate,HeadContinuity},project=projection;
@@ -65,8 +67,9 @@ function writeSetting(key,value){
   catch{toast('저장 공간에 접근할 수 없어 이 탭에서만 적용해요.');}
 }
 let time = 0, paused = false, selected = 'happy';
+let lostInput=false;
 let tracking = 'off', toastTimer, drag, uiTimer;
-let model;
+let model,mirrorQuality=1,slowWindows=0,fastWindows=0;
 // Check browser support without opening a camera, microphone or audio context.
 // A missing API should leave the other tools and the offline demo usable.
 const policy=document.permissionsPolicy??document.featurePolicy;
@@ -95,7 +98,7 @@ const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
   if(!popout.active)model?.releaseMirror?.();
   syncClock();
-},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project}));
+},window,output,()=>({width:stage.clientWidth,height:stage.clientHeight,settings,project,quality:mirrorQuality}));
 $('wideArms').onchange=()=>{settings.wideArms=$('wideArms').checked;saveMotion();};
 $('wideArms').onchange();
 for(const b of $('tabs').children) b.onclick=()=>{
@@ -135,6 +138,7 @@ function modeButton() {
   else if (tracking === 'reconnecting') setButton('mode','stop','웹캠 복구 중');
   else if (tracking === 'looking') setButton('mode','stop','얼굴 찾는 중');
   else if (tracking !== 'off') setButton('mode','stop','웹캠 연결 중');
+  else if(lostInput)setButton('mode','play','추적 중단 · 데모 재생');
   else setButton('mode',paused?'play':'pause',paused?'데모 재생':'데모 재생 중');
   $('mode').title = tracking === 'off' ? '데모 재생 또는 일시 정지' : '웹캠 연결 해제';
 }
@@ -144,7 +148,14 @@ const alignment=createAlignment($,()=>setAttention(false));
 setAttention(false);
 const camera = createCamera($('input'),(state,message)=>{
   const connected = state !== 'off';
+  // A failed input must never silently start a scripted performance.
+  if(!connected&&message&&!vts.connected)lostInput=true;
+  if(state==='live'||state==='arms')lostInput=false;
   tracking = state;
+  if(!connected||state==='reconnecting'){
+    lastFitState='';
+    $('faceLibrary').hidden=$('performance').hidden=true;
+  }
   if(!connected){
     check=null;
     blinks.reset();continuity=new motion.HeadContinuity();
@@ -177,8 +188,9 @@ const camera = createCamera($('input'),(state,message)=>{
   modeButton();
 });
 
-const vts=setupVtsFace($,window,()=>{
-  if(vts.connected)paused=false;
+const vts=setupVtsFace($,window,interrupted=>{
+  if(vts.connected){paused=false;lostInput=false;}
+  else if(interrupted&&!camera.active)lostInput=true;
   blinks.reset();
   modeButton();
 });
@@ -194,10 +206,38 @@ const prompts={
   done:['표정 보정 완료','고개를 돌리고 눈을 감아 보세요. 왼눈과 오른눈 상태를 따로 확인할 수 있어요.']
 };
 const guideSteps=Object.keys(prompts);
+const calibrationKey=()=>'lunaria.fit.'+mount;
+let lastFitState='';
+function updateFaceLibrary(loaded,step){
+  const state=[current,mount,loaded,step].join('/');
+  if(lastFitState===state)return;
+  lastFitState=state;
+  const saved=readJSON(calibrationKey());
+  const ready=!!camera.captureCalibration?.()&&(!step||step==='done');
+  $('faceLibrary').hidden=!loaded||(!ready&&!saved);
+  $('saveFace').hidden=!ready;
+  $('loadFace').hidden=!saved;
+  $('faceNote').textContent=avatarFor(current).name+' · '+(mount==='lap'?'무릎 위':'정면')+
+    ' · 이 기기에 보정 강도만 저장합니다. 불러올 때 정면을 다시 확인해요.';
+}
+$('saveFace').onclick=()=>{
+  const data=camera.captureCalibration?.();
+  if(!data)return;
+  try{
+    window.localStorage.setItem(slot(calibrationKey()),JSON.stringify(data));
+    lastFitState='';showGuide();
+    $('faceNote').textContent='현재 아바타와 카메라 위치에 맞춰 보정값을 저장했어요.';
+  }catch{toast('저장 공간을 확인해 주세요.');}
+};
+$('loadFace').onclick=()=>{
+  if(!camera.restoreCalibration?.(readJSON(calibrationKey())))return toast('보정값을 불러올 수 없어요. 표정을 다시 맞춰 주세요.');
+  check=null;blinks.reset();continuity=new motion.HeadContinuity();showGuide();
+};
 function showGuide(now=null){
   if(!camera.active)return;
   const loaded=['looking','live','arms'].includes(tracking);
   const guide=loaded&&camera.guide;
+  updateFaceLibrary(loaded,guide?.step);
   $('faceGuide').hidden=!guide;
   $('status').hidden=!!guide;
   $('calibrate').hidden=!!guide || tracking!=='live';
@@ -212,10 +252,10 @@ function showGuide(now=null){
     $('turnDot').hidden=tracking!=='live'||!Number.isFinite(position);
     if(Number.isFinite(position))$('turnDot').style.setProperty('--at',(position*100).toFixed(1)+'%');
   }
-  const [title,help]=prompts[step];
+  const [title,help]=guide.restoring?['정면을 보고 잠시 멈춰 주세요','현재 정면을 확인한 뒤 저장한 보정값을 적용해요.']:prompts[step];
   const done=step==='done';
   const set=(id,text)=>{if($(id).textContent!==text)$(id).textContent=text;};
-  const count=guideSteps.length-1;
+  const count=guide.restoring?1:guideSteps.length-1;
   const note=step==='right'?'왼쪽 완료 ✓':step==='eyes'?'양쪽 완료 ✓':turning?'초록 칸이 목표예요':'0.5초 유지';
   set('guideCount',done?count+' / '+count:(guideSteps.indexOf(step)+1)+' / '+count+' · '+note);
   set('skipGuide',done?'확인':step==='eyes'?'눈 보정만 건너뛰기':'건너뛰기');
@@ -232,6 +272,7 @@ let mount='front';
 function selectMount(value){
   if(mount===value)return;
   mount=value;
+  diagnostics.clear();
   $('frontMount').setAttribute('aria-pressed',String(value==='front'));
   $('lapMount').setAttribute('aria-pressed',String(value==='lap'));
   $('mountHint').hidden=value!=='lap';
@@ -243,6 +284,7 @@ $('frontMount').onclick=()=>selectMount('front');
 $('lapMount').onclick=()=>selectMount('lap');
 
 $('webcam').onclick = () => {
+  lastFitState='';
   if (camera.active) {
     if ($('paired').checked) voice?.stop();
     return camera.stop();
@@ -257,7 +299,8 @@ $('calibrate').onclick = ()=>{
 $('mode').onclick = ()=>{
   if(vts.active)return vts.stop();
   if (camera.active) return $('webcam').click();
-  paused = !paused;
+  if(lostInput){lostInput=false;paused=false;}
+  else paused = !paused;
   modeButton();
 };
 function shutdown() {
@@ -279,9 +322,37 @@ $('logout').onclick=async()=>{
     location.replace('/');
   } catch {toast('로그아웃에 실패했어요. 연결을 확인하고 다시 시도하세요.');}
 };
+function studioBusy(){
+  return camera.active||vts.active||voice?.active||output.active||output.locksAvatar||
+    popout.active||popout.opening||recording||finalizing.size||pendingShots||$('avatarPicker').disabled;
+}
+function updateNotice(){
+  if($('edition').hidden)return;
+  const busy=!!studioBusy();
+  const hint=busy?'웹캠과 방송은 계속 사용할 수 있어요. 추적·마이크·방송·녹화를 종료하면 전체 업데이트가 가능합니다.':
+    '아바타와 함께 추적·음성·방송 기능을 업데이트하고 스튜디오를 다시 엽니다.';
+  if($('editionHint').textContent!==hint)$('editionHint').textContent=hint;
+  $('reloadStudio').disabled=busy;
+}
+function checkEdition(response){
+  const version=response.headers?.get('X-Studio-Version');
+  if(!version||!$('edition').dataset.build)return;
+  $('edition').hidden=version===$('edition').dataset.build;
+  updateNotice();
+}
+$('reloadStudio').onclick=async()=>{
+  if(studioBusy())return updateNotice();
+  try{
+    const response=await fetch('/session',{cache:'no-store',redirect:'error'});
+    if(!response.ok)throw Error();
+    checkEdition(response);
+    if(!studioBusy()&&!$('edition').hidden)location.reload();
+  }catch{toast('연결을 확인한 뒤 다시 업데이트해 주세요.');}
+};
 async function verifySession() {
   try {
     const response=await fetch('/session',{cache:'no-store',redirect:'manual'});
+    if(response.ok)checkEdition(response);
     if (response.status===401 || response.type==='opaqueredirect') {shutdown();location.replace('/');}
   } catch { /* A temporary network interruption must not discard the recording. */ }
 }
@@ -419,7 +490,10 @@ for(const key of ['wardrobe','accessory','eco','eyeCorrection'])$(key).onchange=
 function restoreProfile(id){
   const profile=avatarFor(id);
   const dog=profile.id==='maltese';
+  if(profile.id!==current)diagnostics.clear();
   current=profile.id;
+  camera.setCalibrationAvatar?.(current);
+  lastFitState='';
   vts.select(current);
   settings.avatar=profile.index;
   alignment.setProfile?.(current);
@@ -523,6 +597,8 @@ function captureCanvas(){
   c.width=avatar.width;c.height=avatar.height;
   return c;
 }
+let pendingShots=0;
+const finalizing=new Set();
 $('capture').onclick = ()=>{
   if (!model||!rig.settings) return;
   resize(true);
@@ -530,14 +606,16 @@ $('capture').onclick = ()=>{
   model.render(rig,view);
   paintShot(shot);
   // The next preview frame restores its adaptive resolution.
-  shot.toBlob(blob=>{
+  pendingShots++;
+  try{shot.toBlob(blob=>{
+    pendingShots--;
     if (!blob) return toast('이미지를 저장할 수 없어요.');
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
     link.download = 'Lunaria-'+Date.now()+'.png';
     link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),3000);
-  });
+  });}catch{pendingShots--;toast('이미지를 저장할 수 없어요.');}
 };
 
 let recording;
@@ -547,7 +625,12 @@ function stopRecording(){
   recording=null;
   syncClock();
   clearTimeout(r.timer);
-  if(r.recorder.state!=='inactive') r.recorder.stop();
+  // The last dataavailable event is asynchronous. Keep a pending
+  // download protected even if the next recording has already started.
+  if(r.recorder.state!=='inactive'){
+    finalizing.add(r.recorder);
+    try{r.recorder.stop();}catch{finalizing.delete(r.recorder);toast('녹화를 저장하지 못했어요.');}
+  }
   r.stream.getTracks().forEach(t=>t.stop());
   $('record').classList.remove('live');
   $('record').textContent='● 녹화';
@@ -570,6 +653,7 @@ $('record').onclick=()=>{
     const chunks=[];
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
+      finalizing.delete(recorder);
       if(recording?.recorder===recorder)stopRecording();
       if(!chunks.length)return toast('녹화된 장면이 없어요.');
       const link=document.createElement('a');
@@ -578,7 +662,11 @@ $('record').onclick=()=>{
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     };
-    recorder.onerror=()=>{stopRecording();toast('녹화가 중단됐어요.');};
+    recorder.onerror=()=>{
+      if(recording?.recorder===recorder)stopRecording();
+      finalizing.delete(recorder);
+      toast('녹화가 중단됐어요.');
+    };
     recorder.start(1000);
     stream.getVideoTracks()[0].requestFrame?.();
     recording={recorder,stream,canvas,timer:setTimeout(stopRecording,300000)};
@@ -597,9 +685,21 @@ const syllables=[];
 function speechAt(now,sample){
   const delay=(settings.lipDelay||0)*1000;
   if(!sample||!delay){syllables.length=0;return sample;}
+  const previous=syllables.at(-1);
+  // A suspended tab has no continuous speech history. Don't play its
+  // last pre-suspension syllable over a fresh, potentially silent input.
+  if(previous&&(now<=previous.at||now-previous.at>300))syllables.length=0;
   syllables.push({at:now,sample});
-  while(syllables.length>1&&(syllables[1].at<=now-delay||syllables.length>14))syllables.shift();
-  return syllables[0].at<=now-delay?syllables[0].sample:{jaw:0,round:0,speaking:false};
+  const at=now-delay;
+  while(syllables.length>1&&(syllables[1].at<=at||syllables.length>14))syllables.shift();
+  const [left,right]=syllables;
+  if(left.at>at)return {jaw:0,round:0,speaking:false};
+  if(!right||left.at===at)return left.sample;
+  // The slider moves by 10 ms, shorter than a single 32 Hz frame.
+  const t=(at-left.at)/(right.at-left.at);
+  const a=left.sample,b=right.sample;
+  return {jaw:a.jaw+(b.jaw-a.jaw)*t,round:a.round+(b.round-a.round)*t,
+    speaking:(t<.5?a:b).speaking};
 }
 function animate(now) {
   requestAnimationFrame(animate);
@@ -648,8 +748,37 @@ function showTracking(pose,now){
     tracking==='live'?'잠시 자세 유지 중':'얼굴 찾는 중';
   if($('trackingRate').textContent!==rate+held)$('trackingRate').textContent=rate+held;
 }
+let frameCount=0,statsSince;
+function showPerformance(now){
+  if(statsSince==null||now-statsSince>3000){
+    statsSince=now;frameCount=0;slowWindows=fastWindows=0;return;
+  }
+  frameCount++;
+  const elapsed=now-statsSince;
+  if(elapsed<1000)return;
+  const rate=Math.round(frameCount*1000/elapsed);
+  // Keep physical size and the underlying camera resolution independent
+  // of encoding quality. Slow encoders get fewer pixels, never stale poses.
+  if(popout.active){
+    slowWindows=rate<26?slowWindows+1:0;
+    fastWindows=rate>=31?fastWindows+1:0;
+    if(slowWindows>=2){mirrorQuality=Math.max(.65,mirrorQuality-.175);slowWindows=0;}
+    if(fastWindows>=9){mirrorQuality=Math.min(1,mirrorQuality+.175);fastWindows=0;}
+  }else{slowWindows=fastWindows=0;mirrorQuality=1;}
+  $('renderRate').textContent=rate+' FPS';
+  const stats=$('performance'), lag=camera.processingMs;
+  stats.hidden=!camera.active;
+  if(camera.active){
+    const reduced=model.budget?.scale<.98||camera.reduced||mirrorQuality<1;
+    stats.textContent='얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · 처리 '+
+      (Number.isFinite(lag)?Math.round(lag)+' ms':'대기 중')+(reduced?' · 부하 자동 조절 중':'');
+  }
+  frameCount=0;statsSince=now;
+  updateNotice();
+}
 function renderFrame(now) {
   if(!frameClock.due(now)) return;
+  showPerformance(now);
   if(backgroundClock&&!output.active&&!recording&&!popout.active)syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
@@ -658,7 +787,7 @@ function renderFrame(now) {
   // neither refresh old shoulders nor resume from an unrelated head pose.
   const blending=vts.connected||vts.handingOff;
   const webcam=camera.active&&blending?continuity.sample(local,now-camera.lastFace,now):local;
-  const fallback=camera.active?webcam:vts.handingOff?demo(time):null;
+  const fallback=camera.active?webcam:vts.handingOff?rest:null;
   const {live,external}=vts.sample(now,fallback,camera.lastFace);
   const trackingFace=!!external||tracking==='live';
   const trackingInput=camera.active||blending;
@@ -667,6 +796,7 @@ function renderFrame(now) {
   const nodes=camera.nodes(now);
   updateJoints(nodes,camera.active);
   const speech=speechAt(now,voice?.speech(dt));
+  diagnostics.sample(now,lastFace,nodes,speech,trackingInput);
   const indicator=$('speechStatus');
   indicator.hidden=!speech;
   if(speech&&indicator.dataset.active!==String(speech.speaking)){
@@ -678,7 +808,7 @@ function renderFrame(now) {
   if(external)$('trackingCheck').hidden=true;
   else showTracking(vts.connected?local:corrected,now);
   const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
-  const base=trackingInput?{...(stable||rest)}:demo(time);
+  const base=trackingInput?{...(stable||rest)}:lostInput?{...rest}:demo(time);
   if(paused)Object.assign(base,rest);
   const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');
   const expression = settings.emotion/80;
@@ -779,6 +909,7 @@ try {
     try{
       const session=await fetch('/session',{cache:'no-store',redirect:'error'});
       if(!session.ok)throw Error('Session unavailable');
+      checkEdition(session);
       const version=session.headers.get('X-Avatar-Version')||crypto.randomUUID().replaceAll('-','');
       if(version===release)return toast('이미 최신 아바타예요.');
       refresh.textContent='적용 중';
@@ -796,7 +927,7 @@ try {
       previous.dispose();
       for(const b of poses)model.thumbnail(b.firstElementChild,b.dataset.pose);
       await output.refresh?.(release);
-      toast('최신 아바타를 적용했어요.');
+      toast($('edition').hidden?'최신 아바타를 적용했어요.':'아바타 적용 완료 · 추적과 음성은 전체 업데이트 후 바뀝니다.');
     }catch{
       if(next&&next.model!==model)next.model.dispose();
       toast(next&&next.model===model?'아바타를 적용했어요. 별도 방송 출력을 확인해 주세요.':

@@ -400,3 +400,11 @@ body:not(.only) #stage[data-scene=custom] #backgroundLayer{display:block}
 #backgroundStatus{color:#9fe2cf}
 #backgroundStatus.error{color:#ffb7bd}
 #backgroundStatus:empty{display:none}
+#edition{background:#27263d;padding:14px;border:1px solid #71669b;border-radius:12px;margin-bottom:12px}
+#edition strong{font-size:1rem}
+#edition .hint,#performance{color:#d4cdeb;line-height:1.55;font-size:.875rem}
+#edition button{width:100%;min-height:36px}
+#renderRate{font-variant-numeric:tabular-nums;white-space:nowrap}
+#liveCheck{margin-top:12px;color:#d5c9ff;font-size:.9rem}
+#liveCheck summary{cursor:pointer;font-weight:600}
+#liveSummary{white-space:pre-line;line-height:1.65;font-size:.875rem;font-variant-numeric:tabular-nums;color:#f8f7ff}

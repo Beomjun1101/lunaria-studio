@@ -371,10 +371,10 @@ class Strand {
 // Blend neighbouring guides on one surface so no gaps open at the roots.
 const bob={width:560,height:598,cx:280,cy:506,guides:[
   // atlas u, start v, tip v, reach, drag, bend
-  [.05,.21,.80,20,7.1,43],[.15,.19,.97,23,6.6,34],
+  [.05,.21,.80,19,7.6,45],[.115,.19,.98,25,6.5,32],[.18,.23,.90,16,8,41],
   [.27,.12,.56,11,9.7,60],[.39,.12,.55,12,7.8,52],
   [.49,.09,.58,14,8.5,46],[.60,.12,.56,11,9.5,57],
-  [.74,.15,.54,13,8.3,55],[.85,.20,.98,21,7.6,39],[.95,.19,.79,19,6.8,42]
+  [.74,.15,.54,13,8.3,55],[.82,.23,.90,17,7.4,46],[.89,.20,.98,23,6.9,36],[.95,.19,.79,18,8.1,42]
 ]};
 const swept={width:1378*.526,height:1142*.526,cx:702*.526,cy:925*.526,guides:[
   [.16,.28,.64,10,8,48],[.33,.20,.61,8,9,57],[.49,.23,.66,10,8.3,47],
@@ -694,7 +694,8 @@ export class Rig {
     this.shoulderShift=lerp(this.shoulderShift,clamp(goal.shoulderShift||0,-.55,.55)*95,response);
     this.shoulderLift=lerp(this.shoulderLift,clamp(goal.shoulderLift||0,-.4,.4)*90,response);
     this.neckRoll=this.chestLean*.33+this.shoulderTilt;
-    this.shoulderBreath=1.9*Math.sin(time*1.92)*settings.breath/60;
+    this.shoulderBreath=this.profile===avatars.maltese?
+      -1.85*Math.sin(time*1.69-.37)*settings.breath/60:1.9*Math.sin(time*1.92)*settings.breath/60;
     const damping = .53 + settings.damping * .012;
     // The camera measures from the midpoint of the eyes. For a face
     // touch follow that same projected landmark through head turns. Blend
@@ -759,8 +760,13 @@ export class Rig {
         roots.extension?.79:0);
       if(roots.extension){
         this.earSwing??=[0,0];
-        const target=.36*Math.tanh(this.pin[i].angle()/.46);
-        this.earSwing[i]=lerp(this.earSwing[i],target,1-Math.exp(-dt*15));
+        const side=i?1:-1;
+        // A soft tip trails the base on a reversal. Slightly different
+        // drag at each ear avoids moving the pair as a single bar.
+        const target=.34*Math.tanh(this.pin[i].angle()/.46)-.047*this.roll;
+        this.earSwing[i]=lerp(this.earSwing[i],target,1-Math.exp(-dt*(14+side)));
+        this.earTips??=[0,0];
+        this.earTips[i]=lerp(this.earTips[i],this.earSwing[i],1-Math.exp(-dt*(10-side)));
       }
       this.pearls[i].solve(this.torso(...(i?arms.right:arms.left)), dt, damping, 0, 0);
     }
@@ -775,16 +781,24 @@ export class Rig {
     const x=(u-702)*.526,y=(v-925)*.526;
     const mid=Math.max(0,1-(x/215)**2)**2;
     const lower=ease((y+135)/218);
-    const height=36*(1-lower)+34*ease((-y-131)/355);
+    // Round the underside without lifting the outer bob away from the neck.
+    const under=ease((y-8)/81)*ease((140-Math.abs(x))/100);
+    const height=38*(1-lower)+36*ease((-y-131)/355)
+      +under*(6*ease(Math.abs(x)/62)-1.35);
     const fullness=x*ease((268-Math.abs(x))/113)*(.026+.064*ease((y+123)/165));
     // Preserve space beneath the far lash. The side locks and cheek
     // receive the same amount, tapering away before the ear.
     const far=x*Math.sign(this.yaw);
-    const temple=8*ease((far-104)/84)*ease((276-far)/84)*ease((160-Math.abs(y+126))/105);
+    const temple=17*ease((far-104)/84)*ease((316-far)/128)*ease((160-Math.abs(y+126))/105);
     const chin=26*ease((y+94)/184);
-    const tip=8*Math.exp(-(x*x+(y+52)**2)/1950);
+    const tip=6*Math.exp(-(.60*x*x+(y+52)**2)/2450);
     const crown=13*ease((-y-170)/210);
-    const turn=this.yaw*(mid*(chin+tip+crown)+temple);
+    // Move the bridge ahead of the cheeks, wrapping the far socket
+    // inwards. Both Core and software rendering share this projection.
+    const bridge=4.5*Math.exp(-(.45*x*x+(y+52)**2)/6800);
+    const cheek=12*ease((275-Math.abs(x))/200)*ease((250-Math.abs(y+106))/170);
+    const turn=this.yaw*(mid*(chin+tip+crown)+temple+bridge+cheek)
+      -x*.028*this.yaw**2*ease((280-Math.abs(x))/94);
     return {x:fullness+turn,y:height};
   }
 
@@ -851,6 +865,10 @@ export class Rig {
     const fold=cloth*(this.settings.dress/70)*this.profile.torso;
     point.x-=fold*(x-552)*.038*this.chestYaw**2;
     point.y+=fold*(this.breath*.48+this.chestYaw*7*Math.sin((x-552)/78));
+    if(this.profile===avatars.maltese){
+      // The cable-knit below the folded edge settles after the shoulders.
+      point.y+=fold*ease((y-905)/140)*(this.shoulderBreath*.95+this.shoulderLift*.13);
+    }
     const factor = ease((y-670)/213)*ease((1152-y)/153)*ease((285-Math.abs(x-552))/85);
     if (factor > 0) {
       const mix = ease((x-436)/232);

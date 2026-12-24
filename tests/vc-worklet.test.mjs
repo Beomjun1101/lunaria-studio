@@ -27,10 +27,20 @@ function worklet(sampleRate,chunkSec=.08){
     assert.ok(node.process([mic?[mic]:[]],[[output]]));
     return output;
   }
-  return {packets,process,receive:data=>node.port.onmessage({data})};
+  return {packets,process,receive:data=>node.port.onmessage({data}),get depth(){return node.depth;}};
 }
 
 for(const rate of [44100,48000]){
+  test(rate+' Hz preserves a negotiated two-second reply delivered 100 ms early',()=>{
+    const long=worklet(rate,2),reply=new Float32Array(rate*2);
+    long.receive(reply);
+    long.process(rate*1.9+Math.round(rate*.024));
+    assert.equal(long.depth,rate/10);
+    long.receive(reply);
+    assert.equal(long.depth,2*rate+rate/10);
+    long.process(long.depth);
+    assert.equal(long.depth,0);
+  });
   const packet=rate/100,chunk=packet*8,lead=packet*2;
   test(rate+' Hz captures exact 10 ms transfers without letting the microphone reach playback',()=>{
     const {process,packets}=worklet(rate);

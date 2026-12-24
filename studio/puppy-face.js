@@ -43,24 +43,24 @@ export function puppyEye(c,parts,p,i,only=''){
     // The visible brow sits in the gap between the fringe and the lash.
     // Use the same ivory, highlight and shaded edge as the painted bob.
     // It follows a cheek raise, never the closing of an ordinary blink.
-    c.translate(-4-2*accent,-69-14*brow+12*accent);
+    c.translate(-7-2*accent,-65-12*brow+16*accent);
     c.rotate(-.17*Math.tanh(5*brow)*p.frown-.08*brow+.042*smile);
-    const tail=-45-2*accent,arch=-15-2*accent;
+    const tail=-47-2*accent,arch=-17.6-.9*accent;
     const hair=c.createLinearGradient(0,-10,0,6);
     hair.addColorStop(0,'#fbf8f7');
     hair.addColorStop(.44,'#f4efeb');
-    hair.addColorStop(.82,'#f4eeea');
+    hair.addColorStop(.82,'#eddfda');
     hair.addColorStop(1,'#e6d3d0');
     c.fillStyle=hair;
     c.beginPath();
     c.moveTo(tail,6);
-    c.bezierCurveTo(-24,arch-2,8,arch,36,-4);
-    c.quadraticCurveTo(43,0,36,5);
-    c.bezierCurveTo(11,2-accent,-16,-4-accent,tail,6);
+    c.bezierCurveTo(-29,arch,6,arch-1,34,-5);
+    c.quadraticCurveTo(40,1,33,4);
+    c.bezierCurveTo(8,1-accent,-16,-5-accent,tail,6);
     c.closePath();
     c.lineJoin='round';
     c.lineWidth=3.2;
-    c.strokeStyle='#aa8d8c';
+    c.strokeStyle='#b18f8a';
     c.stroke();
     c.fill();
     c.restore();
@@ -75,8 +75,8 @@ export function puppyEye(c,parts,p,i,only=''){
   // Raise the lower lid during a laugh. Ease the arch back down before
   // the eye reopens so the iris does not pop in above the closed lash.
   const relaxed=ease(shut);
-  const outer=lerp(7-10*smile,10-2*laugh,shut),inner=3+7*shut;
-  const fold=lerp(17-3*smile*shut,-16,laugh);
+  const outer=lerp(7-10*smile,10-3*laugh,shut),inner=3+8*shut;
+  const fold=lerp(17-3*smile*shut,-14,laugh);
   const top=fold-open*65, bottom=fold+open*(30-3*smile);
   // Both lids converge on exactly the same curve. Relax the corners
   // into a shallow, slightly asymmetric crescent as the cheeks rise.
@@ -111,8 +111,11 @@ export function puppyEye(c,parts,p,i,only=''){
       c.fillRect(-60,-80,120,150);
     }
     // Leave a little iris under the upper lid, even at a downward glance.
-    const x=1+p.gazeX*sign*10, y=p.gazeY*6.5;
-    const w=34.5-1.6*p.wide, h=39-1.6*p.wide;
+    // Keep an iris under the upper lid. Limit vertical travel during
+    // lateral glances and share the foreshortening of the socket.
+    const lateral=Math.tanh(p.gazeX*1.27);
+    const x=1+sign*9*lateral, y=5.4*Math.tanh(p.gazeY*1.24)*(1-.22*lateral*lateral);
+    const w=34-1.6*p.wide, h=38.2-1.6*p.wide;
     if(wants('iris')){
       c.save();
       oval(c,x,y,w,h,'#572c32');
@@ -121,7 +124,7 @@ export function puppyEye(c,parts,p,i,only=''){
       // under a translucent cherry layer and one shared moving reflection.
       const iris=img=>c.drawImage(img,x-w*1.01,y-h*1.01,w*2.02,h*2.02);
       iris(parts.chestnut);
-      c.globalAlpha=.555;
+      c.globalAlpha=.60;
       iris(parts.ruby);
       c.globalAlpha=1;
       const shade=c.createLinearGradient(0,top*.74,0,bottom*.78);
@@ -193,8 +196,8 @@ export function puppyEye(c,parts,p,i,only=''){
     for(const t of [.055,.153]){
       const x=cubic(t,-57,ax,bx,43);
       const y=cubic(t,edge,a,b,inner);
-      const reach=(15-26*t)*(1-.17*relaxed);
-      const rise=(9.6-17*t)*(1-.53*relaxed);
+      const reach=(14-24*t)*(1-.22*relaxed);
+      const rise=(8.3-16*t)*(1-.49*relaxed);
       c.beginPath();
       c.moveTo(x-4,y+3);
       c.quadraticCurveTo(x-.76*reach,y+1,x-reach,y-rise);
@@ -222,14 +225,14 @@ export function puppyMouth(c,parts,p){
   // sideways. Fade the extra height out before reaching the speech cap.
   const part=joy*ease(jaw/.32)*(1-ease((jaw-.38)/.37))*(1-round);
   const h=jaw*(26+42*jaw+9*round)+11*part;
-  const cornerLift=4*smile*(1-ease(jaw/.43));
+  const cornerLift=5.8*smile*(1-ease(jaw/.43));
   const arc=grin*(6+3*smile+cornerLift+2*jaw)*(1-.68*round)*(1-.38*part);
   c.save();
-  c.translate(250,429+jaw*7);
+  c.translate(250,429+jaw*7-3*joy);
   c.globalAlpha*=1-ease((p.tongue||0)/.84);
   // Keep one lip line from rest into speech. The old flat closed-mouth
   // sprite is used only for the soft colour underneath the lower lip.
-  const rim=-arc*(.66+.12*joy)-10*part;
+  const rim=-arc*(.70+.13*joy)-8*part;
   const span=w*(.54+round*.63+.14*part);
   if(grin>0&&jaw<.35){
     c.save();
@@ -246,7 +249,7 @@ export function puppyMouth(c,parts,p){
   shadow.addColorStop(.8,'#b74d5b');
   shadow.addColorStop(1,'#fd9e96');
   c.fillStyle=shadow;c.fill();
-  c.strokeStyle='#863e3e';c.lineWidth=2.5-.55*jaw;c.lineJoin='round';c.stroke();
+  c.strokeStyle='#8e4041';c.lineWidth=2.85-.85*jaw;c.lineJoin='round';c.stroke();
   // Clip while the lip path is current. The corner highlights below
   // each start a new path and used to hide the tongue of a small smile.
   if(jaw>.06){

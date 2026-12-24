@@ -19,7 +19,8 @@ export function lockWeight(u,v){
 
 // Coordinates are local to the face. Both eyelid halves follow the
 // same projection as the cheeks, even at maximum yaw.
-export function makeMaltese(parts){
+export function makeMaltese(parts,software=false){
+  const context={willReadFrequently:software};
   // The lace, bow and bell share an image. Anchor the ribbon at its
   // knot, keeping the rigid metal on its own pendulum.
   const lace=parts.lace;
@@ -27,7 +28,7 @@ export function makeMaltese(parts){
     const [x,y,w,h]=region;
     const part=document.createElement('canvas');
     part.width=w;part.height=h;
-    const c=part.getContext('2d');
+    const c=part.getContext('2d',context);
     c.translate(-x,-y);
     if(key==='bell'){
       c.beginPath();c.ellipse(160,131,18.8,18.6,0,0,2*Math.PI);
@@ -48,7 +49,7 @@ export function makeMaltese(parts){
   // Match those midtones before adding live blush, eyes or mouth.
   const lit=document.createElement('canvas');
   lit.width=430;lit.height=505;
-  const light=lit.getContext('2d');
+  const light=lit.getContext('2d',context);
   light.drawImage(parts.skin,0,0,430,505);
   light.globalCompositeOperation='source-atop';
   const bounce=light.createLinearGradient(0,0,0,505);
@@ -88,7 +89,7 @@ export function makeMaltese(parts){
   // mask so the shadow cannot leave the cheeks when the tips swing.
   const shadow=document.createElement('canvas');
   shadow.width=280;shadow.height=299;
-  const shade=shadow.getContext('2d');
+  const shade=shadow.getContext('2d',context);
   shade.filter='blur(2.6px)';
   shade.drawImage(parts.fringe,0,0,280,299);
   shade.filter='none';
@@ -102,7 +103,7 @@ export function makeMaltese(parts){
   const face=document.createElement('canvas');
   face.width=500;
   face.height=540;
-  const ctx=face.getContext('2d');
+  const ctx=face.getContext('2d',context);
   function paint(p,rig){
     ctx.clearRect(0,0,500,540);
     ctx.drawImage(parts.litSkin,35,20);
@@ -122,7 +123,7 @@ export function makeMaltese(parts){
       ctx.globalAlpha=1;
     }
     // Give the bridge and both cheekbones a continuous light falloff.
-    glow(ctx,251-16*yaw,346+nod*5,28,46,'172,68,52',.10+turn*.13);
+    glow(ctx,251-13*yaw,346+nod*5,21,37,'172,68,52',.075+turn*.09);
     glow(ctx,244+7*yaw,334-nod*4,17,39,'255,250,228',.36);
     for(const side of [-1,1]){
       glow(ctx,250+side*93-18*yaw,342-9*nod,58,29,'255,249,235',.24-.14*side*yaw);
@@ -204,7 +205,10 @@ export function drawMaltese(draw,rig,head,front,garment){
     // outside spread the transition across the lid and the temple.
     const radial=x<0?-dx:dx;
     const socket=radial>0?ease((95-radial)/59):ease((84+radial)/43);
-    const weight=socket*ease((110-Math.abs(dy))/63);
+    // At full pitch keep the bridge outside the rigid iris region.
+    // Fade earlier on the inner corner so the narrow nose cells cannot invert.
+    const fade=ease((-radial-28)/37);
+    const weight=socket*ease((110-18*fade-Math.abs(dy))/(63-8*fade));
     if(weight){
       const center=sockets[x<0?0:1];
       pt.x+=weight*(center.x+center.scale*(dx*rig.cos-dy*rig.sin)-pt.x);
@@ -254,9 +258,13 @@ export function drawMaltese(draw,rig,head,front,garment){
       // The far ear turns behind the temple. Keep its root attached and
       // reduce the projected width towards the outside edge.
       const far=ease(side*rig.yaw);
-      const extra=x-clamp(x,-340,340)-far*(x-side*earInset)*.19;
-      return {x:pt.x+extra*rig.cos+Math.sin(swing)*68*v*v+side*ear*v*12,
-        y:pt.y+extra*rig.sin-15*(1-Math.cos(swing))*v-ear*108*v*v};
+      const extra=x-clamp(x,-340,340)-far*(x-side*earInset)*.23;
+      const drag=((rig.earTips?.[i]??0)-(rig.earSwing?.[i]??0))*rig.settings.earrings/75;
+      const bend=swing+drag*ease((v-.28)/.67)*.78;
+      const drop=-15*(1-Math.cos(bend))*v-ear*108*v*v;
+      const across=extra+Math.sin(bend)*68*v*v+side*ear*v*12;
+      return {x:pt.x+across*rig.cos-drop*rig.sin,
+        y:pt.y+across*rig.sin+drop*rig.cos};
     });
   }
 }

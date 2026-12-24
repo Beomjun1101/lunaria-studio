@@ -1,3 +1,4 @@
+import {studioEdition} from './revision.mjs';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {spawn} from 'node:child_process';
@@ -12,6 +13,7 @@ process.on('exit',broadcast.end);
 for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>{broadcast.end();process.exit(0);});
 const assets=/^\/(?:index\.html|entry\.css|studio\/[a-z-]+\.(?:js|css|png)|runtime\/(?:wasm\/)?[a-z_]+\.(?:js|mjs|wasm|task))$/;
 async function load(path){
+  if(path==='/index.html')return (await studioEdition()).page;
   if(!assets.test(path))return null;
   return readFile(new URL('.'+path,import.meta.url)).catch(()=>null);
 }
@@ -45,6 +47,7 @@ const server=createServer({maxHeaderSize:16384,requestTimeout:12000,headersTimeo
       reply=await gate.handle(request,load);
       if(owner && (reply.status===303 || (new URL(request.url).pathname==='/logout'&&reply.status===204)))broadcast.logout(owner);
     }
+    if(req.url==='/session'&&reply.status===204)res.setHeader('X-Studio-Version',(await studioEdition()).version);
     res.writeHead(reply.status,Object.fromEntries(reply.headers));
     res.end(Buffer.from(await reply.arrayBuffer()));
   }catch{res.writeHead(400).end();}

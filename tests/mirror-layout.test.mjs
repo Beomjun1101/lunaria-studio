@@ -67,3 +67,14 @@ test('Tiny mirrored portraits retain native detail and normal portraits retain t
     near(frame(1).viewport.scale*1440,645,1);
   }
 });
+
+test('Adaptation under load reduces only the texture size, preserving the physical avatar',()=>{
+  const settings={placeX:.922,placeY:1.072,placeSize:1.118};
+  const frame=q=>mirrorFrame(1080,810,{availWidth:1920,availHeight:1080},settings,projection,q);
+  const a=frame(1),b=frame(.65);
+  assert.deepEqual(a.layout,b.layout);
+  assert.ok(b.width*b.height<a.width*a.height*.44);
+  const anchor=f=>[(f.viewport.x+552*f.viewport.scale)/f.width,
+    (f.viewport.y+1440*f.viewport.scale)/f.height,f.viewport.scale/f.height];
+  anchor(a).forEach((value,i)=>near(value,anchor(b)[i],1e-8));
+});

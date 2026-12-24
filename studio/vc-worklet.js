@@ -6,8 +6,10 @@ class ConvertedVoice extends AudioWorkletProcessor {
   constructor(options){
     super();
     const seconds=options?.processorOptions?.chunkSec;
+    // Match the two-second limit negotiated in vcclient.js. Clamping a
+    // valid long reply to one second dropped half a syllable on jitter.
     const chunk=Math.round(sampleRate*(Number.isFinite(seconds)&&seconds>0?
-      Math.max(.01,Math.min(1,seconds)):.08));
+      Math.max(.01,Math.min(2,seconds)):.08));
     this.packetSize=Math.round(sampleRate*.01);
     this.packet=new Float32Array(this.packetSize);
     this.used=0;

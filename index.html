@@ -33,9 +33,14 @@
   <aside aria-label="스튜디오 설정">
     <header>
       <span class="brand"><i data-icon="moon"></i>Lunaria</span>
-      <div class="row"><small class="fps">32 FPS</small><button id="logout">로그아웃</button><button id="reset" aria-label="설정 초기화" title="설정 초기화"><i data-icon="reset"></i></button></div>
+      <div class="row"><small class="fps" id="renderRate" title="목표 32 FPS">– FPS</small><button id="logout">로그아웃</button><button id="reset" aria-label="설정 초기화" title="설정 초기화"><i data-icon="reset"></i></button></div>
     </header>
     <div class="controls">
+      <section id="edition" data-build="" hidden>
+        <strong>새 스튜디오 버전이 있어요</strong>
+        <p class="hint" id="editionHint" role="status"></p>
+        <button class="sub" id="reloadStudio">스튜디오 업데이트</button>
+      </section>
       <section id="source">
         <div class="row"><button id="webcam" class="primary"><i data-icon="webcam"></i><span>웹캠 연결</span></button>
           <button id="microphone" aria-label="마이크 연결" title="마이크 연결" class="mic"><i data-icon="mic"></i></button></div>
@@ -44,7 +49,7 @@
           <button id="frontMount" aria-pressed="true">정면</button>
           <button id="lapMount" aria-pressed="false">무릎 위 노트북</button>
         </div>
-        <p class="hint" id="mountHint" hidden>화면을 살짝 뒤로 기울이고 편하게 바라보세요. 처음 잡힌 자세를 기준으로 맞춰요.</p>
+        <p class="hint" id="mountHint" hidden>화면을 살짝 뒤로 기울이고 편하게 바라보세요. 얼굴이 안정되면 자동으로 정면을 맞춰요.</p>
         <label class="option"><input type="checkbox" id="studioCloseup">미리보기만 확대</label>
         <span id="speechStatus" hidden></span>
         <label class="option eye-option"><input type="checkbox" id="eyeCorrection" checked>눈 보정 <span>시선 안정 · 연속 깜빡임 줄이기</span></label>
@@ -54,6 +59,7 @@
           <div class="row"><span id="leftCheck">왼쪽 대기</span><span id="rightCheck">오른쪽 대기</span><span id="blinkCheck">깜빡임 0회</span></div>
           <div id="trackingRate"></div>
         </div>
+        <p id="performance" class="hint" hidden></p>
         <p id="status" role="status">카메라 영상은 이 기기에서만 처리돼요.</p>
         <div id="faceGuide" hidden>
           <div class="row"><span id="guideCount"></span><button id="skipGuide">건너뛰기</button></div>
@@ -69,6 +75,17 @@
           <button id="calibrate" hidden><i data-icon="focus"></i>정면 맞추기</button>
           <button id="restartGuide" hidden>표정 다시 맞추기</button>
         </div>
+        <div id="faceLibrary" hidden>
+          <div class="row"><button id="saveFace" class="sub">보정 저장</button><button id="loadFace" class="sub">보정 불러오기</button></div>
+          <p class="hint" id="faceNote" role="status"></p>
+        </div>
+        <details id="liveCheck">
+          <summary>방송 전 점검</summary>
+          <p class="hint">좌우로 고개를 돌리고 눈을 깜빡인 뒤, 꽃받침과 머리 쓰다듬기를 해 보세요. 마이크를 켰다면 작게 말해 보세요.</p>
+          <p id="liveSummary"></p>
+          <p class="hint">스튜디오가 처리한 프레임 중 최근 0.25초 안에 얼굴이 잡힌 비율과 양손 42점이 모두 보인 횟수예요. 이 패널을 닫으면 기록을 지워요.</p>
+          <button id="restartCheck" class="sub">다시 측정</button>
+        </details>
         <details id="vtsPanel" hidden>
           <summary>VTube Studio 얼굴 추적</summary>
           <p class="hint">같은 컴퓨터의 VTube Studio에서 얼굴 추적과 플러그인 API(포트 8001)를 켜세요. 연결을 누른 뒤 Lunaria Studio를 승인하세요.</p>

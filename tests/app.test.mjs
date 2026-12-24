@@ -1,3 +1,4 @@
+import {liveCheck} from '../studio/live-check.js';
 import {setupVtsFace} from '../studio/vts-face.js';
 import {avatarFor} from '../studio/avatars.js';
 import {projection} from '../studio/render.js';
@@ -75,17 +76,23 @@ async function studio(missing=[],storage=new Map(),host={}){
     MediaRecorder:supports('recorder')?class {}:undefined};
   const nodes={privateCameraData:true};
   const context={
-    setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(){},setTimeout(){},clearTimeout(){},
+    liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
+    location:{reload(){state.reloaded=true;}},
+    fetch:async()=>({ok:true,headers:{get:()=>state.remoteBuild}}),
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,ExpressionMixer,demo,rest,clamp,
     setupPresets(){},
     setupBackgrounds(){return {reset(){},selection:()=>'sky',restore:async()=>''};},
-    setupVoice(){state.voice=true;return {stop(){},reset(){},speech(){return state.speech??null;}};},
+    setupVoice(){state.voice=true;return {get active(){return state.micActive;},stop(){},reset(){},speech(){return state.speech??null;}};},
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
     createCamera:(_,update)=>({
-      start(){state.cameraEvents.push('start');this.active=true;update('live');},
+      start(){state.cameraEvents.push('start');this.active=true;update('live');
+        state.loseCamera=()=>{this.active=false;update('off','복구 실패');};},
       stop(){state.cameraEvents.push('stop');this.active=false;update('off');},
       setMount(mount){state.mount=mount;},
+      setCalibrationAvatar(id){state.calibrationId=id;},
+      captureCalibration(){return state.fit;},
+      restoreCalibration(data){state.restored=data;return !!data;},
       beginGuide(){state.guide={step:'front',progress:0};},
       get guide(){return state.guide;},
       cancelGuide(){state.guide=null;},
@@ -706,4 +713,124 @@ test('VTube Studio only overrides face input on Maltese and releases stale or di
   assert.equal(ui.vtsPanel.hidden,true);
   assert.equal(state.packet.goal.yaw,-.32);
   assert.deepEqual(state.cameraEvents,['start']);
+  // With no webcam to take over, a socket drop must not trigger the demo.
+  ui.webcam.onclick();
+  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
+  ui.vtsToggle.onclick();socket.onopen();
+  socket.reply('Authentication',{authenticated:true});
+  socket.reply('FaceFound',{found:true});frame();next();
+  assert.equal(state.packet.goal.yaw,.5);
+  socket.onclose();
+  for(let i=0;i<32;i++){
+    next();
+    if(i>5)assert.equal(state.packet.goal.yaw,0);
+  }
+  assert.match(ui.mode.innerHTML,/추적 중단/);
+});
+
+test('Maltese stays at rest after a failed camera until deliberate demo or tracking restart',async()=>{
+  const {ui,state,tick,natural}=await studio([],new Map([['lunaria.avatar','maltese']]));
+  natural.onclick();
+  ui.webcam.onclick();
+  state.live={yaw:.56};
+  tick();
+  state.loseCamera();
+  for(let i=0;i<160;i++){
+    tick();
+    assert.equal(state.packet.goal.yaw,0);
+    assert.equal(state.packet.goal.closedL,0);
+  }
+  assert.match(ui.mode.innerHTML,/추적 중단/);
+  ui.mode.onclick();tick();
+  assert.notEqual(state.packet.goal.yaw,0);
+  ui.webcam.onclick();tick();
+  assert.equal(state.packet.goal.yaw,.56);
+  ui.webcam.onclick();tick();
+  assert.notEqual(state.packet.goal.yaw,0);
+});
+
+test('Lip-delay interpolation resolves 10 ms changes and drops pre-stall syllables',()=>{
+  const code=source.match(/function speechAt\([\s\S]*?\n\}/)[0];
+  const settings={},syllables=[];
+  const read=runInNewContext('('+code+')',{settings,syllables});
+  const voiced={speaking:true,jaw:.7,round:.45},silent={speaking:false,jaw:0,round:0};
+  for(const delay of [10,20,30]){
+    settings.lipDelay=delay/1000;
+    assert.equal(read(0,silent).jaw,0);
+    const value=read(interval,voiced);
+    assert.ok(Math.abs(value.jaw-.7*(1-delay/interval))<1e-6);
+    assert.ok(Math.abs(value.round-.45*(1-delay/interval))<1e-6);
+    assert.equal(read(2*interval,voiced).speaking,true);
+    assert.equal(read(3*interval,null),null);
+    assert.equal(syllables.length,0);
+  }
+  settings.lipDelay=.24;
+  for(let n=0;n<100;n++)read(n*interval,voiced);
+  assert.ok(syllables.length<=14);
+  assert.equal(read(100*interval,voiced).jaw,.7);
+  for(let i=0;i<10;i++){
+    const {jaw,round,speaking}=read(5200+i*interval,silent);
+    assert.ok(!jaw&&!round&&!speaking);
+  }
+  settings.lipDelay=0;
+  assert.equal(read(5600,voiced),voiced);
+  assert.equal(syllables.length,0);
+});
+
+test('Studio displays live timing, deferring the code update until capture has ended',async()=>{
+  const {state,ui,tick}=await studio();
+  const second=()=>{for(let i=0;i<33;i++)tick();};
+  ui.edition.dataset.build='one';state.remoteBuild='one';
+  await state.checkVersion();
+  assert.ok(ui.edition.hidden);
+  state.remoteBuild='two';
+  ui.webcam.onclick();await state.checkVersion();second();
+  assert.equal(ui.renderRate.textContent,'32 FPS');
+  assert.ok(!ui.edition.hidden&&ui.reloadStudio.disabled);
+  await ui.reloadStudio.onclick();
+  assert.ok(!state.reloaded);
+  ui.webcam.onclick();state.micActive=true;second();
+  assert.ok(ui.reloadStudio.disabled);
+  await ui.reloadStudio.onclick();
+  assert.ok(!state.reloaded);
+  state.micActive=false;second();
+  assert.equal(ui.reloadStudio.disabled,false);
+  await ui.reloadStudio.onclick();
+  assert.equal(state.reloaded,true);
+});
+test('Saving a Maltese fit never overwrites another avatar or mount',async()=>{
+  const store=new Map([['lunaria.avatar','maltese']]);
+  const {state,ui,tick}=await studio([],store);
+  ui.webcam.onclick();
+  state.fit={avatar:'maltese',mount:'front',jawGain:1.8};tick();
+  assert.equal(state.calibrationId,'maltese');
+  assert.ok(!ui.saveFace.hidden&&ui.loadFace.hidden);
+  ui.saveFace.onclick();
+  const saved=store.get('lunaria.fit.front.maltese');
+  assert.deepEqual(JSON.parse(saved),state.fit);
+  state.fit=null;ui.lapMount.onclick();tick();
+  assert.ok(ui.faceLibrary.hidden);
+  ui.frontMount.onclick();tick();ui.loadFace.onclick();
+  assert.equal(JSON.stringify(state.restored),saved);
+  ui.avatarPicker.value='lunaria';await ui.avatarPicker.onchange();tick();
+  assert.equal(state.calibrationId,'lunaria');
+  assert.ok(ui.faceLibrary.hidden);
+  assert.equal(state.cameraEvents.length,1);
+});
+
+test('The optional preflight check only counts fresh input and forgets it when closed',async()=>{
+  const {ui,tick,state}=await studio();
+  ui.liveCheck.open=true;ui.liveCheck.ontoggle();
+  for(let i=0;i<70;i++)tick();
+  assert.equal(state.mediaRequests,0);
+  assert.match(ui.liveSummary.textContent,/평균 32 FPS/);
+  assert.match(ui.liveSummary.textContent,/얼굴 추적 입력 없음/);
+  const {sample}=liveCheck(id=>ui[id]);
+  const hand=Array.from({length:21},()=>({x:.2,y:.4}));
+  sample(0,0,{hands:[hand,hand]},{speaking:true},true);
+  sample(500,0,{hands:[hand,[]]},null,true);
+  assert.match(ui.liveSummary.textContent,/얼굴 추적 50% · 양손 동시 인식 1프레임/);
+  assert.match(ui.liveSummary.textContent,/말소리 감지됨/);
+  ui.liveCheck.open=false;ui.liveCheck.ontoggle();
+  assert.doesNotMatch(ui.liveSummary.textContent,/50%|감지됨/);
 });

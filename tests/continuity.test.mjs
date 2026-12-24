@@ -69,10 +69,11 @@ test('Receiver bridges a dropped packet, takes the short wrist turn and drops st
   near(p.hands[0].angle,Math.PI,.001);
   near(p.hands[0].extended[0],.5,.003);
   assert.equal(p.hands[1],null);
-  assert.equal(s.sample(3200),null);
-  s.push(frame(0,.8),3210);
-  near(s.sample(3210).goal.x,.8);
-  for(let i=1;i<300;i++)s.push(frame(i*interval,.7),3210+i*interval);
+  assert.equal(s.sample(3200).goal.x,0);
+  assert.equal(s.sample(12465),null);
+  s.push(frame(0,.8),12480);
+  near(s.sample(12480).goal.x,.8);
+  for(let i=1;i<300;i++)s.push(frame(i*interval,.7),12480+i*interval);
   assert.ok(s.queue.length<=6);
 });
 

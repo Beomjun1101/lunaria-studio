@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {runInNewContext} from 'node:vm';
 import {SpeechMouth} from '../studio/speech.js';
 import {setupVoice} from '../studio/voice.js';
 
@@ -239,5 +241,49 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   voice.reset();
   voice.stop();
   assert.equal(ui.noiseReduction.checked,false);
+  failModule=false;
+  await voice.start();
+  const pitchNode=analysers.at(-2).next;
+  assert.ok(pitchNode.parameters.has('pitch'));
+  const failPitch=pitchNode.onprocessorerror;
+  failPitch();
+  assert.match(warnings.pop(),/음성 변조/);
+  assert.equal(voice.track(),undefined);
+  assert.equal(voice.active,false);
+  assert.equal(voice.speech(dt),null);
+  assert.equal(pitchNode.onprocessorerror,null);
+  assert.ok(tracks.every(t=>t.ended));
+  await voice.start();
+  const fresh=voice.track();
+  failPitch();
+  assert.ok(voice.active&&fresh===voice.track());
+  voice.stop();
+  assert.ok(tracks.every(t=>t.ended));
+
+  // Use the actual studio graph with a converter stub. No socket or
+  // physical device is opened. Lip timing must follow the converted path
+  // even if the optional input noise processor subsequently fails.
+  const converted=new Node();
+  const moduleSource=readFileSync(new URL('../studio/voice.js',import.meta.url),'utf8')
+    .replace(/^import .*;$/gm,'').replaceAll('export ','').replaceAll('import.meta.url','"file:///voice.js"');
+  const setup=runInNewContext(moduleSource+'\nsetupVoice',{
+    ...globals,URL,SpeechMouth,AbortController,connectVC:async()=>({node:converted})
+  });
+  const direct=setup($,message=>warnings.push(message));
+  direct.applySettings(ai);
+  await direct.start();
+  const input=sources.at(-1),filter=filters.at(-1),lip=analysers.at(-2);
+  assert.equal(input.next,filter);
+  assert.equal(filter.next,converted);
+  assert.equal(converted.next,lip);
+  assert.equal(lip.next.next,analysers.at(-1));
+  assert.deepEqual(direct.speech(dt),closed);
+  filter.onprocessorerror();
+  assert.equal(input.next,converted);
+  assert.equal(converted.next,lip);
+  lip.tones=vowel;
+  for(let i=0;i<6;i++)direct.speech(dt);
+  assert.ok(direct.speech(dt).jaw>.5);
+  direct.stop();
   assert.ok(tracks.every(t=>t.ended));
 });

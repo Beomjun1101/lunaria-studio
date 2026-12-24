@@ -84,6 +84,26 @@ function medians(samples,keys){
 // Collect consecutive camera observations, never predicted display frames.
 // The current calibration stays live until every step has a stable median.
 const steps=['front','left','right','eyes','closed','open','smile','done'];
+const frontYaw=.24,frontRoll=.33,frontPitch=.95;
+const validWidth=raw=>raw.faceWidth==null || (raw.faceWidth>=.055 && raw.faceWidth<=1);
+
+// Only dimensionless gains and eyelid travel leave the capture session.
+// Center, shoulders, eye opening and mouth offsets come from a fresh hold.
+function calibrationData(data,avatar,mount){
+  if(!data || data.version!==1 || data.avatar!==avatar || data.mount!==mount)return null;
+  const {left,right,jawGain,smileGain,spanL,spanR}=data;
+  const within=(n,min,max)=>Number.isFinite(n) && n>=min && n<=max;
+  if(!within(left,1.15,3.2) || !within(right,1.15,3.2) ||
+     !within(jawGain,.9,4.8) || !within(smileGain,.9,4.4))return null;
+  const result={version:1,avatar,mount,left,right,jawGain,smileGain};
+  if(Object.hasOwn(data,'spanL')||Object.hasOwn(data,'spanR')){
+    if(!within(spanL,.38,1)||!within(spanR,.38,1))return null;
+    Object.assign(result,{spanL,spanR});
+  }
+  return Object.keys(data).length===Object.keys(result).length &&
+    Object.keys(result).every(key=>Object.hasOwn(data,key)) ? result : null;
+}
+
 class Guide {
   state={step:'front',progress:0};
   samples=[];
@@ -102,14 +122,14 @@ class Guide {
     if(step==='done')return;
     this.position=null;
     if(raw?.eyeCovered)return this.reset('보정하는 동안 손을 눈에서 내려 주세요.');
-    if(!raw || raw.eyeMissing || (raw.faceWidth!=null && !(raw.faceWidth>=.055 && raw.faceWidth<=1)) ||
+    if(!raw || raw.eyeMissing || !validWidth(raw) ||
        raw.jaw<0 || raw.jaw>1 || raw.smile<0 || raw.smile>1){
       return this.reset('얼굴 전체가 카메라에 보이게 해 주세요.');
     }
     const front=step==='front',turn=step==='left'||step==='right';
     const {yaw,roll}=front?raw:angles(raw,this.center,mount);
     if(turn)this.position=clamp(.5+yaw/2,.03,.97);
-    if(Math.abs(roll)>(turn?.41:.33) || Math.abs(raw.pitch-(this.center?.pitch??0))>(front ? .95 : turn?.42:.34)){
+    if(Math.abs(roll)>(turn?.41:frontRoll) || Math.abs(raw.pitch-(this.center?.pitch??0))>(front ? frontPitch : turn?.42:.34)){
       return this.reset('고개를 기울이지 않고 편하게 들어 주세요.');
     }
     if(turn){
@@ -119,7 +139,7 @@ class Guide {
       if(directed<-.10)return this.reset('반대쪽이에요. 내 '+side+' 어깨 쪽으로 천천히 돌려 보세요.');
       if(directed<(this.samples.length?.16:.20))return this.reset(side+'으로 조금만 더 돌려 점을 초록 칸에 넣어 주세요.');
       if(directed>(this.samples.length?.84:.78))return this.reset('충분히 돌렸어요. 정면 쪽으로 조금 돌아오세요.');
-    }else if(Math.abs(yaw)>(front ? .24 : .18)){
+    }else if(Math.abs(yaw)>(front ? frontYaw : .18)){
       return this.reset('얼굴을 다시 정면으로 돌려 주세요.');
     }
     if(front && Math.max(raw.closedL,raw.closedR)>.52)return this.reset('눈을 편하게 떠 주세요.');
@@ -165,8 +185,18 @@ class Guide {
     }
     this.samples=[];
     this.position=null;
-    const done=step==='smile';
+    const done=step==='smile' || !!this.saved;
     this.state={step:steps[steps.indexOf(step)+1],progress:done?1:0};
+    if(this.saved){
+      const {left,right,jawGain,smileGain,spanL,spanR}=this.saved;
+      const range=(open,span)=>({open,shut:Math.min(open+span,1)});
+      const lids=spanL && raw.eyeMeasured ? {
+        closedL:range(sample.closedL,spanL),closedR:range(sample.closedR,spanR)
+      } : undefined;
+      this.state.step='done';
+      return {left,right,jawGain,smileGain,lids,closed:Math.min(.14,sample.jaw)+.012,
+        neutral:sample.smile+.015};
+    }
     if(step==='right'&&!raw.eyeMeasured)this.skipEyes();
     if(done)return {
       lids:this.lids,
@@ -245,12 +275,13 @@ class HandSamples {
 export class TrackingFilter {
   constructor(mount='front'){
     this.mount=mount;
-    this.seating=mount==='lap'?[]:null;
+    this.seating=[];
   }
 
   #guide=null;
   get guide(){
     const state=this.#guide?.state;
+    if(this.#guide?.saved && state.step==='front')return {...state,restoring:true};
     if(state?.step==='left'||state?.step==='right')
       return {...state,position:this.#guide.position};
     return state??null;
@@ -270,21 +301,32 @@ export class TrackingFilter {
     }
     return next;
   }
-  beginGuide(){this.#guide=new Guide();}
+  beginGuide(saved){
+    this.#guide=new Guide();
+    this.#guide.startup=!this.center;
+    this.#guide.saved=saved;
+  }
   skipEyes(){return this.#guide?.skipEyes();}
   cancelGuide(){this.#guide=null;}
 
   settle(raw,time){
-    // A brief median rejects the first off-axis sample as the laptop lid
-    // settles. Stop learning so a later nod or gaze shift isn't erased.
-    if(!this.seating||raw.eyeCovered||raw.eyeMissing)return;
+    // The first frame may catch a turn or a moving laptop lid. Keep
+    // expression/hand input live, but never anchor to a rejected angle.
+    if(!this.seating || raw.eyeCovered || raw.eyeMissing || !validWidth(raw) ||
+       Math.abs(raw.yaw)>frontYaw || Math.abs(raw.roll)>frontRoll || Math.abs(raw.pitch)>frontPitch)return;
+    this.center??=raw;
     const samples=this.seating;
     if(this.since==null)this.since=time;
     if(time-this.since>700){this.seating=null;return;}
     samples.push(raw);
-    if(samples.length>=5||time-this.since>=420){
-      this.center={...raw,...medians(samples,['pitch','roll','yaw','x','y','faceWidth','gazeX','gazeY','browL','browR'])};
-      this.velocity={};
+    if(samples.length>=5 || (samples.length>=3 && time-this.since>=420)){
+      const median=medians(samples,['pitch','roll','yaw','x','y','faceWidth','gazeX','gazeY','browL','browR']);
+      // A turn starting from straight ahead is intentional. Do not absorb
+      // it into the baseline, or reset prediction during a steady sweep.
+      if(this.mount==='lap' || Math.abs(median.yaw)<Math.abs(this.center.yaw)){
+        this.center={...this.center,...median};
+        this.velocity={};
+      }
       this.seating=null;
     }
   }
@@ -359,19 +401,23 @@ export class TrackingFilter {
     this.hands=hands;
     this.lastSample=time;
     const valid=raw && !raw.occluded && channels.every(k=>Number.isFinite(raw[k]));
-    const profile=this.#guide?.collect(valid && arrival-time<300 ? raw : null,time,this.mount);
+    const fresh=valid && arrival-time<300;
+    const initialFront=this.#guide?.startup && this.#guide.state.step==='front';
+    const profile=this.#guide?.collect(fresh ? raw : null,time,this.mount);
     if (!valid) return;
 
     const first=!this.center;
-    // The first usable mouth/hand frame is not necessarily a good
-    // reference for head position. Only persist a clear view of both eyes.
-    if(first&&!raw.eyeMissing&&!raw.eyeCovered)this.center=raw;
-    this.settle(raw,time);
-    if(profile){
-      this.profile=profile;
+    if(fresh)this.settle(raw,time);
+    // Refine a provisional off-axis center as soon as step one ends,
+    // without absorbing a new turn or overwriting an existing calibration.
+    const closer=initialFront && this.#guide.center && Math.abs(this.#guide.center.yaw)<=Math.abs(this.center.yaw);
+    if(profile || closer){
+      if(profile)this.profile=profile;
       this.center=this.#guide.center;
       this.neutralShoulders=this.#guide.shoulders??this.neutralShoulders;
       this.velocity={};
+      this.unconfirmed={};
+      this.accepted={};
       this.seating=null;
     }
     const target=normalize(raw,this.center??raw,this.mount,this.profile);
@@ -541,21 +587,48 @@ const reconnectDelays=[500,1000,2000,4000,8000,12000];
 const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영체제에서 카메라를 허용한 뒤 다시 연결해 주세요.';
 
 export function createCamera(video, update) {
-  let current = null,mount='front';
+  let current = null,mount='front',avatar='lunaria';
   function setMount(value){
     const next=value==='lap'?'lap':'front';
     if(next===mount)return;
     mount=next;
+    current?.detector?.setMount(mount);
+    current?.worker?.postMessage({type:'mount',mount});
+    clearCalibration();
+  }
+  function setCalibrationAvatar(id){
+    if(typeof id!=='string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(id) || id===avatar)return;
+    avatar=id;
+    clearCalibration();
+  }
+  function captureCalibration(){
+    const profile=current?.filter.profile;
+    if(!profile)return null;
+    const {left,right,jawGain,smileGain,lids}=profile;
+    const data={version:1,avatar,mount,left,right,jawGain,smileGain};
+    if(lids){
+      data.spanL=lids.closedL.shut-lids.closedL.open;
+      data.spanR=lids.closedR.shut-lids.closedR.open;
+    }
+    return calibrationData(data,avatar,mount);
+  }
+  function restoreCalibration(data){
+    const saved=calibrationData(data,avatar,mount);
+    if(!saved || !current?.ready)return false;
+    current.pending=null;
+    current.ignoreBefore=current.lastSent;
+    current.filter.beginGuide(saved);
+    return true;
+  }
+  function clearCalibration(){
     const session=current;
     if(!session)return;
     session.filter=new TrackingFilter(mount);
     session.filter.beginGuide();
     session.nodes=null;
     session.pending=null;
-    // The worker may already own a frame from the old camera angle.
+    // The worker may already own a frame from the old mount or avatar.
     session.ignoreBefore=session.lastSent;
-    session.detector?.setMount(mount);
-    session.worker?.postMessage({type:'mount',mount});
     if(session.ready){
       session.mode='looking';
       update('looking');
@@ -640,13 +713,15 @@ export function createCamera(video, update) {
     const arrival=performance.now();
     // Hysteresis avoids changing landmark resolution on an occasional
     // slow frame. Keep the camera track and preview at their native size.
-    const lag=arrival-time;
+    const lag=Math.max(0,arrival-time);
     session.pressure=clamp((session.pressure||0)+(lag>78?1:lag<46?-0.25:0),0,6);
     if(session.pressure===6)session.reduce=true;
     if(!session.pressure)session.reduce=false;
     // These are local panel coordinates, separate from the avatar data.
     const {nodes,...measurement}=pose??{};
     if(time>(session.ignoreBefore??-Infinity)&&arrival-time<520){
+      session.processingMs=lerp(session.processingMs??lag,lag,.18);
+      session.processedAt=arrival;
       // A successful getUserMedia alone does not prove the camera works.
       // Require sustained fresh frames before renewing the retry budget.
       if(session.attempt){
@@ -826,10 +901,15 @@ export function createCamera(video, update) {
   }
   return {
     start,stop,read,calibrate,nodes,setMount,
+    setCalibrationAvatar,captureCalibration,restoreCalibration,clearCalibration,
     beginGuide(){current?.filter.beginGuide();},
     skipEyes(){return current?.filter.skipEyes();},
     cancelGuide(){current?.filter.cancelGuide();},
-    get faceRate(){return current?.rate??0;},
+    get faceRate(){return current && performance.now()-current.filter.faceReceived<1000 ? current.rate??0 : 0;},
+    get processingMs(){
+      return current && performance.now()-current.processedAt<1000 ? current.processingMs : null;
+    },
+    get reduced(){return !!(current?.reduce && current.worker);},
     get lastFace(){return current?.filter.faceReceived??-Infinity;},
     get guide(){return current?.filter.guide??null;},
     get active(){return Boolean(current);}

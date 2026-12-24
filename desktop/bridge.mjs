@@ -45,7 +45,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       // context. Start the shorter idle watchdog only after the first PNG.
       session.startup=setTimeout(()=>end(session),startupMs).unref();
       session.portrait=createPortrait(origin,child);
-      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1}));
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2}));
     }catch{
       end(session);
       res.writeHead(503).end();

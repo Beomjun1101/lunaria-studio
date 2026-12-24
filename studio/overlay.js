@@ -43,6 +43,8 @@ function clear(){
   cancelAnimationFrame(pending);
   stream.clear();
   clock.next=null;
+  rig=new Rig();
+  canvas.hidden=true;
   canvas.style.visibility='hidden';
 }
 const feed=new EventSource('frames');
@@ -62,6 +64,13 @@ feed.addEventListener('refresh',async event=>{
     previous.dispose();
   }catch{if(next?.model!==model)next?.model.dispose();}
 });
-feed.onmessage=event=>frame(JSON.parse(event.data));
-feed.addEventListener('end',()=>{clear();feed.close();});
+feed.onmessage=event=>{
+  if(feed.readyState===EventSource.CLOSED)return;
+  let data;
+  try{data=JSON.parse(event.data);}catch{return;}
+  frame(data);
+};
+feed.addEventListener('end',()=>{feed.close();clear();});
+// CONNECTING uses the server's one-second retry. Keep drawing the
+// relaxed pose through it. CLOSED (including revocation) is terminal.
 feed.onerror=()=>{if(feed.readyState===EventSource.CLOSED)clear();};
