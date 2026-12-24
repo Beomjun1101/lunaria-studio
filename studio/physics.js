@@ -923,7 +923,15 @@ export class Rig {
     const turn=this.yaw*(mid*(chin+tip+crown)+temple+bridge+cheek+volume)
       -x*.028*this.yaw**2*ease((280-Math.abs(x))/94);
     const rise=3.6*this.yaw**2*wrap*ease((far+16)/121);
-    return {x:fullness+turn,y:height-rise};
+    // The Cubism head and the software head already project a convex
+    // surface. Share more of its motion with the hairline, instead of
+    // pulling the sockets past the temples a second time. Fade at the
+    // jaw and keep the full three-quarter silhouette on larger turns.
+    const dome=Math.max(0,1-(x/233)**2-((y+137)/255)**2);
+    const upper=ease((8-y)/110);
+    const across=this.yaw*(30-52*dome)*upper/(1+2.1*this.yaw**2);
+    const down=this.nod*(9-15*dome)*upper/(1+1.65*this.nod**2);
+    return {x:fullness+turn+across,y:height-rise+down};
   }
 
   // Project the convex face using a separate depth for the nose and cheeks.

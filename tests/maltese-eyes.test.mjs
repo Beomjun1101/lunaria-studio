@@ -1,10 +1,38 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {Rig,rest} from '../studio/physics.js';
+import {Rig,rest,demo} from '../studio/physics.js';
 import {drawMaltese} from '../studio/maltese.js';
 import {puppyEye,socketX,socketY} from '../studio/puppy-face.js';
 
 const lashReach=73*1.12,whiteReach=55*1.12;
+
+test('The paired eyes travel with the sides of the bob, without freezing the fringe or intentional gaze',()=>{
+  const r=new Rig(),dx=[],dy=[],bang=[],turn=[];
+  for(let i=0;i<416;i++){
+    r.step(demo(i/32),1/32,i/32,{avatar:1,turn:100,sway:84,front:80,eyeCorrection:1});
+    if(i<32)continue;
+    let skin,hair;
+    drawMaltese((key,w,h,p)=>{
+      if(key==='dogFace')skin=sample(w,h,p);
+      if(key==='fringe')hair=sample(w,h,p);
+    },r,r.head.bind(r),true);
+    function localMidpoint(point){
+      const a=point(-1),b=point(1);
+      const x=(a.x+b.x)/2-r.origin.x,y=(a.y+b.y)/2-r.origin.y;
+      return [r.cos*x+r.sin*y,r.cos*y-r.sin*x];
+    }
+    const [ex,ey]=localMidpoint(s=>skin((250+s*socketX)/500,socketY/540));
+    const [tx,ty]=localMidpoint(s=>hair((280+s*179)/560,(socketY+79)/598));
+    const [fx]=localMidpoint(s=>hair((280+s*87)/560,(socketY+45)/598));
+    dx.push(ex-tx);dy.push(ey-ty);bang.push(ex-fx);turn.push(ex);
+  }
+  const span=a=>Math.max(...a)-Math.min(...a);
+  assert.ok(span(dx)<13 && span(dy)<2.5, `temple drift ${span(dx)}, ${span(dy)}`);
+  assert.ok(span(bang)>1&&span(bang)<5.6, `fringe drift ${span(bang)}`);
+  assert.ok(span(turn)>38);
+  for(let i=0;i<18;i++)r.step({...rest,gazeX:1},1/32,14+i/32,{avatar:1,eyeCorrection:1});
+  assert.ok(r.pose.gazeX>.55);
+});
 
 // Interpolate the actual two triangles used by the WebGL renderer.
 function sample(cols,rows,p){

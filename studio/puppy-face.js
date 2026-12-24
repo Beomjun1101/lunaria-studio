@@ -128,7 +128,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
     // lateral glances and share the foreshortening of the socket.
     // The cornea sits just ahead of the sockets. Taper this small
     // parallax to zero as live gaze approaches the edge of the lid.
-    const x=1+sign*(9*lateral+4*yaw*(1-Math.abs(lateral)));
+    const x=1+sign*(9*lateral+1.25*yaw*(1-Math.abs(lateral)));
     const y=5.4*Math.tanh(p.gazeY*1.24)*(1-.22*lateral*lateral);
     const w=34-1.6*p.wide, h=38.2-1.6*p.wide;
     if(wants('iris')){
@@ -164,7 +164,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
     if(wants('gleam')){
       c.save();
       c.scale(1/lidWidth,1);
-      const light=x*.72-sign*(12+1.7*p.yaw);
+      const light=x*.72-sign*(12+.7*yaw);
       c.save();
       c.globalAlpha=ease(open/.49);
       c.translate(light,y*.72-15-1.4*p.pitch);

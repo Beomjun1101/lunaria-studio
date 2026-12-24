@@ -351,7 +351,9 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
   }
   const project=(x,y,includeJaw=true)=>{
     const v=925+(y-427)/.526;
-    const pt=head(702+x/.526,Math.max(0,v),true,includeJaw);
+    // Skin, sockets and fringe roots share the same skull pose. The
+    // independent strand solver is applied once, in fringe() below.
+    const pt=head(702+x/.526,Math.max(0,v),false,includeJaw);
     const dy=Math.min(0,v)*.526;
     return {x:pt.x-rig.sin*dy,y:pt.y+rig.cos*dy};
   };
@@ -412,6 +414,11 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
     // Keep the side strands out of the eye opening during a fast reversal.
     // Only damp inward swing at the temple; the eye never chases the hair.
     const temple=ease((Math.abs(x)-104)/63)*ease((100-Math.abs(y-socketY))/60);
+    // At eye level the short section by the temple is held close to
+    // the skull. The lower ends can still settle after a reversal.
+    const brow=ease((150-Math.abs(x))/64)*ease((110-Math.abs(y-socketY))/68);
+    pt.x=base.x+(pt.x-base.x)*(1-.47*temple-.34*brow);
+    pt.y=base.y+(pt.y-base.y)*(1-.35*temple-.23*brow);
     const inward=Math.min(0,Math.sign(x)*((pt.x-base.x)*rig.cos+(pt.y-base.y)*rig.sin));
     const push=-.83*temple*inward*Math.sign(x);
     pt.x+=push*rig.cos;
