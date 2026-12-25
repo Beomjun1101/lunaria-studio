@@ -65,7 +65,12 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     // previous session's successful draw cannot confirm this new one.
     const session=active={token:random(),obsAtOpen:preview?.stats?.painted};
     try{
-      const child=session.child=spawn(...command,{stdio:['pipe','ignore','ignore']});
+      // The Mac OBS companion can decode the transparent portrait directly
+      // into a layer, avoiding a second browser and per-frame canvas copies.
+      const [program,args]=command;
+      const native=preview&&process.platform==='darwin'&&program.endsWith('/LunariaOverlay');
+      const child=session.child=spawn(program,native?[...args,'--native-frames']:args,
+        {stdio:['pipe','ignore','ignore']});
       child.once('exit',()=>{session.child=null;end(session);});
       child.stdin.on('error',()=>end(session));
       const started=await new Promise(resolve=>{

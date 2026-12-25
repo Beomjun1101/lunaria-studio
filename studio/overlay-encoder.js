@@ -1,6 +1,16 @@
 // Only isolated avatar bitmaps arrive here. A hosted session can hand the
 // encoder its short-lived local writer capability. No camera or page data.
-let surface,ctx,token,sending=false,latest,controller;
+let token,sending=false,latest,controller;
+// Reuse independent surfaces. A late PNG must never read the next pose or
+// put an older pose back into the upload slot after a newer one finished.
+const slots=[{},{}];
+let newest=-1,waiting,capacity=2,busy=0;
+function credit(){
+  if(waiting===undefined||busy>=capacity)return;
+  const id=waiting;
+  waiting=undefined;
+  self.postMessage({id,relay:'encoded'});
+}
 const now=()=>performance.timeOrigin+performance.now();
 async function transmit(){
   if(sending)return;
@@ -27,7 +37,7 @@ async function transmit(){
         // Some browsers permit loopback only from the top-level page.
         // Keep the worker encoder and return to that transport once.
         token=null;
-        self.postMessage({relay:'retry',...item});
+        if(!latest)self.postMessage({relay:'retry',...item});
       }
     }
   }finally{sending=false;}
@@ -41,22 +51,55 @@ self.onmessage=async({data})=>{
     return;
   }
   const {bitmap,id,bounds,at}=data;
+  // A retry can switch the page to local uploads while another direct
+  // bitmap is in flight. Its original metadata still identifies that path.
+  const direct=controller&&Number.isFinite(at)&&typeof bounds==='string';
+  if(direct)waiting=id;
+  if(busy>=capacity){
+    // A failed upload can reset the page's pending ID early. Return its
+    // replacement credit on the next completion without retaining a bitmap.
+    bitmap.close();
+    if(!direct)self.postMessage({id,blob:null});
+    return;
+  }
+  const slot=slots.find(s=>!s.busy&&s.surface)||slots.find(s=>!s.busy);
+  slot.busy=true;
+  busy++;
   try{
-    if(!surface||surface.width!==bitmap.width||surface.height!==bitmap.height){
-      surface=new OffscreenCanvas(bitmap.width,bitmap.height);
-      ctx=surface.getContext('2d',{alpha:true,willReadFrequently:true});
-      ctx.globalCompositeOperation='copy';
-    }
-    ctx.drawImage(bitmap,0,0);
-    const blob=await surface.convertToBlob({type:'image/png'});
-    if(token&&Number.isFinite(at)&&typeof bounds==='string'&&blob?.type==='image/png'){
-      // Never queue a train of poses. Keep one in flight and replace the
-      // waiting image while the main thread works on the next rig update.
+    try{
+      if(!slot.surface||slot.surface.width!==bitmap.width||slot.surface.height!==bitmap.height){
+        slot.surface=new OffscreenCanvas(bitmap.width,bitmap.height);
+        slot.ctx=slot.surface.getContext('2d',{alpha:true,willReadFrequently:true});
+        slot.ctx.globalCompositeOperation='copy';
+      }
+      slot.ctx.drawImage(bitmap,0,0);
+    }finally{bitmap.close();}
+    const result=slot.surface.convertToBlob({type:'image/png'});
+    // The existing page sends one bitmap per 'encoded'. Grant the first
+    // credit now, the second as soon as either encoder becomes available.
+    if(direct)credit();
+    const blob=await result;
+    if(blob?.type!=='image/png')throw Error('encoding');
+    if(direct&&id<=newest)return;
+    newest=Math.max(newest,id);
+    if(direct){
       latest={blob,id,bounds,at};
       void transmit();
-      self.postMessage({id,relay:'encoded'});
     }else self.postMessage({id,blob});
   }catch{
-    self.postMessage({id,blob:null});
-  }finally{bitmap.close();}
+    slot.surface=slot.ctx=null;
+    if(direct&&(waiting!==id||busy>1)){
+      // An early credit can't be retracted. Degrade to one surface on
+      // allocation/encode pressure. A repeated failure then reaches the
+      // page's normal fallback with the correct pending ID.
+      capacity=1;
+    }else{
+      if(direct)waiting=undefined;
+      self.postMessage({id,blob:null});
+    }
+  }finally{
+    slot.busy=false;
+    busy--;
+    credit();
+  }
 };

@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 import WebKit
 import ServiceManagement
 
@@ -59,6 +60,173 @@ private final class OverlayPanel: NSPanel {
 final class DragSurface: NSView {
     override func mouseDown(with event: NSEvent) { window?.performDrag(with: event) }
     override func rightMouseDown(with event: NSEvent) { NSApp.terminate(nil) }
+}
+
+// The bridge supplies a single read-only portrait URL over stdin. There is
+// one outstanding request and a serial delegate queue for network + decode.
+// Keep response bytes and ImageIO work off AppKit's event loop.
+private enum FrameResult {
+    case image(CGImage, Date), idle, retry, closed
+}
+
+private final class FrameDecoder: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    private let endpoint: URL
+    private let deliver: (FrameResult) -> Void
+    private let limit = 5 * 1024 * 1024
+    private var data = Data()
+    private var received = Date()
+    private var invalid = false
+
+    init(endpoint: URL, deliver: @escaping (FrameResult) -> Void) {
+        self.endpoint = endpoint
+        self.deliver = deliver
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        completionHandler(.cancelAuthenticationChallenge, nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+                    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        received = Date()
+        guard let http = response as? HTTPURLResponse, http.url == endpoint,
+              http.expectedContentLength <= limit,
+              http.value(forHTTPHeaderField: "Content-Encoding") == nil,
+              http.statusCode != 200 || http.mimeType == "image/png" else {
+            invalid = true
+            completionHandler(.cancel)
+            return
+        }
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive chunk: Data) {
+        guard !invalid, chunk.count <= limit - data.count else {
+            invalid = true
+            dataTask.cancel()
+            return
+        }
+        data.append(chunk)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        defer { data = Data(); invalid = false }
+        guard !invalid else { return deliver(.closed) }
+        guard let http = task.response as? HTTPURLResponse else { return deliver(.retry) }
+        switch http.statusCode {
+        case 204 where error == nil && http.value(forHTTPHeaderField: "X-Lunaria-Idle") == "1":
+            deliver(.idle)
+        case 200:
+            guard error == nil, let image = decode() else { return deliver(.retry) }
+            deliver(.image(image, received))
+        case 408, 429, 500...599: deliver(.retry)
+        default: deliver(.closed)
+        }
+    }
+
+    private func decode() -> CGImage? {
+        // Enforce portrait.mjs's PNG bounds before allocating decoded pixels.
+        guard data.count >= 57, data.starts(with: [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]),
+              data[24...28].elementsEqual([8,6,0,0,0]) else { return nil }
+        let width = data[16..<20].reduce(0) { $0 * 256 + Int($1) }
+        let height = data[20..<24].reduce(0) { $0 * 256 + Int($1) }
+        guard (1...1280).contains(width), (1...1280).contains(height), width * height <= 1048576,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              CGImageSourceGetCount(source) == 1, CGImageSourceGetStatus(source) == .statusComplete else { return nil }
+        let options = [kCGImageSourceShouldCache: true, kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        return CGImageSourceCreateImageAtIndex(source, 0, options)
+    }
+}
+
+@MainActor
+private final class NativeFrames {
+    private let layer: CALayer
+    private let endpoint: URL
+    private var session: URLSession?
+    private let stale = DispatchSource.makeTimerSource(queue: .main)
+    private var connected = false
+    private var painted = false
+    private var failures = 0
+
+    init(layer: CALayer, endpoint: URL) {
+        self.layer = layer
+        self.endpoint = endpoint
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        config.httpCookieAcceptPolicy = .never
+        config.urlCredentialStorage = nil
+        config.connectionProxyDictionary = [:]
+        config.httpMaximumConnectionsPerHost = 1
+        config.timeoutIntervalForRequest = 4
+        config.timeoutIntervalForResource = 4
+        let queue = OperationQueue()
+        queue.maxConcurrentOperationCount = 1
+        queue.qualityOfService = .userInitiated
+        let decoder = FrameDecoder(endpoint: endpoint) { [weak self] result in
+            DispatchQueue.main.async { self?.receive(result) }
+        }
+        session = URLSession(configuration: config, delegate: decoder, delegateQueue: queue)
+        stale.setEventHandler { [weak self] in self?.draw(nil) }
+        stale.resume()
+        poll()
+    }
+
+    private func poll() {
+        var request = URLRequest(url: endpoint)
+        request.setValue("1", forHTTPHeaderField: "X-Lunaria-Poll")
+        if painted { request.setValue("1", forHTTPHeaderField: "X-Lunaria-Painted") }
+        session?.dataTask(with: request).resume()
+    }
+
+    private func draw(_ image: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.contents = image
+        CATransaction.commit()
+        painted = image != nil
+    }
+
+    private func receive(_ result: FrameResult) {
+        guard session != nil else { return }
+        switch result {
+        case .image(let image, let received):
+            // Discard an image decoded across suspension or a UI stall.
+            guard Date().timeIntervalSince(received) <= 0.25 else { return poll() }
+            draw(image)
+        case .idle: break
+        case .retry where connected || failures < 11:
+            let delay = min(2000, 32 << failures)
+            failures = min(11, failures + 1)
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in self?.poll() }
+            return
+        case .closed, .retry:
+            stop()
+            NSApp.terminate(nil)
+            return
+        }
+        connected = true
+        failures = 0
+        if painted { stale.schedule(deadline: .now() + 5) }
+        poll()
+    }
+
+    func stop() {
+        guard let current = session else { return }
+        session = nil
+        current.invalidateAndCancel()
+        stale.cancel()
+        draw(nil)
+    }
 }
 
 // A standby menu for the hosted studio. No panel or WebKit instance
@@ -209,12 +377,14 @@ final class Standby: NSObject, NSApplicationDelegate, NSMenuDelegate {
 final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSWindowDelegate {
     private var layout: OverlayLayout?
     private var displayBounds: NSRect = .zero
+    private let native: Bool
+    private var frames: NativeFrames?
     let source: URL
     var panel: NSPanel!
     var view: WKWebView!
     var status: NSStatusItem!
     var activity: NSObjectProtocol?
-    init(_ url: URL) { source = url }
+    init(_ url: URL, native: Bool) { source = url; self.native = native }
     func applicationDidFinishLaunching(_ notification: Notification) {
         let screen = NSScreen.main!.frame
         let rect = OverlayLayout.initial(in:screen)
@@ -234,15 +404,32 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
         panel.isRestorable=false
         displayBounds=screen
         panel.delegate=self
-        let config=WKWebViewConfiguration()
-        config.websiteDataStore = .nonPersistent()
         let container=panel.contentView!
-        view=WKWebView(frame:container.bounds,configuration:config)
-        view.navigationDelegate=self
-        view.setValue(false,forKey:"drawsBackground")
-        if #available(macOS 12.0, *) { view.underPageBackgroundColor = .clear }
-        view.autoresizingMask=[.width,.height]
-        container.addSubview(view)
+        if native {
+            guard let endpoint = URL(string:"frame", relativeTo:source)?.absoluteURL,
+                  endpoint.scheme == "http", endpoint.host == "127.0.0.1",
+                  let port = endpoint.port, (1...65535).contains(port), port == source.port
+            else { NSApp.terminate(nil); return }
+            let display = NSView(frame: container.bounds)
+            let layer = CALayer()
+            layer.isOpaque = false
+            layer.contentsGravity = .resize
+            display.layer = layer
+            display.wantsLayer = true
+            display.autoresizingMask = [.width,.height]
+            container.addSubview(display)
+            frames = NativeFrames(layer: layer, endpoint: endpoint)
+        } else {
+            let config=WKWebViewConfiguration()
+            config.websiteDataStore = .nonPersistent()
+            view=WKWebView(frame:container.bounds,configuration:config)
+            view.navigationDelegate=self
+            view.setValue(false,forKey:"drawsBackground")
+            if #available(macOS 12.0, *) { view.underPageBackgroundColor = .clear }
+            view.autoresizingMask=[.width,.height]
+            container.addSubview(view)
+            view.load(URLRequest(url:source))
+        }
         let surface=DragSurface(frame:container.bounds)
         surface.autoresizingMask=[.width,.height]
         container.addSubview(surface)
@@ -269,10 +456,15 @@ final class Delegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, NSW
                     self.applyLayout()
                 }
             }
+            // Only the native bridge promises a lifetime pipe. An older
+            // WebKit launcher may close stdin after supplying the URL.
+            DispatchQueue.main.async { [weak self] in
+                if self?.native == true { NSApp.terminate(nil) }
+            }
         }
-        view.load(URLRequest(url:source))
         panel.orderFrontRegardless()
     }
+    func applicationWillTerminate(_ notification: Notification) { frames?.stop() }
     @objc func toggle(_ item:NSMenuItem) {
         panel.ignoresMouseEvents.toggle()
         item.state=panel.ignoresMouseEvents ? .on:.off
@@ -322,11 +514,12 @@ if bundled || (args.count == 3 && args[1] == "--standby") {
     }
     delegate = Standby(node: node, project: project)
 } else {
-    guard args.count == 1, let line=readLine(),
+    let native = args.count == 2 && args[1] == "--native-frames"
+    guard args.count == 1 || native, let line=readLine(),
           line.range(of:#"^http://127\.0\.0\.1:[0-9]{1,5}/output/[a-f0-9]{64}/$"#,options:.regularExpression) != nil,
           let source=URL(string:line+"#desktop"), source.scheme=="http",
           source.host=="127.0.0.1",source.path.hasPrefix("/output/") else { exit(1) }
-    delegate=Delegate(source)
+    delegate=Delegate(source, native: native)
 }
 let app=NSApplication.shared
 app.setActivationPolicy(.accessory)

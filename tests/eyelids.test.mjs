@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Eyelids} from '../studio/eyelids.js';
+import {BlinkGate,ExpressionMixer,rest} from '../studio/physics.js';
 
 const aspect=16/9,open={closedL:0,closedR:0},shut={closedL:1,closedR:1};
 
@@ -25,6 +26,25 @@ function face(l=.3,r=.3,{ratio=aspect,roll=0,yaw=0,width=.06}={}){
   eye(.43,r,[33,133],[160,159,158],[144,145,153]);
   return points;
 }
+
+test('Weak paired contour edges return one blink, normal aperture changes keep both eyes open',()=>{
+  for(const width of [.16,.25,.33])for(const yaw of [0,.4])for(const hz of [5,7,15]){
+    for(const [gap,score] of [
+      [.5,.22],[.55,.3],[.55,.4], ...Array.from({length:12},(_,i)=>[.72+.16*i/11,.19])
+    ]){
+      const lids=new Eyelids(),gate=new BlinkGate(),mixer=new ExpressionMixer();
+      let hits=0;
+      for(let i=0;i<10;i++){
+        const t=i*1000/hz,v=i===6?score:.05,w=width*(i===6?gap:1);
+        const pose=lids.measure(face(w,w,{yaw,roll:.15}),aspect,{closedL:v,closedR:v,yaw},t);
+        const p=mixer.restingEyes(gate.sample({...rest,...pose,yaw},t,true,t));
+        if(i===7&&Math.min(p.closedL,p.closedR)===1)hits++;
+        if(gap>.7)assert.ok(Math.max(p.closedL,p.closedR)<.01);
+      }
+      assert.equal(hits,gap<.7?1:0,[width,yaw,hz,gap,score].join(' '));
+    }
+  }
+});
 
 test('The anatomical left eye in the raw camera image controls only closedL',()=>{
   const lids=new Eyelids();

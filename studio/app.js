@@ -962,8 +962,12 @@ function drawFrame(now) {
   const externalEyes=external?.closedL!==undefined||external?.closedR!==undefined;
   const corrected=blinks.sample(live,now,settings.eyeCorrection&&trackingFace&&
     (externalEyes||camera.guide?.step!=='eyes'),externalEyes?vts.lastFace:camera.lastFace);
+  // Show the same calibrated eyelid travel as the live expression, before
+  // applying any shortcuts, cheek motion or the animated blink envelope.
+  const fitted=corrected&&settings.eyeCorrection&&trackingFace&&
+    (externalEyes||!camera.guide||camera.guide.step==='done')?mixer.restingEyes(corrected):corrected;
   if(external)$('trackingCheck').hidden=true;
-  else showTracking(vts.connected?local:corrected,now);
+  else showTracking(vts.connected?local:fitted,now);
   const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
   const base=trackingInput?{...(stable||rest)}:lostInput?{...rest}:demo(time);
   if(paused)Object.assign(base,rest);
@@ -975,7 +979,7 @@ function drawFrame(now) {
   eyes.hidden=!trackingFace||!live;
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
-    const label='왼눈 '+state(live.closedL)+' · 오른눈 '+state(live.closedR)+
+    const label='왼눈 '+state(fitted.closedL)+' · 오른눈 '+state(fitted.closedR)+
       (dog&&live.puff>.45?' · 볼 빵빵':'')+
       (now-lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;

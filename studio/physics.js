@@ -79,13 +79,69 @@ export class BlinkGate {
   reset(){
     this.started=this.repeat=this.reopened=undefined;
     this.left=this.right=undefined;
+    this.edge=this.observation=this.contactUntil=this.lastEdge=undefined;
+    this.heldPair=false;
+  }
+  // At 5–8 Hz a blink may lie between two captures. Complete a single
+  // down/up edge only when both eyes moved together from a stable opening.
+  // An unchanged sample, sustained squint, profile or wink cannot qualify.
+  pairedEdge(low,high,yaw,stamp,now){
+    if(!Number.isFinite(stamp))return false;
+    const previous=this.observation;
+    if(!previous||stamp>previous.stamp+.01){
+      const gap=stamp-previous?.stamp;
+      const edge=this.edge;
+      this.edge=undefined;
+      // A stream alternating open/half/open has no stable starting
+      // fixation. Require two separate open readings for a weak edge.
+      const settled=high<.38&&previous?.high<.38&&gap<=260;
+      this.observation={low,high,stamp,yaw,settled};
+      const front=Math.abs(yaw)<.58&&Math.abs(yaw-previous?.yaw)<.17;
+      const eligible=front&&gap>0&&gap<=260&&now-stamp<220;
+      // Compare the change against the wearer's actual open pair. With
+      // a high resting score both sides can move together quite clearly
+      // without clearing an absolute 0.27 step on the weaker side.
+      const coherent=high-low<.12&&low>.53&&high>.56;
+      const shallow=low>.46&&high-low<.08&&previous?.high<.14;
+      // A slow close may never reach the single-frame contact threshold.
+      // Require two captures, then tolerate small changes until reopening.
+      const closing=(a,b)=>a>=.53&&b>=.57&&b-a<.23;
+      this.heldPair=eligible&&high-low<.28&&
+        (this.heldPair ? low>=.42&&high>=.47&&(high>.52||previous.high>.52) :
+          closing(low,high)&&closing(previous.low,previous.high));
+      if(!eligible||high-low>.28){
+        this.contactUntil=undefined;
+      }else if(edge&&high<.38&&edge.low-high>edge.release){
+        this.contactUntil=now+70;
+        this.lastEdge=now;
+      }else if(previous.high<.38&&low>.40&&(high>.51||shallow)&&
+               low-previous.high>(coherent&&previous.settled?.17:.27)&&
+               high-low<.21&&this.started==null&&this.repeat==null&&
+               !(now-this.reopened<310)&&!(now-this.lastEdge<460)){
+        if(high>=.73||low>=.65||coherent&&low>=.58&&high>=.68){
+          this.contactUntil=now+70;
+          this.lastEdge=now;
+        }else if(previous.settled)this.edge={low,release:coherent?.17:.23};
+      }
+    }
+    return (now<this.contactUntil||this.heldPair&&now-stamp<270&&low>=.42)&&high-low<.28;
   }
   sample(pose,now,enabled=true,stamp){
     if(!enabled||!pose||now-this.last>300)this.reset();
     const elapsed=clamp(now-this.last,0,100);
     this.last=now;
     if(!enabled||!pose)return pose;
-    const low=Math.min(pose.closedL,pose.closedR),high=Math.max(pose.closedL,pose.closedR);
+    let low=Math.min(pose.closedL,pose.closedR),high=Math.max(pose.closedL,pose.closedR);
+    if(this.pairedEdge(low,high,pose.yaw??0,stamp,now)){
+      low=high=1;
+      pose={...pose,closedL:1,closedR:1};
+    }else if(Number.isFinite(stamp)&&this.started!=null&&high<=.52&&high-low<.22){
+      // A clear bilateral release must not drag a smoothed half-lid
+      // behind it. The rig already animates the entire opening arc.
+      this.left=this.right=undefined;
+      low=high=0;
+      pose={...pose,closedL:0,closedR:0};
+    }
     if(this.started!=null){
       if(high<.29){
         this.reopened=now-this.started<=265?now:undefined;
@@ -96,7 +152,7 @@ export class BlinkGate {
         this.reset();
         if(low>.69)this.started=now;
       }else return {...pose,closedL:0,closedR:0};
-    }else if(low>.28&&high-low<.46&&now-this.reopened<=260){
+    }else if(low>(Number.isFinite(stamp)?.40:.28)&&high-low<.46&&now-this.reopened<=260){
       this.repeat=now;
       return {...pose,closedL:0,closedR:0};
     }else if(low>.69)this.started=now;
@@ -252,7 +308,17 @@ export class ExpressionMixer {
   settle=0;
   shoulders=0;
 
+  restingEyes(input){
+    // Changes inside the open band have zero gain. Ease out of it without
+    // turning noise at the boundary into motion. Preserve deliberate winks.
+    const relax=(v,other)=>v*lerp(ease((v-.40)/.27),1,ease((other-.57)/.20));
+    const closedL=relax(input.closedL,input.closedR);
+    const closedR=relax(input.closedR,input.closedL);
+    return closedL===input.closedL&&closedR===input.closedR?input:{...input,closedL,closedR};
+  }
+
   react(input,dt,enabled=true,correctEyes=true){
+    if(enabled&&correctEyes)input=this.restingEyes(input);
     // Use the measured expression *before* presets. A resting smile or
     // speech alone must never trigger a laugh. Lift first, then settle the
     // chin. Follow slower jaw changes rather than bobbing on each syllable.
@@ -278,7 +344,8 @@ export class ExpressionMixer {
     // syllables should not keep triggering the full laugh pose.
     const lidJoy=correctEyes?Math.min(joy,.62*this.lift+.38*this.settle):joy;
     const laugh=ease((lidJoy-.56)/(correctEyes?.17:.22));
-    const squeeze=lerp(.48*lidJoy+.38*lidJoy*eyes,1,laugh)*(1-wink);
+    const liftJoy=correctEyes?Math.max(0,lidJoy-.275):lidJoy;
+    const squeeze=lerp(.48*liftJoy+.38*lidJoy*eyes,1,laugh)*(1-wink);
     for(const key of ['closedL','closedR'])pose[key]+=squeeze*(1-pose[key]);
     const room=1-.7*ease(Math.max(Math.abs(input.pitch),Math.abs(input.roll)));
     const pulse=(this.lift-this.settle)*room;
@@ -649,25 +716,33 @@ class LidMotion {
     if(this.intervals.length>3)this.intervals.shift();
     return this.intervals.reduce((sum,i)=>sum+i.elapsed,0)/this.intervals.length;
   }
-  sample(goal,current,dt){
+  sample(goal,current,dt,paired=false){
     const phaseOf=value=>Math.acos(1-2*clamp(value))/Math.PI;
     this.phase??=phaseOf(current);
     // A held, nearly closed eye must not repeatedly release and re-trigger.
-    if(goal>.91&&current<1)this.closing=true;
+    if(goal>.91&&current<1){
+      this.closing=true;
+      if(paired)this.blink=true;
+    }
+    // A paired blink needs a readable contact even when OBS only gets
+    // every second or third frame. Keep the one-eye wink timing separate.
+    const closeTime=this.blink?.145:.116;
+    const openTime=this.blink?.195:.166;
     const shut=this.closing||(current===1&&goal>.88);
     const step=this.interval(dt);
     const moving=Math.max(0,step-this.hold);
     this.hold=Math.max(0,this.hold-step);
-    const contact=(1-this.phase)*.116;
+    const contact=(1-this.phase)*closeTime;
     const target=shut?1:phaseOf(goal);
-    this.phase+=clamp(target-this.phase,-moving/.166,moving/.116);
+    this.phase+=clamp(target-this.phase,-moving/openTime,moving/closeTime);
     // At low rates preserve a visible intermediate pose in either direction.
     // Count time past contact toward the dwell, always showing full closure.
     const aperture=clamp(.5-.5*Math.cos(Math.PI*this.phase),current-.5,current+.5);
     if(this.closing&&aperture===1){
       this.closing=false;
-      this.hold=Math.max(0,.041-(moving-contact));
+      this.hold=Math.max(0,(this.blink?.092:.041)-(moving-contact));
     }
+    if(!this.closing&&this.phase<=target&&target<.4)this.blink=false;
     return aperture;
   }
 }
@@ -760,9 +835,10 @@ export class Rig {
     const start=this.time??time;
     this.profile=settings.avatar===1?avatars.maltese:avatars.lunaria;
     this.adoptSolvers();
+    const paired=settings.eyeCorrection===1&&Math.min(goal.closedL,goal.closedR)>.91;
     for(const key of ['closedL','closedR']){
       const next=Number.isFinite(goal[key])?goal[key]:this.pose[key];
-      this.pose[key]=this.lids[key].sample(next,this.pose[key],duration);
+      this.pose[key]=this.lids[key].sample(next,this.pose[key],duration,paired);
     }
     this.trackedHead=null;
     this.settings={...defaults,...settings,handUnit:this.profile.handUnit};
