@@ -66,7 +66,7 @@ final class DragSurface: NSView {
 // one outstanding request and a serial delegate queue for network + decode.
 // Keep response bytes and ImageIO work off AppKit's event loop.
 private enum FrameResult {
-    case image(CGImage, Date), idle, retry, closed
+    case image(CGImage, Date), idle, clear, retry, closed
 }
 
 private final class FrameDecoder: NSObject, URLSessionDataDelegate, @unchecked Sendable {
@@ -122,7 +122,7 @@ private final class FrameDecoder: NSObject, URLSessionDataDelegate, @unchecked S
         guard let http = task.response as? HTTPURLResponse else { return deliver(.retry) }
         switch http.statusCode {
         case 204 where error == nil && http.value(forHTTPHeaderField: "X-Lunaria-Idle") == "1":
-            deliver(.idle)
+            deliver(http.value(forHTTPHeaderField: "X-Lunaria-Clear") == "1" ? .clear : .idle)
         case 200:
             guard error == nil, let image = decode() else { return deliver(.retry) }
             deliver(.image(image, received))
@@ -204,6 +204,7 @@ private final class NativeFrames {
             guard Date().timeIntervalSince(received) <= 0.25 else { return poll() }
             draw(image)
         case .idle: break
+        case .clear: draw(nil)
         case .retry where connected || failures < 11:
             let delay = min(2000, 32 << failures)
             failures = min(11, failures + 1)

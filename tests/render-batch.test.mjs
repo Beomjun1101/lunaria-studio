@@ -18,12 +18,13 @@ function paintCanvas(){
 // Record the actual buffers consumed by each canvas without requiring
 // camera access, a window system or a GPU. Check every draw's byte offset.
 function surface(width,height){
-  const batches=[];
+  const batches=[],uploads=[],contexts=[];
   let current,offset,indices,buffer;
   const gl=new Proxy({
     ARRAY_BUFFER:1,ELEMENT_ARRAY_BUFFER:2,
     getProgramParameter:()=>true,getShaderParameter:()=>true,
     getExtension:()=>null,createBuffer:()=>({}),createTexture:()=>({}),
+    texImage2D(...args){uploads.push(args.at(-1).src??'canvas');},
     bindBuffer(key,value){if(key===2)buffer=value;},
     bufferData(key,data){
       if(key===2)buffer.indices=data;
@@ -44,7 +45,11 @@ function surface(width,height){
       current.layers.push({offset,end,count});
     }
   },{get:(o,k)=>o[k]??noop});
-  return {width,height,batches,addEventListener:noop,getContext:key=>key==='webgl2'?gl:null};
+  return {width,height,batches,uploads,contexts,addEventListener:noop,getContext(key,options){
+    if(key!=='webgl2')return null;
+    if(options)contexts.push(options);
+    return gl;
+  }};
 }
 
 function environment(t){
@@ -56,9 +61,43 @@ function environment(t){
     }
   });
   globalThis.document={createElement:paintCanvas};
-  globalThis.Image=class {width=320;height=512;async decode(){}};
+  const decoded=[];
+  globalThis.Image=class {width=320;height=512;async decode(){decoded.push(this.src);}};
   globalThis.Path2D=class {};
+  return decoded;
 }
+
+test('Alpha layers need no depth or multisample buffers and all current gestures are preloaded',async t=>{
+  const decoded=environment(t);
+  const studio=surface(2140,1204),mirror=surface(1024,960);
+  const model=await createModel(studio,'maltese'),rig=new Rig();
+  await model.select('maltese');
+  const draw=()=>model.render(rig,{broadcast:true},mirror,{x:0,y:0,scale:.45});
+  rig.step(rest,1/32,0,{avatar:1});
+  draw();
+  const unused=['parts/hands/palm.png','parts/hands/sleeve.png'];
+  assert.ok(unused.every(src=>!decoded.includes(src)));
+  for(const target of [studio,mirror]){
+    assert.deepEqual(target.contexts,[{alpha:true,premultipliedAlpha:true,depth:false,stencil:false,antialias:false}]);
+    assert.ok(unused.every(src=>!target.uploads.includes(src)));
+    assert.ok(target.uploads.includes('parts/maltese/pad.png'));
+    assert.ok(target.uploads.includes('parts/hands/peace.png'));
+    target.uploads.length=0;
+  }
+  rig.arms[0].style='peace';
+  rig.arms[0].transition=1;
+  draw();
+  assert.deepEqual(studio.uploads,[]);
+  assert.deepEqual(mirror.uploads,[]);
+  await model.select('lunaria');
+  rig.step(rest,1/32,1/32,{avatar:0});
+  draw();
+  for(const src of unused){
+    assert.ok(decoded.includes(src));
+    for(const target of [studio,mirror])assert.equal(target.uploads.filter(v=>v===src).length,1);
+  }
+  model.dispose();
+});
 
 test('Studio, transparent output and shared canvas use one projection per frame and one upload each',async t=>{
   environment(t);

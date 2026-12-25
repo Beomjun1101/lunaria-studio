@@ -896,7 +896,7 @@ const reconnectDelays=[500,1000,2000,4000,8000,12000];
 const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영체제에서 카메라를 허용한 뒤 다시 연결해 주세요.';
 
 export function createCamera(video, update) {
-  let current = null,mount='front',avatar='lunaria';
+  let current = null,mount='front',avatar='lunaria',preferFaceOnly=false;
   function updateCheeks(session){
     if(!session?.ready)return;
     const step=session.filter.guide?.step;
@@ -969,8 +969,8 @@ export function createCamera(video, update) {
     if(session)release(session);
     update('off',message);
   }
-  function newSession(filter,attempt=0,deviceId){
-    return {filter,attempt,deviceId,faceTimes:[],frameTime:-1,lastSent:-Infinity,
+  function newSession(filter,attempt=0,deviceId,faceOnly=preferFaceOnly){
+    return {filter,attempt,deviceId,faceOnly,faceTimes:[],frameTime:-1,lastSent:-Infinity,
       mode:attempt?'reconnecting':'starting'};
   }
   function reconnect(session){
@@ -980,7 +980,7 @@ export function createCamera(video, update) {
     if(!session.deviceId)return stop('같은 웹캠을 확인할 수 없어요. 웹캠을 다시 연결해 주세요.');
     const delay=reconnectDelays[session.attempt];
     if(delay==null)return stop('웹캠을 복구하지 못했어요. 장치를 확인하고 다시 연결해 주세요.');
-    const next=current=newSession(session.filter.resumeCalibration(),session.attempt+1,session.deviceId);
+    const next=current=newSession(session.filter.resumeCalibration(),session.attempt+1,session.deviceId,session.faceOnly);
     release(session);
     next.retryTimer=setTimeout(()=>connect(next),delay);
     update('reconnecting','기존 웹캠에 다시 연결하고 있어요. '+next.attempt+' / '+reconnectDelays.length+'회 · 웹캠 버튼으로 취소');
@@ -1015,7 +1015,7 @@ export function createCamera(video, update) {
     try {
       const {prepare} = await import('./detector.js');
       if (session !== current) return;
-      const detector = await prepare();
+      const detector = await prepare({faceOnly:session.faceOnly});
       if (session !== current) return detector.release();
       detector.setMount(mount);
       session.detector = detector;
@@ -1161,7 +1161,7 @@ export function createCamera(video, update) {
           if (data.type === 'pose') accept(session,data.pose,data.time);
           if (data.type === 'error') fallback(session);
         };
-        worker.postMessage({type:'load',mount});
+        worker.postMessage({type:'load',mount,faceOnly:session.faceOnly});
       } catch { fallback(session); }
     } catch (error) {
       if (current !== session) return;
@@ -1245,6 +1245,9 @@ export function createCamera(video, update) {
   }
   return {
     start,stop,read,calibrate,nodes,setMount,
+    // A live detector and its automatic retries always share one model set.
+    setFaceOnly(value){preferFaceOnly=value===true;},
+    get faceOnly(){return current?.faceOnly??preferFaceOnly;},
     setCalibrationAvatar,captureCalibration,restoreCalibration,clearCalibration,
     beginGuide(){current?.filter.beginGuide(undefined,avatar==='maltese');},
     skipEyes(){return current?.filter.skipEyes();},

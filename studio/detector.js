@@ -170,13 +170,16 @@ export async function prepareBody(){
     minPosePresenceConfidence:.4,minTrackingConfidence:.45,outputSegmentationMasks:false
   });
 }
-export async function prepare({body=true}={}) {
+export async function prepare({body=true,faceOnly=false}={}) {
   const {FaceLandmarker,HandLandmarker,files}=await vision();
   const faceModel = await FaceLandmarker.createFromOptions(files,{
     ...options('face'),numFaces:1,outputFaceBlendshapes:true,
     outputFacialTransformationMatrixes:true,minTrackingConfidence:.41,
     minFaceDetectionConfidence:.43,minFacePresenceConfidence:.4
   });
+  // The face network supplies eyelids, jaw, cheeks and head rotation.
+  // Skip both of the other WASM graphs before allocating their weights.
+  if(faceOnly)return new Detector(faceModel,null,null,true);
   let handModel;
   try {
     handModel = await HandLandmarker.createFromOptions(files,{
@@ -197,7 +200,6 @@ export async function prepare({body=true}={}) {
 }
 
 export class Detector {
-  tracker = new HandTracker();
   eyelids = new Eyelids();
   mouthGestures = new MouthGestures();
   setCheekEnabled(enabled){
@@ -294,7 +296,9 @@ export class Detector {
     this.lastPair=time;
     return {roll:Math.atan2((b.y-a.y)/aspect,a.x-b.x),shift:center.x,height:center.y,sampleTime:this.lastBody};
   }
-  constructor(faceModel,handModel,poseModel) {
+  constructor(faceModel,handModel,poseModel,faceOnly=false) {
+    this.faceOnly=faceOnly;
+    if(!faceOnly)this.tracker=new HandTracker();
     this.faceModel=faceModel;
     this.handModel=handModel;
     this.poseModel=poseModel;
@@ -313,6 +317,7 @@ export class Detector {
     });
   }
   scanPlan(time){
+    if(this.faceOnly)return {skipPalm:true,bodyInterval:Infinity};
     // At 5–9 Hz the usual 95/106 ms budgets run all three networks on
     // every frame. Stagger idle probes only after four empty hand scans.
     // A visible wrist or active hand always keeps the full scan cadence.
@@ -339,49 +344,8 @@ export class Detector {
     const hands=plan.skipPalm?null:this.scanHands(frame,time);
     return {face,hands,skippedPalm:plan.skipPalm,bodyInterval:plan.bodyInterval};
   }
-  infer(frame,timestamp,scan) {
-    const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
-    if (!Number.isFinite(aspect) || aspect<=0) return null;
-    const capture=scan??this.scan(frame,timestamp);
-    const result=capture.face;
-    // Leave processing time for the fingers and facial expression. Shoulder
-    // motion is slower, so sample it at most about 20 times per second.
-    if(this.poseModel&&timestamp-this.lastPose>=(capture.bodyInterval??48)){
-      this.lastPose=timestamp;
-      try{
-        const body=this.poseModel.detectForVideo(frame,timestamp)?.landmarks?.[0];
-        this.feedBody(body,timestamp);
-        this.poseErrors=0;
-      }catch{
-        this.poseErrors=(this.poseErrors||0)+1;
-        if(this.poseErrors>=3){
-          this.poseModel.close();
-          this.poseModel=null;
-        }
-      }
-    }
-    // A body reply can arrive after the scan. Check the current frame for
-    // a newly raised hand before trusting a blink or exposed mouth.
-    const hands=capture.skippedPalm&&this.visibleWrist(timestamp)?
-      this.scanHands(frame,timestamp):capture.hands;
-    const points=result?.faceLandmarks?.[0];
-    const eyes=eyeCenters(points);
-    const previous=this.reference,age=timestamp-this.lastFace;
-    if(age>1500)this.halfSpan=undefined;
-    let reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
-    const covered=eyes.map(eye=>!!(reference&&eye&&hands?.landmarks?.some(
-      h=>masksPoint(h,eye,reference.width,aspect))));
-    if(covered.some(Boolean)){
-      // Reject masked samples before fitting the pivot or learning an
-      // aperture. A fully covered frame must not seed the next rotation.
-      for(let i=0;i<2;i++)if(covered[i])eyes[i]=null;
-      reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
-    }else if(reference&&eyes.every(Boolean)){
-      const span=distance(points[454],points[234],aspect);
-      const ratio=distance(...eyes,aspect)/(2*span);
-      if(ratio>.13&&ratio<.33)this.halfSpan=ratio;
-    }
-    const arms=bodyNodes(this.body,Math.max(0,timestamp-this.lastBody-(this.parallelPose?50:0)));
+  measureArms(reference,hands,aspect,timestamp){
+    const arms=this.faceOnly?[null,null]:bodyNodes(this.body,Math.max(0,timestamp-this.lastBody-(this.parallelPose?50:0)));
     const torso=bodyReference(this.body,arms,aspect,this.reference);
     if(reference){
       this.reference=reference;
@@ -390,6 +354,10 @@ export class Detector {
       this.reference=torso;
     }
     const ref=this.reference??{x:.5,y:.35,width:Math.min(.38,.32/aspect)};
+    if(this.faceOnly){
+      const nodes={aspect,mount:this.mount,face:reference||null,reference:ref,arms,poseAvailable:false,hands:[null,null]};
+      return {nodes,guided:[null,null],shoulders:null};
+    }
     const mount=this.mount==='lap'?1:0;
     const elapsed=this.lastView==null?Infinity:Math.max(0,timestamp-this.lastView);
     const mix=1-Math.exp(-elapsed/130);
@@ -450,6 +418,51 @@ export class Detector {
       }
       return this.matchArm(i,value,mapped,arms,ref,timestamp);
     });
+    return {nodes,guided,shoulders};
+  }
+  infer(frame,timestamp,scan) {
+    const aspect=(frame.videoWidth||frame.width)/(frame.videoHeight||frame.height);
+    if (!Number.isFinite(aspect) || aspect<=0) return null;
+    const capture=scan??this.scan(frame,timestamp);
+    const result=capture.face;
+    // Leave processing time for the fingers and facial expression. Shoulder
+    // motion is slower, so sample it at most about 20 times per second.
+    if(this.poseModel&&timestamp-this.lastPose>=(capture.bodyInterval??48)){
+      this.lastPose=timestamp;
+      try{
+        const body=this.poseModel.detectForVideo(frame,timestamp)?.landmarks?.[0];
+        this.feedBody(body,timestamp);
+        this.poseErrors=0;
+      }catch{
+        this.poseErrors=(this.poseErrors||0)+1;
+        if(this.poseErrors>=3){
+          this.poseModel.close();
+          this.poseModel=null;
+        }
+      }
+    }
+    // A body reply can arrive after the scan. Check the current frame for
+    // a newly raised hand before trusting a blink or exposed mouth.
+    const hands=this.faceOnly?null:capture.skippedPalm&&this.visibleWrist(timestamp)?
+      this.scanHands(frame,timestamp):capture.hands;
+    const points=result?.faceLandmarks?.[0];
+    const eyes=eyeCenters(points);
+    const previous=this.reference,age=timestamp-this.lastFace;
+    if(age>1500)this.halfSpan=undefined;
+    let reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
+    const covered=eyes.map(eye=>!!(reference&&eye&&hands?.landmarks?.some(
+      h=>masksPoint(h,eye,reference.width,aspect))));
+    if(covered.some(Boolean)){
+      // Reject masked samples before fitting the pivot or learning an
+      // aperture. A fully covered frame must not seed the next rotation.
+      for(let i=0;i<2;i++)if(covered[i])eyes[i]=null;
+      reference=faceReference(points,aspect,previous,age,eyes,this.halfSpan);
+    }else if(reference&&eyes.every(Boolean)){
+      const span=distance(points[454],points[234],aspect);
+      const ratio=distance(...eyes,aspect)/(2*span);
+      if(ratio>.13&&ratio<.33)this.halfSpan=ratio;
+    }
+    const {nodes,guided,shoulders}=this.measureArms(reference,hands,aspect,timestamp);
     const m=result?.facialTransformationMatrixes?.[0]?.data;
     const categories=result?.faceBlendshapes?.[0]?.categories;
     const axes=reference&&faceAxes(points,aspect);
@@ -510,7 +523,7 @@ export class Detector {
   release() {
     this.setCheekEnabled(false);
     this.faceModel.close();
-    this.handModel.close();
+    this.handModel?.close();
     this.poseModel?.close();
   }
 }

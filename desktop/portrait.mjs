@@ -53,7 +53,7 @@ export function createPortrait(origin,child,onFrame){
   const prefix='/output/'+randomBytes(32).toString('hex')+'/';
   const pipe=child.stdin;
   let image,imageAt,waiting,closed=false,ready=false,painted=false,last='',pending='',blocked=false;
-  let heartbeat,finishPaint;
+  let heartbeat,finishPaint,paused=false,generation=0;
   function waitForPaint(ms){
     if(closed||painted)return;
     return new Promise(resolve=>{
@@ -81,6 +81,21 @@ export function createPortrait(origin,child,onFrame){
     clearTimeout(heartbeat);
     waiting?.writeHead(410).end();
     waiting=image=null;
+  }
+  function idle(){
+    if(!waiting)return;
+    const headers={'X-Lunaria-Idle':'1'};
+    if(paused)headers['X-Lunaria-Clear']='1';
+    waiting.writeHead(204,headers).end();
+    waiting=null;
+  }
+  function pause(){
+    generation++;
+    paused=true;
+    image=null;
+    ready=painted=false;
+    clearTimeout(heartbeat);
+    idle();
   }
   function deliver(){
     if(!waiting||!image)return;
@@ -112,8 +127,7 @@ export function createPortrait(origin,child,onFrame){
       if(waiting&&req.headers['x-lunaria-poll']==='1'){
         heartbeat=setTimeout(()=>{
           if(waiting!==res)return;
-          waiting=null;
-          res.writeHead(204,{'X-Lunaria-Idle':'1'}).end();
+          idle();
         },1000).unref();
       }
       return;
@@ -124,6 +138,7 @@ export function createPortrait(origin,child,onFrame){
   }
   async function accept(headers,source){
     if(closed)return 410;
+    const started=generation;
     if(headers['content-type']!=='image/png'||headers['content-encoding'])return 415;
     const layout=layoutLine(headers['x-lunaria-layout']);
     if(layout===null)return 400;
@@ -139,8 +154,11 @@ export function createPortrait(origin,child,onFrame){
       }
     }catch{return 400;}
     if(closed||pipe.destroyed||pipe.writableEnded)return 410;
+    // A body already in flight when the writer went idle is stale.
+    if(started!==generation)return 408;
     const data=chunks.length===1?chunks[0]:Buffer.concat(chunks,size);
     if(!validPNG(data))return 400;
+    paused=false;
     if(layout)write(layout);
     image=data;
     imageAt=Date.now();
@@ -150,5 +168,5 @@ export function createPortrait(origin,child,onFrame){
     if(onFrame&&layout)onFrame(data,layout.trim());
     return 204;
   }
-  return {prefix,accept,receive,close,waitForPaint,get ready(){return ready;},get painted(){return painted;}};
+  return {prefix,accept,receive,close,pause,waitForPaint,get ready(){return ready;},get painted(){return painted;}};
 }

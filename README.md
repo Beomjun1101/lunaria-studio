@@ -1,5 +1,7 @@
 # Lunaria Studio
 
+[Mac 앱 설치와 게임 중 얼굴 우선 모드](docs/studio-mac.md)
+
 [스튜디오 열기](https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site) · [OBS 브라우저 소스 안내](https://obsproject.com/kb/browser-source)
 
 웹캠으로 표정과 손동작을 추적하고 2D 아바타를 투명한 방송 창에 표시하는 클라이언트입니다. 웹에서 바로 사용하거나 컴퓨터에 내려받아 OBS와 연결할 수 있습니다.

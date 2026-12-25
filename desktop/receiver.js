@@ -29,7 +29,10 @@ async function display(){
       if(response.status===204&&response.headers.get('X-Lunaria-Idle')==='1'){
         connected=true;
         failures=0;
-        if(stale!==undefined)hold();
+        if(response.headers.get('X-Lunaria-Clear')==='1'){
+          painted=false;
+          clear();
+        }else if(stale!==undefined)hold();
         continue;
       }
       if(!response.ok){

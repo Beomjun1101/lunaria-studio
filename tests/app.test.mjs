@@ -71,7 +71,7 @@ async function studio(missing=[],storage=new Map(),host={}){
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
   const events={};
-  const navigator={platform:host.platform,mediaDevices:supports('media')?{getUserMedia(){state.mediaRequests++;throw Error('Unexpected camera request');}}:null};
+  const navigator={platform:host.platform,userAgent:host.userAgent,mediaDevices:supports('media')?{getUserMedia(){state.mediaRequests++;throw Error('Unexpected camera request');}}:null};
   const window={...host,navigator,localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)},addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
     AudioWorkletNode:supports('worklet')?class {}:undefined,
     MediaRecorder:supports('recorder')?class {}:undefined};
@@ -88,6 +88,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     connectOutput(){return {send(goal,time,settings,hands){state.packet={goal,settings,hands};}};},
     createJointMonitor:()=>()=>{},
     createCamera:(_,update)=>({
+      setFaceOnly(enabled){state.faceOnly=enabled;},
       start(){state.cameraEvents.push('start');this.active=true;update('live');
         state.loseCamera=()=>{this.active=false;update('off','복구 실패');};},
       stop(){state.cameraEvents.push('stop');this.active=false;update('off');},
@@ -1029,4 +1030,20 @@ test('The optional preflight check only counts fresh input and forgets it when c
   assert.match(ui.liveSummary.textContent,/말소리 감지됨/);
   ui.liveCheck.open=false;ui.liveCheck.ontoggle();
   assert.doesNotMatch(ui.liveSummary.textContent,/50%|감지됨/);
+});
+
+test('Native studio starts face-only without changing the normal web default and honors a saved choice',async()=>{
+  const storage=new Map(),mac={userAgent:'Safari LunariaStudioMac/1.0'};
+  const {ui,state}=await studio([],storage,mac);
+  assert.equal(ui.faceOnly.checked,true);
+  assert.equal(state.cameraEvents.length,0);
+  ui.webcam.onclick();
+  assert.equal(state.faceOnly,true);
+  assert.equal(ui.faceOnly.disabled,true);
+  ui.webcam.onclick();
+  assert.equal(ui.faceOnly.disabled,false);
+  ui.faceOnly.checked=false;
+  ui.faceOnly.onchange();
+  assert.equal((await studio([],storage,mac)).ui.faceOnly.checked,false);
+  assert.equal((await studio()).ui.faceOnly.checked,false);
 });

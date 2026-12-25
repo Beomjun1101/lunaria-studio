@@ -32,7 +32,8 @@ async function transmit(){
           body:item.blob
         });
         self.postMessage({relay:'ack',id:item.id,status:response.status,
-          painted:response.headers.get('X-Overlay-Ready')==='1'});
+          painted:response.headers.get('X-Overlay-Ready')==='1',
+          resumed:response.headers.get('X-Overlay-Resumed')==='1'});
       }catch{
         // Some browsers permit loopback only from the top-level page.
         // Keep the worker encoder and return to that transport once.
@@ -55,6 +56,13 @@ self.onmessage=async({data})=>{
   // bitmap is in flight. Its original metadata still identifies that path.
   const direct=controller&&Number.isFinite(at)&&typeof bounds==='string';
   if(direct)waiting=id;
+  // A game switch can suspend a worker while a bitmap is in its mailbox.
+  // Return the credit immediately instead of encoding an expired pose.
+  if(direct&&now()-at>=250){
+    bitmap.close();
+    credit();
+    return;
+  }
   if(busy>=capacity){
     // A failed upload can reset the page's pending ID early. Return its
     // replacement credit on the next completion without retaining a bitmap.

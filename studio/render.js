@@ -18,7 +18,12 @@ for (const name of ['neutral','barely-open','parted','ah-medium','ah','smile','o
 }
 const initialPaths={...paths};
 const commonHands=Object.fromEntries(handSprites.map(key=>[key,paths[key]]));
-const portrait=Object.fromEntries(Object.entries(paths).filter(([key])=>!(key in commonHands)));
+// Maltese uses a different palm and two knitted sleeve sections. Leave
+// the asset manifest intact, but only decode the shared gestures until
+// a Lunaria portrait actually needs its own palm and sleeve.
+const sharedHands=Object.fromEntries(Object.entries(commonHands).filter(([key])=>key!=='palm'&&key!=='sleeve'));
+const malteseHands=[...Object.keys(sharedHands),'pad','upper','lower'];
+const portrait=Object.fromEntries(Object.entries(paths).filter(([key])=>!(key in sharedHands)));
 export function pathsFor(id){
   return id==='maltese'?{...commonHands,...maltesePaths}:initialPaths;
 }
@@ -146,7 +151,10 @@ class Geometry {
 
 function renderer(canvas, parts) {
   if(preferCanvas()&&canvas.getContext('2d',{willReadFrequently:true}))return canvasRenderer(canvas,parts);
-  const options={alpha:true,antialias:true,premultipliedAlpha:true};
+  // All silhouettes come from filtered alpha textures. Draw order handles
+  // occlusion, so neither a depth buffer nor multisample render targets
+  // are needed for the full-resolution studio and OBS canvases.
+  const options={alpha:true,premultipliedAlpha:true,depth:false,stencil:false,antialias:false};
   const modern = canvas.getContext('webgl2',options);
   const gl = modern || canvas.getContext('webgl',options);
   if (!gl) return canvasRenderer(canvas,parts);
@@ -192,11 +200,16 @@ function renderer(canvas, parts) {
     }
   }
 
-  // Avoid a texture upload and mipmap generation on the first frame of a
-  // gesture. Unused mouth/eye sources are painted into the face canvas.
-  for(const key of handSprites)bind(key);
-
-  function submit(batch) {
+  let gestures;
+  function submit(batch,maltese) {
+    // Warm every possible gesture on the first paint of each avatar,
+    // including on new or restored output contexts. A sudden wave must
+    // never have to upload its hand texture or build its mipmap chain.
+    const next=maltese?malteseHands:handSprites;
+    if(gestures!==next){
+      for(const key of next)if(!textures[key])bind(key);
+      gestures=next;
+    }
     gl.bufferData(gl.ARRAY_BUFFER,batch.data.subarray(0,batch.length),gl.STREAM_DRAW);
     for(let i=0;i<batch.count;i++){
       const {key,opacity,grid,offset}=batch.layers[i];
@@ -410,7 +423,7 @@ export function projection(w,h,view,settings){
 
 export async function createModel(canvas,preferred='lunaria',{prefix='',staged=false}={}) {
   // Opening a Maltese broadcast must not fetch Lunaria's portrait.
-  const parts = await loadParts(preferred==='maltese'?commonHands:initialPaths,prefix);
+  const parts = await loadParts(preferred==='maltese'?sharedHands:initialPaths,prefix);
   function garment(rig,draw){
     const mode=rig.settings.wardrobe;
     if(mode!==1&&mode!==2)return;
@@ -651,7 +664,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       paintLayers(rig,head,geometry.draw);
       geometry.ready=true;
     }
-    surface.submit(geometry);
+    surface.submit(geometry,active);
   }
   function paintLayers(rig,head,draw){
     draw=fitLayers(draw,sharedFit);

@@ -37,13 +37,14 @@ function streamTicks(session,res){
   pulse();
 }
 
-export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview,hotkeyProgram}={}){
+export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview,hotkeyProgram,resumeMs=preview?90000:0}={}){
   let active;
   function end(session=active){
     if(!session||session!==active)return;
     active=null;
     clearTimeout(session.startup);
     clearTimeout(session.timer);
+    clearTimeout(session.grace);
     session.ticks?.end();
     session.stopKeys?.();
     session.portrait?.close();
@@ -51,14 +52,31 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     session.child?.kill();
     if(session.portrait)onWindow(false);
   }
+  // Backgrounding the studio during a game can stall the writer. Clear
+  // both displays and release shortcuts on the original idle deadline.
+  // Only a freshly validated upload can resume the same live window.
+  function idle(session){
+    if(active!==session)return;
+    if(!preview||!resumeMs)return end(session);
+    session.timer=null;
+    session.grace=setTimeout(()=>end(session),resumeMs).unref();
+    session.stopKeys?.();
+    session.portrait.pause();
+    preview.clear();
+    session.obsAtOpen=preview.stats?.painted;
+  }
   function keepAlive(session){
     if(session.timer)session.timer.refresh();
     else{
       clearTimeout(session.startup);
-      session.timer=setTimeout(()=>end(session),idleMs).unref();
+      clearTimeout(session.grace);
+      session.grace=null;
+      session.timer=setTimeout(()=>idle(session),idleMs).unref();
     }
   }
   async function open(origin,res){
+    // A freshly opened studio takes priority over a suspended tab.
+    if(active?.grace)end();
     if(active)return res.writeHead(409).end();
     if(!desktopAvailable(command))return res.writeHead(503).end();
     // OBS is an independent sink. Record the count at open so that a
@@ -83,7 +101,9 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       session.startup=setTimeout(()=>end(session),startupMs).unref();
       session.portrait=createPortrait(origin,child,preview?.publish);
       onWindow(true);
-      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({token:session.token,layout:1,receiver:2,confirmPaint:true,ticks:1}));
+      res.writeHead(200,{'Content-Type':'application/json'}).end(JSON.stringify({
+        token:session.token,layout:1,receiver:2,confirmPaint:true,ticks:1,resumeMs:preview?resumeMs:0
+      }));
     }catch{
       end(session);
       res.writeHead(503).end();
@@ -126,7 +146,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       if(token!=='check')return res.writeHead(403).end();
       res.setHeader('Access-Control-Expose-Headers','X-Lunaria-Standby');
       res.setHeader('X-Lunaria-Standby','1');
-      return res.writeHead(active?409:desktopAvailable(command)?204:503).end();
+      return res.writeHead(active&&!active.grace?409:desktopAvailable(command)?204:503).end();
     }
     if(req.url==='/overlay/open')return token==='start'?open(origin,res):res.writeHead(403).end();
     const session=active;
@@ -140,19 +160,22 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       try{
         const {streamHotkeys}=await import('./hotkeys.mjs');
         if(active!==session||res.destroyed)return res.writeHead(410).end();
+        if(session.grace)return res.writeHead(503).end();
         return streamHotkeys(session,res,h['x-lunaria-keys'],spawn,hotkeyProgram);
       }catch{return res.writeHead(503).end();}
     }
     const status=await session.portrait.accept(h,req);
     if(status===204&&active===session){
-      const first=!session.timer;
+      const resumed=!!session.grace;
+      const first=!session.timer&&!resumed;
       keepAlive(session);
       // The reader acknowledges its actual draw on the next GET. Give
       // that GET a chance to confirm even a one-frame start. Never gate
       // later uploads on the renderer, including during a slow boot.
       if(first)await session.portrait.waitForPaint(Math.min(80,idleMs/2));
       if(active!==session)return res.writeHead(410).end();
-      res.setHeader('Access-Control-Expose-Headers','X-Overlay-Ready');
+      res.setHeader('Access-Control-Expose-Headers',resumed?'X-Overlay-Ready, X-Overlay-Resumed':'X-Overlay-Ready');
+      if(resumed)res.setHeader('X-Overlay-Resumed','1');
       // The browser cancels an unconfirmed output after 12 seconds.
       // Keep it alive if either sink has acknowledged an actual paint.
       // The OBS player only advances this counter for a delivered frame.

@@ -86,6 +86,18 @@ const canVoice=media && policy?.allowsFeature?.('microphone')!==false &&
 const canSave=typeof URL.createObjectURL==='function' && typeof URL.revokeObjectURL==='function';
 const canRecord=canSave && typeof window.MediaRecorder==='function' && typeof avatar.captureStream==='function';
 $('webcam').hidden=$('status').hidden=$('cameraMount').hidden=!canCamera;
+$('faceMode').hidden=!canCamera;
+const faceOnly=$('faceOnly');
+// Only the dedicated lightweight app defaults to face tracking. Existing
+// web studio sessions retain full upper-body tracking unless opted in.
+faceOnly.checked=/LunariaStudioMac\//.test(navigator.userAgent||'');
+try{
+  const saved=window.localStorage.getItem('lunaria.faceOnly');
+  if(saved==='1'||saved==='0')faceOnly.checked=saved==='1';
+}catch{}
+faceOnly.onchange=()=>{
+  try{window.localStorage.setItem('lunaria.faceOnly',faceOnly.checked?'1':'0');}catch{}
+};
 $('reach').parentElement.hidden=!canCamera;
 $('microphone').hidden=$('tabs').querySelector('[data-tab="voice"]').hidden=!canVoice;
 $('webcam').parentElement.hidden=!canCamera&&!canVoice;
@@ -161,6 +173,10 @@ const decoder=document.createElement('video');
 decoder.muted=decoder.playsInline=decoder.disablePictureInPicture=decoder.disableRemotePlayback=true;
 const camera = createCamera(decoder,(state,message)=>{
   const connected = state !== 'off';
+  faceOnly.disabled=connected;
+  $('faceModeNote').textContent=connected
+    ?(faceOnly.checked?'손·몸 추적 꺼짐 · 연결 해제 후 변경':'웹캠 연결 해제 후 변경')
+    :'손·몸 추적 모델을 불러오지 않아요';
   // A failed input must never silently start a scripted performance.
   if(!connected&&message&&!vts.connected)lostInput=true;
   if(state==='live'||state==='arms')lostInput=false;
@@ -180,7 +196,7 @@ const camera = createCamera(decoder,(state,message)=>{
   const status = {
     off:'웹캠은 이 기기에서 동작만 분석해요. 원본 영상은 표시하지 않아요.',
     starting:'브라우저에서 카메라 사용을 허용해 주세요.',
-    loading:'얼굴·팔·손 추적 모델을 불러오고 있어요.',
+    loading:faceOnly.checked?'얼굴 추적 모델을 불러오고 있어요.':'얼굴·팔·손 추적 모델을 불러오고 있어요.',
     arms:'팔과 손을 따라가고 있어요. 얼굴이 보이면 표정 추적도 다시 시작해요.',
     looking:mount==='lap'?'화면을 살짝 뒤로 기울여 얼굴이 보이게 해 주세요.':'얼굴이 카메라 중앙에 오도록 맞춰 주세요.',
     live:'표정과 고개 움직임을 따라가고 있어요.'
@@ -325,6 +341,7 @@ $('webcam').onclick = () => {
   }
   if ($('paired').checked) voice?.start();
   paused = false;
+  camera.setFaceOnly?.(faceOnly.checked);
   camera.start();
 };
 $('calibrate').onclick = ()=>{
@@ -848,8 +865,10 @@ function speechAt(now,sample){
   return {jaw:a.jaw+(b.jaw-a.jaw)*t,round:a.round+(b.round-a.round)*t,
     speaking:(t<.5?a:b).speaking};
 }
+let lastForegroundRaf=-Infinity,lastPreview=-Infinity,mirrorErrors=0;
 function animate(now) {
   requestAnimationFrame(animate);
+  lastForegroundRaf=now;
   renderFrame(now);
 }
 // Local UI only. Counts come from independent camera samples, not from
@@ -1016,7 +1035,12 @@ function drawFrame(now) {
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
-  const preview=!!recording||gameScene.active||!document.hidden;
+  // A second full-size WebGL pass for a window behind the game need not
+  // compete with the actual broadcast. Keep both resolutions unchanged.
+  const away=popout.mirroring&&document.hasFocus?.()===false;
+  const preview=!!recording||gameScene.active||
+    (!document.hidden&&(!away||now-lastPreview>=250));
+  if(preview)lastPreview=now;
   if(preview||popout.active||sharing.avatar){
     if(preview&&(lastPixelRatio!==devicePixelRatio||gameScene.active))resize();
     const mode=broadcastView();
@@ -1026,8 +1050,13 @@ function drawFrame(now) {
         const target=popout.target(model);
         model.render(rig,preview?view:null,target,popout.viewport);
         popout.present();
+        mirrorErrors=0;
       }
       catch{
+        // Drop a failed paint, never forward the studio preview or a stale
+        // image. Let a transient GPU or window change settle on a fresh tick.
+        if(popout.mirroring&&++mirrorErrors<=3)return;
+        mirrorErrors=0;
         popout.close();
         if(output.mirrorActive)void output.toggleDesktop();
         if(preview)model.render(rig,view);
@@ -1050,12 +1079,13 @@ let backgroundClock;
 // still needs new frames. Both tick sources share FrameClock, so arrivals
 // in the same 1/32 s slot paint only once. Never replay missed intervals.
 function onDesktopTick(){
-  if(document.hidden&&model&&popout.active)renderFrame(performance.now());
+  const now=performance.now();
+  if(model&&popout.active&&(document.hidden||now-lastForegroundRaf>100))renderFrame(now);
 }
 function syncClock(){
   syncGlobalKeys?.();
   const live=output.active||recording||popout.active||gameScene.active||sharing.active;
-  popout.syncTicks(document.hidden&&popout.active&&model?onDesktopTick:null);
+  popout.syncTicks(popout.active&&model?onDesktopTick:null,true);
   if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
     const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
     backgroundClock=worker;

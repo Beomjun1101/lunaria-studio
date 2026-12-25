@@ -118,8 +118,12 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   }
   function syncKeys(request,onKey,clear,report){
     const frame=active;
-    if(!request||!frame?.token){stopKeys(frame);return false;}
+    if(!request||!frame?.token){
+      if(frame)frame.restoreKeys=null;
+      stopKeys(frame);return false;
+    }
     if(frame.keys?.request===request)return true;
+    frame.restoreKeys=null;
     stopKeys(frame);
     const stream=frame.keys={request,controller:new AbortController(),clear};
     void readKeys(frame,stream,onKey,report);
@@ -144,6 +148,10 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
             const ready=/^ready ([A-Z0-9]{0,36})$/.exec(line);
             if(!ready||[...ready[1]].some(k=>!requested.includes(k)))return;
             registered=new Set(ready[1]);
+            // OBS releases accelerators when its input goes idle. Restore
+            // only confirmed keys on this same writer's next fresh frame.
+            if(frame.resumeMs&&registered.size)
+              frame.restoreKeys=[stream.request.split(':')[0]+':'+ready[1],onKey,stream.clear,report];
             report(ready[1]);
             if(!registered.size)return;
           }else{
@@ -168,31 +176,35 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   }
   // Keep the normal frame worker as a fallback. The same frame clock
   // gates both sources; coalesced reads never replay old pose updates.
-  function syncTicks(tick){
+  // A full-screen game can starve rAF before the OS reports an occluded
+  // window. The studio opts in to a standby pulse under that condition.
+  function syncTicks(tick,allowVisible=false){
     const frame=active;
-    if(!frame?.ticks||!host.document.hidden||typeof tick!=='function'){
+    if(!frame?.ticks||(!allowVisible&&!host.document.hidden)||typeof tick!=='function'){
       stopTicks(frame);
       return;
     }
-    if(frame.stream){frame.stream.tick=tick;return;}
-    const stream=frame.stream={tick,controller:new AbortController(),attempts:0};
+    if(frame.stream){Object.assign(frame.stream,{tick,allowVisible});return;}
+    const stream=frame.stream={tick,allowVisible,controller:new AbortController(),attempts:0};
     void readTicks(frame,stream);
   }
   async function readTicks(frame,stream){
     if(frame.stream!==stream)return;
-    if(!host.document.hidden){stopTicks(frame);return;}
+    if(!stream.allowVisible&&!host.document.hidden){stopTicks(frame);return;}
     try{
       const response=await post('ticks',frame.token,undefined,undefined,stream.controller.signal);
       if(frame.stream!==stream)return;
+      if(response.status>=500||response.status===408||response.status===429)throw Error('pulse unavailable');
       if(!response.ok||!response.body?.getReader){stopTicks(frame,stream);return;}
       const reader=response.body.getReader();
       while(frame.stream===stream){
         const {value,done}=await reader.read();
-        if(done||frame.stream!==stream||!host.document.hidden)break;
-        if(value?.length)stream.tick();
+        if(frame.stream!==stream||(!stream.allowVisible&&!host.document.hidden))break;
+        if(done)throw Error('pulse interrupted');
+        if(value?.length){stream.attempts=0;stream.tick();}
       }
     }catch{
-      if(frame.stream===stream&&host.document.hidden&&stream.attempts++<2){
+      if(frame.stream===stream&&(stream.allowVisible||host.document.hidden)&&stream.attempts++<2){
         stream.retry=setTimeout(()=>readTicks(frame,stream),500*stream.attempts);
         return;
       }
@@ -219,6 +231,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     frame.encoder?.terminate();
     frame.encoder=null;
     frame.direct=false;
+    frame.directReady=false;
     // Switch back to a DOM canvas if a worker/bitmap path is unavailable.
     if(frame.detached){
       frame.canvas=host.document.createElement('canvas');
@@ -253,7 +266,10 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
       worker.onmessage=({data})=>{
         if(frame!==active||worker!==frame.encoder||data.id<=frame.retiredThrough)return;
         if(data.relay==='ack'){
-          if(data.status===204)acknowledge(frame,data.painted);
+          if(data.status===204){
+            frame.directReady=true;
+            acknowledge(frame,data.painted,data.resumed);
+          }
           else if(!revoked(frame,data.status))fail(frame);
           return;
         }
@@ -291,12 +307,13 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     const response=await post('open','start');
     if(response.status===409)throw Error('busy');
     if(!response.ok)throw Error('unavailable');
-    const {token,layout,receiver,confirmPaint,ticks}=await response.json();
+    const {token,layout,receiver,confirmPaint,ticks,resumeMs}=await response.json();
     if(typeof token!=='string'||!/^[0-9a-f]{64}$/.test(token))throw Error('invalid');
     if(ticket!==generation){release(token);return false;}
     try{
       if(layout!==1)throw Error('update');
       attach(token);
+      active.resumeMs=Number.isFinite(resumeMs)?clamp(resumeMs,0,90000):0;
       active.ticks=ticks===1;
       active.legacy=receiver!==2;
       if(confirmPaint===true){
@@ -317,11 +334,21 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     frame.pending=null;
     const now=clock();
     frame.outage??=now;
-    if(now-frame.outage>=10000){close();disconnected(false);return;}
+    // Only a live OBS writer that has delivered a portrait may use its
+    // negotiated grace period. A stop or revocation always wins immediately.
+    const timeout=frame.lastAckAt!=null&&frame.resumeMs?frame.resumeMs:10000;
+    if(now-frame.outage>=timeout){close();disconnected(false);return;}
     if(++frame.failures===3)recovery(true);
     if(frame.failures>1)frame.retryAt=now+Math.min(800,32*2**(frame.failures-2));
   }
-  function acknowledge(frame,painted){
+  function acknowledge(frame,painted,resumed){
+    const now=clock();
+    if(frame.resumeMs&&frame.restoreKeys&&(resumed||now-frame.lastAckAt>=12000)){
+      const restore=frame.restoreKeys;
+      stopKeys(frame);
+      syncKeys(...restore);
+    }
+    frame.lastAckAt=now;
     frame.accepted++;
     if(frame.timer&&painted){
       clearTimeout(frame.timer);
@@ -352,7 +379,8 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
         if(frame!==active)return;
         if(revoked(frame,response.status))return;
         if(!response.ok)throw Error();
-        acknowledge(frame,response.headers?.get('X-Overlay-Ready')==='1');
+        acknowledge(frame,response.headers?.get('X-Overlay-Ready')==='1',
+          response.headers?.get('X-Overlay-Resumed')==='1');
       }catch{
         if(frame===active)fail(frame);
       }finally{frame.uploading=false;}
@@ -416,14 +444,21 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
       if(now-frame.pending.time<1500){
         if(frame.encoder&&frame.pending.dispatched){
           discardNext(frame);
+          // Both PNG slots have outlived the delivery deadline. Wait for
+          // fresh credit instead of copying another GPU bitmap every tick.
+          if(frame.direct&&now-frame.pending.time>=250)return;
           try{snapshot(frame,frame.next={time:now,bounds:JSON.stringify(layout),id:++frame.serial});}
           catch{retire(frame);}
         }
         return;
       }
       const paintedSurface=frame.canvas;
+      const restart=frame.resumeMs&&frame.direct&&frame.directReady;
       retire(frame);
       fail(frame);
+      // A suspended, previously healthy worker gets one fresh canvas. If
+      // this replacement also stalls before an ACK, use the page fallback.
+      if(frame===active&&restart)attachEncoder(frame);
       // A detached target was just replaced by an empty fallback canvas.
       // Let the model paint it before doing the first compatibility upload.
       if(frame!==active||now<frame.retryAt||paintedSurface!==frame.canvas)return;

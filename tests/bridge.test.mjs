@@ -27,9 +27,13 @@ const png=(red=0,width=1,height=1)=>{
 async function fixture(t,options={}){
   const children=[];
   const bridge=createBridge({port:0,command:[process.execPath,[]],
-    spawn(){
+    spawn(file){
       const child=new EventEmitter();
       child.stdin=new PassThrough();
+      if(file==='mockkeys'){
+        child.stdout=new PassThrough();
+        process.nextTick(()=>child.stdout.write('ready Z\n'));
+      }
       child.kill=()=>{child.killed=true;child.emit('exit');};
       children.push(child);
       process.nextTick(()=>child.emit('spawn'));
@@ -50,14 +54,14 @@ async function fixture(t,options={}){
   async function open(){
     const res=await post('open');
     assert.equal(res.status,200);
-    const {token,layout}=await res.json();
+    const {token,layout,resumeMs}=await res.json();
     assert.equal(layout,1);
     const child=children.at(-1);
     const url=child.stdin.read().toString().trim();
     assert.match(token,/^[0-9a-f]{64}$/);
     assert.match(url.slice(base.length),/^\/output\/[0-9a-f]{64}\/$/);
     assert.ok(url.startsWith(base)&&!url.includes(token));
-    return {token,url,child};
+    return {token,url,child,resumeMs};
   }
   return {base,post,open,children};
 }
@@ -323,6 +327,69 @@ test('A cold renderer gets a separate startup grace period, then idle sessions e
   assert.equal((await fetch(url+'frame')).status,410);
   assert.equal(child.killed,true);
   assert.equal((await post('frame',token,png())).status,410);
+});
+
+test('A game stall clears both displays and shortcuts, then a fresh PNG resumes the same OBS window',async t=>{
+  const preview=createObsPreview();
+  const {base,open,post,children}=await fixture(t,{preview,idleMs:650,hotkeyProgram:'mockkeys'});
+  const {url,token,child,resumeMs}=await open();
+  assert.equal(resumeMs,90000);
+  const obs=base+preview.path+'frame',native=url+'frame';
+  const send=(data,writer=token)=>post('frame',writer,data,{
+    'X-Lunaria-Layout':JSON.stringify({x:0,y:0,w:1,h:1,aspect:1})});
+  const register=()=>post('keys',token,null,{'X-Lunaria-Keys':'chord:Z'});
+  const stream=await register();
+  const headers={'X-Lunaria-Poll':'1'};
+  const first=await send(png(11));
+  assert.equal(first.headers.get('X-Overlay-Resumed'),null);
+  for(const path of [native,obs])assert.deepEqual(Buffer.from(await (await fetch(path,{headers})).arrayBuffer()),png(11));
+  const [cleared,empty]=await Promise.all([
+    fetch(native,{headers:{...headers,'X-Lunaria-Painted':'1'}}),
+    fetch(obs,{headers:{...headers,'X-Last-Frame':'1','X-Read-Frame':'1'}})
+  ]);
+  assert.equal(cleared.status,204);
+  assert.equal(cleared.headers.get('X-Lunaria-Clear'),'1');
+  assert.equal(empty.status,204);
+  assert.equal(empty.headers.get('X-Lunaria-Idle'),null);
+  assert.equal(await stream.text(),'ready Z\n');
+  assert.equal(children[1].killed,true);
+  assert.equal((await register()).status,503);
+  assert.equal((await send(png(1),'bad')).status,410);
+  assert.equal((await send(Buffer.from('not a frame'))).status,400);
+  assert.equal(preview.stats.received,1);
+  assert.ok(!child.killed);
+  const read=Promise.all([native,obs].map(path=>fetch(path,{headers})));
+  const resumed=await send(png(22));
+  assert.equal(resumed.status,204);
+  assert.equal(resumed.headers.get('X-Overlay-Resumed'),'1');
+  assert.match(resumed.headers.get('access-control-expose-headers'),/X-Overlay-Resumed/);
+  assert.equal(resumed.headers.get('X-Overlay-Ready'),'0');
+  for(const current of await read)assert.deepEqual(Buffer.from(await current.arrayBuffer()),png(22));
+  assert.equal(children.length,2);
+  assert.equal((await send(png(33))).headers.get('X-Overlay-Resumed'),null);
+  assert.equal((await register()).status,200);
+  assert.equal((await post('stop',token)).status,204);
+  assert.equal(child.killed,true);
+});
+
+test('Stopping, quitting, replacing or timing out an idle OBS writer prevents any later resurrection',async t=>{
+  for(const reason of ['stop','quit','replace','expire']){
+    const preview=createObsPreview();
+    const {open,post,children}=await fixture(t,{preview,idleMs:240,resumeMs:reason==='expire'?220:5000});
+    const {token,url,child}=await open();
+    const send=()=>post('frame',token,png(42));
+    const read=()=>fetch(url+'frame');
+    const waiting=read();
+    assert.equal((await send()).status,204);
+    assert.equal((await waiting).status,200);
+    assert.equal((await read()).headers.get('X-Lunaria-Clear'),'1');
+    if(reason==='stop')assert.equal((await post('stop',token)).status,204);
+    if(reason==='quit')child.emit('exit');
+    if(reason==='replace')assert.notEqual((await open()).token,token);
+    if(reason==='expire')assert.equal((await read()).status,410);
+    assert.equal((await send()).status,410);
+    assert.equal(children.length,reason==='replace'?2:1);
+  }
 });
 
 test('Validated changes in studio geometry reach the same window only once, after its URL',async t=>{
