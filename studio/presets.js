@@ -13,7 +13,7 @@ const shapeRange={headSize:20,faceWidth:10,faceHeight:10,eyeSize:10,eyeGap:10,mo
 const defaults={
   emotion:80,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
   earrings:75,hairpin:65,damping:48,breath:60,reach:70,lipDelay:0,
-  wardrobe:0,accessory:1,eco:0,wideArms:false,eyeCorrection:1
+  wardrobe:0,accessory:1,wideArms:false,eyeCorrection:1
 };
 const baseLayout={placeX:.922,placeY:1,placeSize:1};
 const record=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
@@ -27,7 +27,7 @@ function validMotion(key,value){
   if(Object.hasOwn(shapeRange,key))return Math.abs(value-100)<=shapeRange[key];
   if(key==='lipDelay')return within(value,0,240)&&value%10===0;
   if(key==='accessory'||key==='wardrobe')return within(value,0,2);
-  if(key==='eco'||key==='eyeCorrection')return within(value,0,1);
+  if(key==='eyeCorrection')return within(value,0,1);
   return within(value,key==='reach'?30:0,100);
 }
 function validOffsets(joints){
@@ -73,13 +73,15 @@ function validate(p){
     throw Error('Invalid preset');
   return p;
 }
-// Earlier v1 snapshots included a retired pose and mix channel. Only
+// Earlier v1 snapshots included retired motion and expression controls. Only
 // normalize parsed imports, keeping the current capture and restore strict.
 function readPreset(p){
   if(p?.pose==='tongue')p.pose='happy';
   if(exact(p?.mix,'closedL','closedR','puff','tongue')&&within(p.mix.tongue,0,1))delete p.mix.tongue;
   for(const id of avatars){
     const profile=p?.profiles?.[id];
+    // Older exports stored the resolution toggle as a flag or 0/1.
+    if([false,true,0,1].includes(profile?.motion?.eco))delete profile.motion.eco;
     if(profile?.defaultPose==='tongue')profile.defaultPose='happy';
     const list=profile?.shortcuts;
     if(!Array.isArray(list)||!list.some(b=>b?.pose==='tongue'||b?.pose==='mixTongue'))continue;

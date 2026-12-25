@@ -552,23 +552,36 @@ export class TrackingFilter {
   shut={closedL:false,closedR:false};
   sustained={closedL:false,closedR:false};
   eyeHold=90;
+  partialHold={closedL:90,closedR:90};
   blinkUntil = {closedL:-Infinity,closedR:-Infinity};
+  lastWeakBlink=-Infinity;
 
   #sampleShoulders(sample,time){
     // The body detector updates more slowly than the face. A repeated
     // skeleton must never confirm its own jump or extend a stale hold.
     const stamp=sample.sampleTime??time;
     if(![stamp,sample.roll,sample.shift,sample.height].every(Number.isFinite)||
-       stamp<=this.shoulderStamp)return;
-    const interval=stamp-this.shoulderStamp;
+       stamp<=this.shoulderStamp||time-stamp>480)return;
+    const gap=stamp-this.shoulderStamp;
     this.shoulderStamp=stamp;
-    if(this.shoulders&&this.neutralShoulders&&interval<300){
-      const change=shoulderChange(sample,this.shoulders);
-      if(change>1&&(!this.pendingShoulders||shoulderChange(sample,this.pendingShoulders)>.6*change)){
+    // Idle body scans may alternate with hand scans. Measure the interval
+    // between distinct skeletons, independently of the faster face clock.
+    // A missing scan must not turn into an indefinitely extended hold.
+    const previous=this.received-this.lastShoulders;
+    const hold=this.shoulderHold??150;
+    const prior=previous<hold+330?this.shoulders:this.neutralShoulders;
+    if(prior&&this.neutralShoulders){
+      const change=shoulderChange(sample,prior);
+      if(change>.8&&(gap>650||!this.pendingShoulders||shoulderChange(sample,this.pendingShoulders)>.6*change)){
         this.pendingShoulders=sample;
         return;
       }
+      // Dampen small alternating errors without delaying a confirmed shrug.
+      const mix=.32+.68*ease((change-.07)/.48);
+      if(mix<1)sample={...sample,roll:lerp(prior.roll,sample.roll,mix),
+        shift:lerp(prior.shift,sample.shift,mix),height:lerp(prior.height,sample.height,mix)};
     }
+    this.shoulderHold=gap<=650?clamp(Math.max(hold*.86,gap*1.4+45),150,560):150;
     this.pendingShoulders=null;
     this.shoulders=sample;
     this.neutralShoulders??=sample;
@@ -655,12 +668,19 @@ export class TrackingFilter {
     const high=Math.max(target.closedL,target.closedR);
     const measured=fresh&&raw.eyeMeasured&&!raw.eyeCovered&&!raw.eyeMissing;
     const previousLid=Math.max(this.pose.closedL,this.pose.closedR);
-    const snap=measured&&low>.50&&high>.61&&high-low<.34&&elapsed<170&&low-previousLid>.28;
+    const fastEdge=measured&&low>.50&&high>.61&&high-low<.34&&elapsed<170&&low-previousLid>.28;
     // A sparse sample can catch just one edge of a blink. A sharp paired
     // change from open warrants a short contact, not a new held-eye state.
     const sparse=measured&&elapsed>=135&&elapsed<260;
-    const peak=sparse&&elapsed>=170&&previousLid<.25&&low>.53&&high>.61&&
+    const slowEdge=sparse&&elapsed>=170&&previousLid<.25&&low>.53&&high>.61&&
       high-low<.20&&Math.abs(target.yaw)<.70;
+    // A run of alternating open/partial samples is usually tracking noise.
+    // Preserve the first edge and re-arm only after the run has stopped.
+    // Full contact and unilateral winks bypass this check.
+    const weakEdge=(fastEdge||slowEdge)&&high<.76;
+    const repeat=weakEdge&&time-this.lastWeakBlink<520;
+    if(weakEdge)this.lastWeakBlink=time;
+    const snap=fastEdge&&!repeat,peak=slowEdge&&!repeat;
     // Bridge a single weak observation only while the very same wink
     // is still asymmetric. Playback frames cannot extend this deadline.
     const side=target.closedL>target.closedR?'closedL':'closedR';
@@ -698,6 +718,10 @@ export class TrackingFilter {
     // the face really disappears. Never extend this on an occluded frame.
     const cadence=Math.max(this.period,elapsed<480?Math.min(elapsed,130):interval);
     this.eyeHold=clamp(cadence*2.12+Math.min(delay,32),115,275);
+    // Only confirmed closures use eyeHold. At very slow capture rates
+    // cover one inference, retaining at least 75 ms to fade before expiry.
+    const verySlow=measured&&elapsed>=260&&elapsed<360;
+    if(verySlow)this.eyeHold=clamp(elapsed+arrival-this.received,this.eyeHold,405);
     this.jawHold=clamp(2*cadence+Math.min(delay,60),150,310);
     // Slow inference can consume some of the hold before the first paint:
     // faceReceived grants at most 175 ms of arrival credit. Bridge one
@@ -753,7 +777,12 @@ export class TrackingFilter {
         // Limit the extra travel allowed for a slow detector once two
         // samples establish its direction. Keep the initial lean responsive.
         const threshold=(yaw?.33:.18)+.0035*Math.min(elapsed,65);
-        const suspect=!profile&&!recovering&&(elapsed<95||this.yawDelta!=null)&&
+        // A blink or lost landmark can briefly move the inferred eye
+        // midpoint, lifting the entire torso. Confirm vertical jumps on a
+        // second capture even at slow rates and with a fitted face.
+        const jump=key==='y'&&!first&&elapsed<340&&
+          Math.abs(target.y-this.accepted.y)>.14;
+        const suspect=jump||!profile&&!recovering&&(elapsed<95||this.yawDelta!=null)&&
           Math.abs(target[key]-this.accepted[key])>threshold;
         const confirmed=pending!=null && Math.sign(pending-previous[key])===Math.sign(offset)
           && Math.abs(target[key]-pending)<Math.abs(offset)*.65;
@@ -770,7 +799,8 @@ export class TrackingFilter {
       // Filter small deviations more heavily, but keep blinks fast.
       const rate=yaw?lerp(turning?18:9,105,movement):
         eyelids.has(key) ? lerp(37,130,movement) : lerp(16,84,movement);
-      const responsiveLid=eyelids.has(key)&&(!recovering||(sparse&&target[key]<.18));
+      const responsiveLid=eyelids.has(key)&&(!recovering||((sparse||verySlow)&&target[key]<.18)||
+        (verySlow&&this.sustained[key]));
       const speedLimit=head.has(key)?(yaw&&!recovering?10:8):(responsiveLid?60:22);
       const limit=speedLimit*seconds;
       // Carry through only a confirmed continuation. Otherwise a variable
@@ -790,6 +820,15 @@ export class TrackingFilter {
         // Limit the lead on the first sample after a stop or reversal.
         if(yaw&&!turning)this.velocity[key]*=Math.min(.4,.011/seconds)*movement;
       }
+    }
+    // A slow camera can take more than 90 ms to deliver the next squint.
+    // Keep its measured aperture until the next expected result, including
+    // any arrival delay beyond the 175 ms credit. Reserve the entire fade
+    // before face expiry. Contact and reopening keep their own timing.
+    const partial=measured&&!peak&&elapsed<300?
+      clamp(Math.max(elapsed,this.period)+interval+arrival-this.received,90,480-155):90;
+    for(const key of eyelids){
+      this.partialHold[key]=!this.shut[key]&&target[key]>0?partial:90;
     }
     // These optional channels already use the detector's capture clock.
     // Do not include them in required channels or exported calibration.
@@ -812,7 +851,8 @@ export class TrackingFilter {
     const result={};
     for (const key of channels) {
       const fade=key==='jaw' ? ease((age-this.vowelHold)/Math.min(70,480-this.vowelHold)) :
-        eyelids.has(key) ? ease((age-(this.sustained[key]?this.eyeHold:90))/155) : ease((age-140)/340);
+        eyelids.has(key) ? (this.sustained[key]?ease((age-this.eyeHold)/Math.min(155,480-this.eyeHold)):
+          ease((age-this.partialHold[key])/155)) : ease((age-140)/340);
       const speed=head.has(key)&&this.received===this.faceReceived?(this.velocity[key]||0)/1000:0;
       const prediction=speed?speed*leadMs(faceAge,this.facePeriod,Math.abs(speed)):0;
       const contact=eyelids.has(key)&&(time<this.blinkUntil[key]||time<this.pairHoldUntil||
@@ -822,7 +862,7 @@ export class TrackingFilter {
     const gestureWeight=1-ease((age-this.jawHold)/95);
     result.puff=(this.pose.puff??0)*gestureWeight;
     if(this.shoulders && this.neutralShoulders){
-      const weight=1-ease((time-this.lastShoulders-150)/330);
+      const weight=1-ease((time-this.lastShoulders-(this.shoulderHold??150))/330);
       const delta=key=>this.shoulders[key]-this.neutralShoulders[key];
       result.shoulderTilt=clamp(delta('roll'),-.38,.38)*weight;
       result.shoulderShift=clamp(delta('shift'),-.55,.55)*weight;

@@ -1,5 +1,6 @@
 import {liveCheck} from './live-check.js';
 import {avatarWindow} from './avatar-window.js';
+import {studioOrigin} from './game-overlay.js';
 import {createShareWindow} from './share-window.js';
 import {prepareAvatar} from './refresh.js';
 import {BlinkGate,HeadContinuity} from './physics.js';
@@ -73,8 +74,7 @@ function writeSetting(key,value){
 let time = 0, paused = false, selected = 'happy';
 let lostInput=false;
 let tracking = 'off', toastTimer, drag, uiTimer;
-let model,mirrorQuality=1,slowWindows=0,fastWindows=0;
-let previewStride=1,previewIndex=0,previewDirty=true,lastPixelRatio;
+let model,lastPixelRatio,syncGlobalKeys;
 // Check browser support without opening a camera, microphone or audio context.
 // A missing API should leave the other tools and the offline demo usable.
 const policy=document.permissionsPolicy??document.featurePolicy;
@@ -101,15 +101,11 @@ if(!canRecord)$('monitorHint').textContent='울림을 막으려면 이어폰을 
 const voice=canVoice?setupVoice($,toast,canRecord):null;
 const output=connectOutput($,toast,()=>{popout.update();syncClock();});
 const popout=avatarWindow($,toast,()=>{
-  if(!popout.active){
-    model?.releaseMirror?.();
-    previewStride=mirrorQuality=1;
-    previewIndex=slowWindows=fastWindows=0;
-  }
+  if(!popout.active)model?.releaseMirror?.();
   resize();
   syncClock();
 },window,output,()=>({width:window.screen?.width||stage.clientWidth,height:window.screen?.height||stage.clientHeight,
-  settings,project,quality:mirrorQuality}),
+  settings,project}),
   {recording:()=>!!recording,stopRecording,hidePreviews(){alignment.close();updateJoints(null,false);}});
 const gameScene=popout.scene;
 const sharing=createShareWindow($,window,()=>syncClock());
@@ -503,6 +499,50 @@ shakeButton.onclick=()=>shake.start();
 const keys=expressionKeys(name=>selectPose(name,true),poses.map(b=>b.dataset.pose),shakeButton.onclick);
 const keymap=shortcutEditor($,poses,keys,readJSON,writeSetting);
 const backgrounds=setupBackgrounds($);
+if(/Mac/.test(navigator.platform||'')&&window.location?.origin===studioOrigin){
+  const mode=$('keyPriority'),note=$('keyConnection');
+  $('globalKeys').hidden=false;
+  // Plain letters block typing in other apps. Never restore that mode
+  // from a file or re-enable it for the next broadcast.
+  try{if(window.localStorage.getItem('lunaria.globalKeys')==='off')mode.value='off';}catch{}
+  let request;
+  syncGlobalKeys=()=>{
+    const letters=keys.letters;
+    const plain=mode.value==='plain';
+    $('plainWarning').hidden=!plain;
+    const disabled=mode.value==='off'?'스튜디오 안에서만 작동해요.':
+      !letters?'먼저 단축키를 지정하세요.':
+      plain&&letters.length>12?'게임용은 단축키를 12개 이하로 줄여 주세요.':
+      !popout.mirroring?'Mac에서 루나리아 OBS를 연결하면 활성화돼요.':'';
+    if(disabled){
+      popout.syncKeys(null);
+      request=null;
+      note.textContent=disabled;
+      return;
+    }
+    const next=mode.value+':'+letters;
+    if(request===next)return;
+    request=next;
+    note.textContent='Mac에 단축키 등록 중…';
+    const report=active=>{
+      if(request!==next)return;
+      if(!active){
+        note.textContent='등록할 수 없어요. 최신 루나리아 OBS 연결과 키 충돌을 확인하세요.';
+        return;
+      }
+      const missing=[...letters].filter(k=>!active.includes(k));
+      note.textContent='다른 창에서도 사용 중 · '+[...active].join(' ')+
+        (missing.length?' · 등록 실패 '+missing.join(' '):'');
+    };
+    if(!popout.syncKeys(next,keys.remote,keys.clear,report))report(null);
+  };
+  keys.watch(syncGlobalKeys);
+  mode.onchange=()=>{
+    try{window.localStorage.setItem('lunaria.globalKeys',mode.value==='off'?'off':'chord');}catch{}
+    syncGlobalKeys();mode.blur?.();
+  };
+  syncGlobalKeys();
+}
 
 const layoutKey='lunaria.broadcastLayout';
 const placement={placeX:.922,placeY:1,placeSize:1};
@@ -574,7 +614,7 @@ bindControls(avatar);
 
 function motionControls(){
   const data=Object.fromEntries(inputs.map(el=>[el.id,Number(el.value)]));
-  for(const k of ['wardrobe','accessory','eco','wideArms','eyeCorrection'])data[k]=settings[k];
+  for(const k of ['wardrobe','accessory','wideArms','eyeCorrection'])data[k]=settings[k];
   return data;
 }
 function saveMotion(){
@@ -585,9 +625,8 @@ function looks(){
   settings.eyeCorrection=$('eyeCorrection').checked?1:0;
   settings.wardrobe=Number($('wardrobe').value)||0;
   settings.accessory=Number($('accessory').value??1);
-  settings.eco=$('eco').checked?1:0;
 }
-for(const key of ['wardrobe','accessory','eco','eyeCorrection'])$(key).onchange=()=>{
+for(const key of ['wardrobe','accessory','eyeCorrection'])$(key).onchange=()=>{
   if(key==='eyeCorrection')blinks.reset();
   looks();saveMotion();resize();$(key).blur?.();
 };
@@ -609,7 +648,6 @@ function restoreProfile(id){
     sync(input);
   }
   $('wideArms').checked=settings.wideArms=data.wideArms===true;
-  $('eco').checked=data.eco===1;
   $('eyeCorrection').checked=data.eyeCorrection!==0;
   $('accessory').value=String([0,1,2].includes(data.accessory)?data.accessory:1);
   $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
@@ -631,7 +669,7 @@ $('reset').onclick = ()=>{
   keys.clear();
   inputs.forEach(input=>{input.value=input.defaultValue;sync(input);});
   useDefault('happy',true);
-  $('wardrobe').value='0';$('accessory').value='1';$('eco').checked=false;
+  $('wardrobe').value='0';$('accessory').value='1';
   $('eyeCorrection').checked=true;blinks.reset();
   redrawFaces();
   looks();keymap.reset();resize();
@@ -670,12 +708,10 @@ $('expand').onclick = async ()=>{
   } catch { toast('브라우저에서 전체 화면을 열 수 없어요.'); }
 };
 
-function resize(full=false) {
-  previewDirty=full===true;
+function resize() {
   lastPixelRatio=devicePixelRatio;
-  const scale=full===true?1:Math.min(settings.eco?.67:1,model?.budget?.scale??1);
   const {clientWidth,clientHeight}=gameScene.fit();
-  const ratio=scale*Math.min(settings.eco?1:2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
+  const ratio=Math.min(2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
   const w=Math.max(1,Math.round(clientWidth*ratio)),h=Math.max(1,Math.round(clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
@@ -713,11 +749,10 @@ let pendingShots=0;
 const finalizing=new Set();
 $('capture').onclick = ()=>{
   if (!model||!rig.settings) return;
-  resize(true);
+  resize();
   const shot=captureCanvas();
   model.render(rig,view);
   paintShot(shot);
-  // The next preview frame restores its adaptive resolution.
   pendingShots++;
   try{shot.toBlob(blob=>{
     pendingShots--;
@@ -870,49 +905,22 @@ function showTracking(pose,now){
 let frameCount=0,statsSince;
 function showPerformance(now){
   if(statsSince==null||now-statsSince>3000){
-    if(statsSince!=null&&popout.mirroring){
-      mirrorQuality=.4;
-      previewStride=3;
-    }
     popout.sampleRate(now);
-    statsSince=now;frameCount=0;slowWindows=fastWindows=0;return;
+    statsSince=now;frameCount=0;return;
   }
   frameCount++;
   const elapsed=now-statsSince;
   if(elapsed<1000)return;
   const rate=Math.round(frameCount*1000/elapsed);
   const accepted=popout.sampleRate(now);
-  // Keep physical size and the underlying camera resolution independent
-  // of encoding quality. Slow encoders get fewer pixels, never stale poses.
-  if(popout.mirroring){
-    const effective=Math.min(rate,accepted??rate);
-    slowWindows=effective<31?slowWindows+1:0;
-    fastWindows=effective>=31?fastWindows+1:0;
-    // Drop the cost of a second GPU pass first. Keep the rig, encoder and
-    // sensor clocks independent of the local preview's cadence.
-    if(effective<12){mirrorQuality=.4;previewStride=3;}
-    else if(effective<30||slowWindows>=2){
-      mirrorQuality=Math.max(.4,mirrorQuality-(effective<30?.2:.1));
-      if(rate<30)previewStride=2;
-      slowWindows=0;
-    }
-    if(fastWindows>=3)previewStride=1;
-    // Recover intermediate sizes before probing the expensive full image.
-    // Do not oscillate between full size and reduced detail every second.
-    if(fastWindows%3===0&&fastWindows>0&&(mirrorQuality<.79||fastWindows>=9)){
-      mirrorQuality=Math.min(1,Math.round(mirrorQuality*10+2)/10);
-      if(fastWindows>=9)fastWindows=0;
-    }
-  }else{slowWindows=fastWindows=0;mirrorQuality=previewStride=1;}
   $('renderRate').textContent=rate+' FPS';
   const stats=$('performance'), lag=camera.processingMs;
   stats.hidden=!camera.active&&accepted===null;
   if(!stats.hidden){
-    const reduced=model.budget?.scale<.98||camera.reduced||mirrorQuality<1;
     const trackingRate=camera.active?'얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · 처리 '+
       (Number.isFinite(lag)?Math.round(lag)+' ms':'대기 중'):'';
     stats.textContent=[trackingRate,accepted!==null?'투명 창 전송 '+accepted+' FPS':'',
-      reduced?'부하 자동 조절 중':''].filter(Boolean).join(' · ');
+      camera.active&&camera.reduced?'얼굴 인식 부하 조절 중':''].filter(Boolean).join(' · ');
   }
   frameCount=0;statsSince=now;
   updateNotice();
@@ -951,8 +959,9 @@ function drawFrame(now) {
     indicator.dataset.active=String(speech.speaking);
     indicator.textContent=speech.speaking?'말소리 감지 · 입 모양 연동 중':'마이크 연결됨 · 말소리 대기';
   }
+  const externalEyes=external?.closedL!==undefined||external?.closedR!==undefined;
   const corrected=blinks.sample(live,now,settings.eyeCorrection&&trackingFace&&
-    (external?.closedL!==undefined||external?.closedR!==undefined||camera.guide?.step!=='eyes'));
+    (externalEyes||camera.guide?.step!=='eyes'),externalEyes?vts.lastFace:camera.lastFace);
   if(external)$('trackingCheck').hidden=true;
   else showTracking(vts.connected?local:corrected,now);
   const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
@@ -994,7 +1003,7 @@ function drawFrame(now) {
   const reacting=!!live && trackingFace && (!!external || !camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
   const held=dog?keys.sampleMixes():{};
-  const mixed=mixer.sample(mixer.react(pose,dt,reacting),style,dt,action,greeting.weight,shortcutBlend,
+  const mixed=mixer.sample(mixer.react(pose,dt,reacting,settings.eyeCorrection),style,dt,action,greeting.weight,shortcutBlend,
     dog?{...appliedMix,...held}:undefined);
   const goal=shake.sample(mixed,dt);
   if(shakeButton.disabled!==shake.active)shakeButton.disabled=shake.active;
@@ -1003,13 +1012,9 @@ function drawFrame(now) {
   delete goal.nodes;
   rig.step(goal,dt,time,acting,hands);
   output.send(goal,time,acting,hands,frameClock.stamp);
-  const preview=!!recording||gameScene.active||(!document.hidden&&
-    (!popout.mirroring||alignment.active||previewDirty||++previewIndex%previewStride===0));
+  const preview=!!recording||gameScene.active||!document.hidden;
   if(preview||popout.active||sharing.avatar){
-    if(model.budget){
-      if(model.budget.update(dt))previewDirty=true;
-      if(preview&&(previewDirty||lastPixelRatio!==devicePixelRatio||gameScene.active))resize();
-    }
+    if(preview&&(lastPixelRatio!==devicePixelRatio||gameScene.active))resize();
     const mode=broadcastView();
     view.broadcast=mode;
     if(popout.active){
@@ -1044,6 +1049,7 @@ function onDesktopTick(){
   if(document.hidden&&model&&popout.active)renderFrame(performance.now());
 }
 function syncClock(){
+  syncGlobalKeys?.();
   const live=output.active||recording||popout.active||gameScene.active||sharing.active;
   popout.syncTicks(document.hidden&&popout.active&&model?onDesktopTick:null);
   if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
@@ -1059,6 +1065,7 @@ function syncClock(){
 document.addEventListener('visibilitychange',syncClock);
 window.addEventListener('pagehide',()=>{
   popout.syncTicks(null);
+  popout.syncKeys(null);
   backgroundClock?.terminate();
   backgroundClock=null;
 });

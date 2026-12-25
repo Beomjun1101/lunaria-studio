@@ -2,7 +2,7 @@ import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import assert from 'node:assert/strict';
-import {RenderBudget,FrameClock,PoseStream,interval,validFrame} from '../studio/clock.js';
+import {FrameClock,PoseStream,interval,validFrame} from '../studio/clock.js';
 import {connectOutput} from '../studio/output-control.js';
 import {drawMaltese} from '../studio/maltese.js';
 import {Rig,rest,demo} from '../studio/physics.js';
@@ -47,16 +47,43 @@ test('Switching to the background preserves deadlines across different time orig
   assert.equal(count,96);
 });
 
-test('Software rendering backs off under sustained load and recovers gradually',()=>{
-  const budget=new RenderBudget();
-  for(let i=0;i<240;i++)budget.update((i%15===0?2:1)/32);
-  assert.equal(budget.scale,1);
-  for(let i=0;i<100;i++)budget.update(2/32);
-  assert.equal(budget.scale,.42);
-  for(let i=0;i<300;i++)budget.update(1/32);
-  near(budget.scale,.49);
-  for(let i=0;i<3000;i++)budget.update(1/32);
-  assert.equal(budget.scale,1);
+test('OBS keeps the full device resolution across slow frames and legacy studio settings',async()=>{
+  const source=readFileSync(new URL('../studio/overlay.js',import.meta.url),'utf8').replace(/^import .*$/gm,'');
+  let feed,tick,now=0,paints=0,resizes=0;
+  const canvas=new Proxy({dataset:{avatar:'maltese'},style:{}},{
+    set(target,key,value){
+      if(key==='width'||key==='height')resizes++;
+      target[key]=value;
+      return true;
+    }
+  });
+  class EventSource {
+    static CLOSED=2;
+    constructor(){feed=this;}
+    addEventListener(){}
+  }
+  const context={
+    document:{querySelector:()=>canvas},FrameClock,PoseStream,Rig,EventSource,
+    createModel:async()=>({select(){},render(){paints++;}}),
+    performance:{now:()=>now},location:{hash:''},innerWidth:1280,innerHeight:720,devicePixelRatio:2,
+    fetch:async()=>({}),requestAnimationFrame(fn){tick=fn;}
+  };
+  await runInNewContext('(async()=>{'+source+'})()',context);
+  const draw=()=>{
+    feed.onmessage({data:JSON.stringify({stamp:now,time:now/1000,goal:rest,hands:[],
+      settings:now<1000?{}:{eco:1}})});
+    tick(now);
+  };
+  for(const hz of [32,12,24,30])for(let i=0;i<hz*2;i++){
+    draw();
+    assert.deepEqual([canvas.width,canvas.height],[2160,1215]);
+    now+=1000/hz;
+  }
+  assert.ok(paints>180);
+  assert.equal(resizes,2);
+  context.innerWidth=960;context.innerHeight=540;
+  draw();
+  assert.deepEqual([canvas.width,canvas.height],[1920,1080]);
 });
 
 test('Receiver bridges a dropped packet, takes the short wrist turn and drops stale poses',()=>{

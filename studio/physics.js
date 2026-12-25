@@ -36,10 +36,53 @@ export function demo(time) {
 // Only the measured lids go through this gate. A wink, the laugh key
 // and calibration are independent. Keep the first blink latency-free.
 const relaxOpenLid=v=>v-.72*v*(1-ease((v-.05)/.25));
+// A single uncertain landmark can last several paints on a slow webcam.
+// Confirm a squint on the capture clock, independently for each eye. Clear
+// contact, winks and reopening must still reach the rig on the first paint.
+function stableLid(lid,raw,now,elapsed,stamp,opposite){
+  // A brief wink followed by a second weak closure on that same side
+  // often comes from the cheek lifting. A sustained wink wins on the
+  // next distinct capture. Never mask a bilateral blink or the other eye.
+  if(raw<=.18){
+    if(lid.wink!=null&&now-lid.wink<300)lid.released=now;
+    lid.wink=lid.bounce=null;
+  }else if(raw>=.69&&opposite<.31){
+    if(now-lid.released<=275){
+      lid.bounce??={stamp,now};
+      if(Number.isFinite(stamp)?stamp===lid.bounce.stamp:now-lid.bounce.now<110)return lid.value;
+    }
+    lid.released=undefined;
+    lid.wink??=now;
+  }else if(opposite>=.50)lid.wink=lid.bounce=lid.released=undefined;
+  const v=relaxOpenLid(raw);
+  if(lid.value==null||v>=.69||v<=.10){
+    lid.pending=null;
+    lid.value=lid.target=v;
+    return v;
+  }
+  const change=Math.abs(v-lid.target);
+  if(lid.target<.69&&change>.10){
+    if(!lid.pending||Math.abs(v-lid.pending.value)>.12)lid.pending={stamp,now,value:v};
+    // Hot-updated studios predating capture stamps only have a paint clock.
+    if(Number.isFinite(stamp)?stamp!==lid.pending.stamp:now-lid.pending.now>=150){
+      lid.target=v;
+      lid.pending=null;
+    }
+  }else{
+    lid.pending=null;
+    if(change>.035)lid.target=v;
+  }
+  lid.value=lerp(lid.value,lid.target,1-Math.exp(-elapsed/80));
+  return lid.value;
+}
 export class BlinkGate {
-  reset(){this.started=this.repeat=this.reopened=undefined;}
-  sample(pose,now,enabled=true){
+  reset(){
+    this.started=this.repeat=this.reopened=undefined;
+    this.left=this.right=undefined;
+  }
+  sample(pose,now,enabled=true,stamp){
     if(!enabled||!pose||now-this.last>300)this.reset();
+    const elapsed=clamp(now-this.last,0,100);
     this.last=now;
     if(!enabled||!pose)return pose;
     const low=Math.min(pose.closedL,pose.closedR),high=Math.max(pose.closedL,pose.closedR);
@@ -57,9 +100,9 @@ export class BlinkGate {
       this.repeat=now;
       return {...pose,closedL:0,closedR:0};
     }else if(low>.69)this.started=now;
-    // Apply after timing the blink, tapering to zero before half closure.
-    if(low<.30)return {...pose,closedL:relaxOpenLid(pose.closedL),closedR:relaxOpenLid(pose.closedR)};
-    return pose;
+    const closedL=stableLid(this.left??={},pose.closedL,now,elapsed,stamp,pose.closedR);
+    const closedR=stableLid(this.right??={},pose.closedR,now,elapsed,stamp,pose.closedL);
+    return closedL===pose.closedL&&closedR===pose.closedR?pose:{...pose,closedL,closedR};
   }
 }
 
@@ -209,7 +252,7 @@ export class ExpressionMixer {
   settle=0;
   shoulders=0;
 
-  react(input,dt,enabled=true){
+  react(input,dt,enabled=true,correctEyes=true){
     // Use the measured expression *before* presets. A resting smile or
     // speech alone must never trigger a laugh. Lift first, then settle the
     // chin. Follow slower jaw changes rather than bobbing on each syllable.
@@ -231,8 +274,11 @@ export class ExpressionMixer {
       (1-ease((eyes-.28)/.40));
     // Preserve the actual asymmetric eyelid pose, including the open
     // side, throughout the smile. Explicit laugh keys are mixed later.
-    const laugh=ease((joy-.56)/.22);
-    const squeeze=lerp(.48*joy+.38*joy*eyes,1,laugh)*(1-wink);
+    // Use the slower cheek motion for automatic smiles. Jaw peaks between
+    // syllables should not keep triggering the full laugh pose.
+    const lidJoy=correctEyes?Math.min(joy,.62*this.lift+.38*this.settle):joy;
+    const laugh=ease((lidJoy-.56)/(correctEyes?.17:.22));
+    const squeeze=lerp(.48*lidJoy+.38*lidJoy*eyes,1,laugh)*(1-wink);
     for(const key of ['closedL','closedR'])pose[key]+=squeeze*(1-pose[key]);
     const room=1-.7*ease(Math.max(Math.abs(input.pitch),Math.abs(input.roll)));
     const pulse=(this.lift-this.settle)*room;
@@ -688,6 +734,25 @@ export class Rig {
       [key,Object.assign(new LidMotion(),this.lids?.[key])]));
   }
 
+  // Watch for quick reversals, not the size of a single intentional glance.
+  // Run once per input frame, independent of physics substeps. A noisy axis
+  // centres both pupils together until the tracker settles on a direction.
+  steadyGaze(goal,dt,enabled){
+    if(!enabled){this.fixation=null;return;}
+    if(Math.min(goal.closedL,goal.closedR)>.60)return;
+    const x=clamp(goal.gazeX||0,-1,1),y=clamp(goal.gazeY||0,-1,1);
+    const f=this.fixation??={x:0,y:0,dx:0,dy:0,age:1,hold:0};
+    f.age+=dt;
+    f.hold=Math.max(0,f.hold-dt);
+    const dx=x-f.x,dy=y-f.y;
+    if(dx*dx+dy*dy<.16)return;
+    if(f.hold>0||(f.age<=.22&&dx*f.dx+dy*f.dy<-.07)){
+      if(!f.hold)this.velocity.gazeX=this.velocity.gazeY=0;
+      f.hold=.24;
+    }
+    f.dx=dx;f.dy=dy;f.x=x;f.y=y;f.age=0;
+  }
+
   // Coordinates are expressed in the original 1086 x 1448 illustration.
   step(goal, dt, time, settings, hands = []) {
     const duration=clamp(dt,1/1000,3/32);
@@ -701,6 +766,7 @@ export class Rig {
     }
     this.trackedHead=null;
     this.settings={...defaults,...settings,handUnit:this.profile.handUnit};
+    this.steadyGaze(goal,duration,this.settings.eyeCorrection!==0);
     for(let step=1;step<=steps;step++){
       this.time=lerp(start,time,step/steps);
       this.advance(goal,duration/steps,this.time,this.settings,hands);
@@ -732,9 +798,10 @@ export class Rig {
         // around both straight-ahead and off-centre fixation points.
         if(Math.min(goal.closedL,goal.closedR)>.60){this.velocity[key]=0;continue;}
         const limit=key==='gazeX'?.68:.54;
-        const aim=limit*clamp(target,-1,1)*ease((Math.abs(target)-.07)/.21);
+        const centred=this.fixation?.hold>0;
+        const aim=centred?0:limit*clamp(target,-1,1)*ease((Math.abs(target)-.07)/.21);
         const delta=aim-pose[key];
-        const error=-Math.sign(delta)*Math.max(0,Math.abs(delta)-.022);
+        const error=centred?-delta:-Math.sign(delta)*Math.max(0,Math.abs(delta)-.022);
         const rate=32,decay=Math.exp(-rate*dt);
         const tangent=this.velocity[key]+rate*error;
         pose[key]=clamp(pose[key]+clamp((error+tangent*dt)*decay-error,-5*dt,5*dt),-limit,limit);
@@ -742,7 +809,7 @@ export class Rig {
       }else if(bodyChannels.has(key)){
         // Critically damped response. Velocities are carried across a new
         // expression, head reversal or dropped camera sample.
-        const rate=key==='x'||key==='y'?23:27;
+        const rate=key==='y'?14:key==='x'?23:27;
         const error=pose[key]-target;
         const tangent=this.velocity[key]+rate*error;
         const decay=Math.exp(-rate*dt);
@@ -757,7 +824,7 @@ export class Rig {
     // Low-amplitude breathing movement falls away when tracking a turn.
     const still=1-ease((Math.abs(pose.yaw)+Math.abs(pose.roll))/.28);
     this.idleGaze=still*(.055*Math.sin(time*.76)+.023*Math.sin(time*1.68))*settings.breath/60;
-    if(settings.eyeCorrection!==0)this.idleGaze*=.14;
+    if(settings.eyeCorrection!==0)this.idleGaze*=this.fixation?.hold>0?0:.14;
     this.yaw = clamp(pose.yaw * turn, -1, 1);
     this.nod = clamp(pose.pitch * turn, -1, 1);
     this.roll = clamp(pose.roll * turn, -1, 1) * .265;
@@ -775,10 +842,11 @@ export class Rig {
     this.chin=this.crown(...this.profile.face.chin);
     // A shoulder shrug or tilt can move the sleeve without rotating the
     // face. Carry the correction through the same surface as the dress.
-    const response=1-Math.exp(-15*dt);
+    const response=1-Math.exp(-9*dt);
     this.shoulderTilt=lerp(this.shoulderTilt,clamp(goal.shoulderTilt||0,-.38,.38)*.54,response);
     this.shoulderShift=lerp(this.shoulderShift,clamp(goal.shoulderShift||0,-.55,.55)*95,response);
-    this.shoulderLift=lerp(this.shoulderLift,clamp(goal.shoulderLift||0,-.4,.4)*90,response);
+    const shrug=clamp(goal.shoulderLift||0,-.4,.4)*90;
+    this.shoulderLift+=clamp((shrug-this.shoulderLift)*response,-116*dt,116*dt);
     this.neckRoll=this.chestLean*.33+this.shoulderTilt;
     this.shoulderBreath=this.profile===avatars.maltese?
       -1.85*Math.sin(time*1.69-.37)*settings.breath/60:1.9*Math.sin(time*1.92)*settings.breath/60;

@@ -18,12 +18,29 @@ function sample(storage=memory(),voice={mode:'vcclient',pitch:3,robot:false}){
       defaultPose:'happy',layout:{placeX:.911,placeY:.98,placeSize:1.25},
       motion:{emotion:86,turn:70,sway:60,jewels:70,dress:70,elastic:58,front:80,rear:70,
         earrings:75,hairpin:65,damping:48,breath:60,reach:70,lipDelay:120,wardrobe:2,
-        accessory:2,wideArms:true,eco:0,eyeCorrection:1},
+        accessory:2,wideArms:true,eyeCorrection:1},
       shortcuts:[{code:'KeyG',pose:'shy',hold:true},{code:'Digit1',pose:'wink',hold:false}],
       joints:{'0eye':{x:10.5,y:0},'1elbow':{x:-73,y:104}}
     }
   },storage);
 }
+
+test('Retired resolution flags are ignored without changing either avatar or other saved settings',async()=>{
+  const current=sample(memory([['lunaria.motion',JSON.stringify({turn:41})]]));
+  for(const eco of [true,false,1,0]){
+    const old=sample(memory([['lunaria.motion',JSON.stringify({turn:41,eco})]]));
+    assert.deepEqual(old,current);
+    for(const profile of Object.values(old.profiles))profile.motion.eco=eco;
+    const clean=decodePreset(JSON.stringify(old));
+    assert.deepEqual(clean,current);
+    const storage=memory();
+    await restorePreset(storage,clean,value=>assert.deepEqual(value,current));
+    for(const key of ['lunaria.motion','lunaria.motion.maltese']){
+      assert.equal(Object.hasOwn(JSON.parse(storage.getItem(key)),'eco'),false);
+    }
+    assert.deepEqual(sample(storage),current);
+  }
+});
 
 test('Older v1 imports lose retired controls without resetting unrelated keys or expressions',async()=>{
   const p=sample();
@@ -127,7 +144,8 @@ test('v1 voice settings preserve both noise reduction choices and accept older f
 test('Default portable motion controls match the actual studio range and toggle defaults',()=>{
   const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
   const motion=sample().profiles.lunaria.motion;
-  for(const id of Object.keys(motion).filter(k=>!['wardrobe','accessory','eyeCorrection','eco','wideArms'].includes(k))){
+  assert.doesNotMatch(html,/id="eco"|저사양 모드/);
+  for(const id of Object.keys(motion).filter(k=>!['wardrobe','accessory','eyeCorrection','wideArms'].includes(k))){
     const field=html.match(new RegExp('<input [^>]*id="'+id+'"[^>]*>'))[0];
     assert.equal(Number(field.match(/value="([0-9.]+)"/)[1]),motion[id],id);
   }

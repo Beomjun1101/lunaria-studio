@@ -19,8 +19,7 @@ function draw(now){
   if(!clock.due(now))return;
   const current=stream.sample(clock.stamp);
   if(!current)return clear();
-  model.budget?.update(clock.seconds);
-  const ratio=Math.min(current.settings.eco?.67:1,model.budget?.scale??1)*Math.min(devicePixelRatio,current.settings.eco?1:2,2160/Math.max(innerWidth,innerHeight));
+  const ratio=Math.min(devicePixelRatio,2,2160/Math.max(innerWidth,innerHeight));
   const w=Math.round(innerWidth*ratio),h=Math.round(innerHeight*ratio);
   if(!w||!h)return;
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}

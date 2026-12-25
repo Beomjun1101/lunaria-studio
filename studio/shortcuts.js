@@ -46,11 +46,12 @@ export function expressionKeys(onSelect,poseIds=['happy'],onShake=()=>{}){
   const allowed=new Set([...poseIds,'laugh','wave','shake']);
   const pressed=new Set();
   const tapped=new Set();
-  let held=[],composing=false,pending='',bindings;
+  let held=[],composing=false,pending='',bindings,onBindings;
   function bind(list){
     if(!validBindings(list,allowed))return false;
     clear();
     bindings=new Map(list.map(b=>[b.code,b]));
+    onBindings?.();
     return true;
   }
   bind(defaults);
@@ -77,7 +78,11 @@ export function expressionKeys(onSelect,poseIds=['happy'],onShake=()=>{}){
        e.getModifierState?.('AltGraph')||composing||e.isComposing||e.keyCode===229||
        e.key==='Dead'||blocked(e))return;
     e.preventDefault();
-    if(pressed.has(code))return;
+    press(code);
+  });
+  function press(code){
+    const binding=bindings.get(code);
+    if(!binding||pressed.has(code))return;
     pressed.add(code);
     if(binding.pose==='shake'){
       // Independent one-shot. Do not interrupt a held face or wave.
@@ -94,11 +99,12 @@ export function expressionKeys(onSelect,poseIds=['happy'],onShake=()=>{}){
       held.push(code);
       pending=binding.pose;
     }
-  });
+  }
+  function release(code){
+    if(pressed.delete(code))held=held.filter(k=>k!==code);
+  }
   // Always release, even if focus or the input language changed.
-  window.addEventListener('keyup',e=>{
-    if(pressed.delete(e.code))held=held.filter(code=>code!==e.code);
-  },true);
+  window.addEventListener('keyup',e=>release(e.code),true);
   document.addEventListener('compositionstart',()=>{composing=true;clear();});
   document.addEventListener('compositionend',()=>{composing=false;});
   document.addEventListener('focusin',e=>{if(blocked(e))clear();});
@@ -107,6 +113,14 @@ export function expressionKeys(onSelect,poseIds=['happy'],onShake=()=>{}){
   window.addEventListener('pagehide',leave);
   return {
     bind,
+    watch(callback){onBindings=callback;},
+    get letters(){return [...bindings.keys()].map(code=>code.at(-1)).join('');},
+    remote(letter,down){
+      const code=codes.find(c=>c.at(-1)===letter);
+      if(!down)return release(code);
+      if(document.hasFocus?.()&&(editing(document.activeElement)||document.querySelector('dialog[open]')||composing))return;
+      press(code);
+    },
     enableMixes(enabled){
       clear();
       for(const id of mixes.keys())if(enabled)allowed.add(id);else allowed.delete(id);

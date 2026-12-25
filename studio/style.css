@@ -359,6 +359,10 @@ body.game-clean aside,body.game-clean #stage>:not(#avatar,#gameVideo){display:no
 .look-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .look-grid label{font-size:12px;color:#cec7f4}
 .look-grid select{margin-top:6px;padding:4px 8px;min-height:35px}
+#globalKeys{margin:0 0 16px}
+#globalKeys label{display:block;font-size:13px;margin-bottom:6px}
+#keyPriority{width:100%}
+#globalKeys #plainWarning{color:#ffcb99}
 #keyEditor[open] summary{margin-bottom:13px}
 .key-row{display:grid;grid-template-columns:48px minmax(0,1fr) minmax(82px,.9fr) 26px;gap:5px;align-items:center}
 .key-labels{font-size:12px;color:var(--secondary);padding-left:0}

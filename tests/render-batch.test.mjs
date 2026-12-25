@@ -87,7 +87,7 @@ test('Studio, transparent output and shared canvas use one projection per frame 
   model.dispose();
 });
 
-test('A small background portrait sheds geometry under load and a larger view restores detail',async t=>{
+test('A small background portrait keeps the full shared mesh through missed deadlines',async t=>{
   environment(t);
   const studio=surface(1920,1080),mirror=surface(480,640),share=surface(1920,1080);
   const model=await createModel(studio,'maltese'),rig=new Rig();
@@ -95,15 +95,18 @@ test('A small background portrait sheds geometry under load and a larger view re
   rig.step({...rest,pitch:.7,yaw:-.9},1/32,0,{avatar:1,placeSize:1});
   const viewport={x:0,y:0,scale:.24};
   model.render(rig,null,mirror,viewport);
-  for(let i=0;i<40;i++)model.budget.update(3/32);
-  assert.equal(model.budget.scale,.55);
-  model.budget.scale=.72;
+  for(let i=0;i<40;i++)assert.equal(model.budget.update(3/32),false);
+  assert.equal(model.budget.scale,1);
+  rig.settings.eco=1; // The sender may still have the previous studio open.
+  const original=rig.fringePoint.bind(rig);
+  let solves=0;
+  rig.fringePoint=(...args)=>{solves++;return original(...args);};
   model.render(rig,null,mirror,viewport);
   model.renderShared(rig,share,false);
-  const [full,small]=mirror.batches;
+  const [full,after]=mirror.batches;
   assert.equal(studio.batches.length,0);
-  assert.equal(full.layers.length,small.layers.length);
-  assert.ok(small.vertices.length<full.vertices.length*.75);
+  assert.equal(solves,29*33);
+  assert.deepEqual(after,full);
   assert.deepEqual(share.batches[0],full);
   model.dispose();
 });

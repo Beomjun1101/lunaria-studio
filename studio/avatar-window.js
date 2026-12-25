@@ -80,7 +80,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     const surface=scene.active?scene.fit():null;
     return mirrorFrame(surface?.clientWidth||studio.width||screen?.availWidth||1280,
       surface?.clientHeight||studio.height||screen?.availHeight||720,
-      screen,studio.settings??{placeSize:1},studio.project??projection,studio.quality);
+      screen,studio.settings??{placeSize:1},studio.project??projection);
   }
   function bounds(rect){
     const screen=window.screen;
@@ -402,7 +402,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     return canvas;
   }
   function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
-  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,syncTicks:bridge.syncTicks,get viewport(){return frame?.viewport;},
+  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,syncTicks:bridge.syncTicks,syncKeys:bridge.syncKeys,get viewport(){return frame?.viewport;},
     get mirroring(){return bridge.active;},
     get opening(){return opening||scene.pending;},get active(){return !!output||bridge.active;}};
 }

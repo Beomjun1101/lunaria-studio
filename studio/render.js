@@ -3,7 +3,6 @@ import {maltesePaths,makeMaltese,drawMaltese} from './maltese.js';
 import {clamp, ease, express, rest} from './physics.js';
 import {loadLunaria,bindLunaria} from './lunaria.js';
 import {makeFace} from './face.js';
-import {RenderBudget} from './clock.js';
 import {handSprites} from './hands.js';
 import {proportions,fitRig,fitLayers,headroom} from './proportions.js';
 
@@ -89,13 +88,9 @@ function preferCanvas(){
   return softwareOnly;
 }
 
-// Below about 430 portrait pixels we can reduce mesh work under pressure.
-// Keep the garment's horizontal seams, the facial centreline and a common
-// grid for the fringe and its shadow. Texture resolution is independent.
-const smallGrids=new Map([
-  ['knit',[18,56]],['dogFace',[28,30]],['nape',[12,10]],
-  ['fringe',[20,24]],['fringeShadow',[20,24]]
-]);
+// Older studio tabs gate preview resizing on this object after a live
+// avatar refresh. Keep that API inert until those tabs are reloaded.
+const fixedBudget=Object.freeze({scale:1,update:()=>false});
 
 // The studio, transparent window and shared window use different viewports
 // but the same solved vertices. Project once and stream a single packed
@@ -128,7 +123,6 @@ class Geometry {
   }
   draw=(key,cols,rows,project,opacity=1)=>{
     if(opacity<=0)return;
-    if(this.small&&smallGrids.has(key))[cols,rows]=smallGrids.get(key);
     const grid=this.grid(cols,rows);
     const layer=this.layers[this.count]??={};
     this.count++;
@@ -230,20 +224,7 @@ function renderer(canvas, parts) {
     gl.uniform4f(viewport,2*scale/canvas.width,-2*scale/canvas.height,
       x*2/canvas.width - 1,1-y*2/canvas.height);
   }
-  // Large high-DPI windows can miss deadlines on the GPU too.
-  // Reuse the frame clock budget with a higher resolution floor.
-  const budget=new RenderBudget();
-  const adjust=budget.update.bind(budget);
-  budget.gpu=true;
-  budget.update=dt=>{
-    const previous=budget.scale;
-    adjust(dt);
-    // Under sustained contention let a Retina preview drop to roughly
-    // one device pixel per CSS pixel. Output scale is managed separately.
-    budget.scale=Math.max(.55,budget.scale);
-    return budget.scale!==previous;
-  };
-  return {begin,submit,budget};
+  return {begin,submit};
 }
 
 // Browsers with GPU rendering disabled still use the same animated joints.
@@ -348,7 +329,7 @@ function canvasRenderer(canvas,parts) {
       main.restore();
     }
   }
-  return {begin,draw,budget:new RenderBudget()};
+  return {begin,draw};
 }
 
 // The wide view keeps a fixed scale, including during a wave. Pointer
@@ -646,7 +627,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
     if(active)dog.paint(pose,rig,undefined,shape);
-    else face.paint(pose,!primary.budget.gpu,shape);
+    else face.paint(pose,!primary.submit,shape);
     sharedHead=head;
     sharedRig=rig;
     // Both windows share a single face paint and Cubism update. The
@@ -665,12 +646,8 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     surface.begin(x,y,scale,crop?Math.round(y+1440*scale):h);
     // The software renderer subdivides in screen space at its own scale.
     if(!surface.submit)return paintLayers(rig,head,surface.draw);
-    const small=active&&(primary.budget.scale<.9||rig.settings.eco)&&
-      scale*Math.max(1,sharedShape?.width??1,sharedShape?.height??1)<=.30;
-    // A larger second viewport (e.g. a close-up share) needs full detail.
-    if(!geometry.ready||geometry.small&&!small){
-      geometry.reset();
-      geometry.small=small;
+    // Solve the full mesh once per frame regardless of viewport order.
+    if(!geometry.ready){
       paintLayers(rig,head,geometry.draw);
       geometry.ready=true;
     }
@@ -758,5 +735,5 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     staged=false;
     status('Live2D 연결됨');
   }
-  return {render,thumbnail,select,releaseMirror,renderShared,releaseShared,dispose,activate,get budget(){return primary.budget;}};
+  return {render,thumbnail,select,releaseMirror,renderShared,releaseShared,dispose,activate,budget:fixedBudget};
 }

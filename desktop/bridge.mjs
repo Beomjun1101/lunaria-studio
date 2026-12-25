@@ -9,7 +9,7 @@ import {desktopAvailable,desktopCommand} from './runtime.mjs';
 
 const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
 const random=()=>randomBytes(32).toString('hex');
-const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status','/overlay/ticks']);
+const routes=new Set(['/overlay/open','/overlay/frame','/overlay/stop','/overlay/status','/overlay/ticks','/overlay/keys']);
 
 // The hidden studio may lose both requestAnimationFrame and timer callbacks.
 // A pulse has no payload besides a newline. It never renews the session:
@@ -37,7 +37,7 @@ function streamTicks(session,res){
   pulse();
 }
 
-export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview}={}){
+export function createBridge({port=18765,spawn=launch,command=desktopCommand(process.platform),idleMs=12000,startupMs=45000,onWindow=()=>{},preview,hotkeyProgram}={}){
   let active;
   function end(session=active){
     if(!session||session!==active)return;
@@ -45,6 +45,7 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     clearTimeout(session.startup);
     clearTimeout(session.timer);
     session.ticks?.end();
+    session.stopKeys?.();
     session.portrait?.close();
     preview?.clear();
     session.child?.kill();
@@ -97,15 +98,19 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(h.origin!==studio)return res.writeHead(403).end();
     res.setHeader('Access-Control-Allow-Origin',studio);
     res.setHeader('Vary','Origin');
+    const keysRoute=req.url==='/overlay/keys';
     if(req.method==='OPTIONS'){
       const keys=(h['access-control-request-headers']||'').toLowerCase().split(',').map(s=>s.trim());
+      const allowed=keysRoute?'X-Lunaria-Overlay, Content-Type, X-Lunaria-Keys':'X-Lunaria-Overlay, Content-Type, X-Lunaria-Layout';
+      const names=allowed.toLowerCase().split(', ');
       if(h['access-control-request-method']!=='POST'||!keys.includes('x-lunaria-overlay')||
-          keys.some(k=>k!=='x-lunaria-overlay'&&k!=='content-type'&&k!=='x-lunaria-layout'))return res.writeHead(403).end();
+          keys.some(k=>!names.includes(k)))return res.writeHead(403).end();
       return res.writeHead(204,{'Access-Control-Allow-Methods':'POST',
-        'Access-Control-Allow-Headers':'X-Lunaria-Overlay, Content-Type, X-Lunaria-Layout',
+        'Access-Control-Allow-Headers':allowed,
         'Access-Control-Allow-Private-Network':'true','Access-Control-Max-Age':'600'}).end();
     }
     if(req.method!=='POST')return res.writeHead(405).end();
+    if(!keysRoute&&h['x-lunaria-keys']!==undefined)return res.writeHead(400).end();
     const token=h['x-lunaria-overlay'];
     if(!token)return res.writeHead(403).end();
     if(req.url!=='/overlay/frame'&&(h['transfer-encoding']||Number(h['content-length']||0)!==0))
@@ -123,6 +128,16 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
     if(!session||token!==session.token)return res.writeHead(410).end();
     if(req.url==='/overlay/stop'){end(session);return res.writeHead(204).end();}
     if(req.url==='/overlay/ticks')return streamTicks(session,res);
+    if(keysRoute){
+      // Only the active OBS studio writer can opt in. A key stream cannot
+      // open or renew a session and never goes to the OBS reader.
+      if(!preview)return res.writeHead(503).end();
+      try{
+        const {streamHotkeys}=await import('./hotkeys.mjs');
+        if(active!==session||res.destroyed)return res.writeHead(410).end();
+        return streamHotkeys(session,res,h['x-lunaria-keys'],spawn,hotkeyProgram);
+      }catch{return res.writeHead(503).end();}
+    }
     const status=await session.portrait.accept(h,req);
     if(status===204&&active===session){
       const first=!session.timer;

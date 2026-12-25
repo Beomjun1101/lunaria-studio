@@ -58,7 +58,7 @@ const clamp=(x,min,max)=>Math.max(min,Math.min(max,x));
 // Keep the same centre and waist fractions and the same apparent height
 // even when the destination monitor is wider or narrower. Only the padded
 // avatar region is transmitted. Its transparent margins allow limb motion.
-export function mirrorFrame(width,height,screen,settings,project,quality=1){
+export function mirrorFrame(width,height,screen,settings,project){
   // The desktop overlay spans the full monitor, including the Dock. Project
   // against its real aspect so a narrow settings panel cannot push a
   // right-aligned avatar towards the middle of a wider output.
@@ -85,8 +85,8 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
   // without changing the layout or reducing detail at the normal size.
   const fraction=1440*scale;
   const supersample=1+Math.min(1,fraction/.25);
-  const density=clamp(quality,.40,1)*Math.min(supersample*(screen?.availHeight||height),
-    (settings.eco?365:645)/fraction,1280/Math.max(px,py),
+  const density=Math.min(supersample*(screen?.availHeight||height),
+    645/fraction,1280/Math.max(px,py),
     Math.sqrt(1024*1024/(px*py)));
   const cols=Math.max(1,Math.floor(px*density)),rows=Math.max(1,Math.floor(py*density));
   // Re-anchor after quantizing the texture. A partially off-screen waist
@@ -100,13 +100,66 @@ export function mirrorFrame(width,height,screen,settings,project,quality=1){
 export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   let active=null,generation=0;
   const clock=()=>host.performance?.now()??performance.now();
-  const post=(action,token,body,layout,signal)=>host.fetch(endpoint+action,{
+  const post=(action,token,body,layout,signal,keys)=>host.fetch(endpoint+action,{
     method:'POST',credentials:'omit',redirect:'error',cache:action==='frame'?'default':'no-store',
     referrerPolicy:'no-referrer',mode:'cors',keepalive:action==='stop',
     signal:signal??AbortSignal.timeout(action==='open'?18000:action==='frame'?1200:4000),
-    headers:{'X-Lunaria-Overlay':token,...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
+    headers:{'X-Lunaria-Overlay':token,...(keys?{'X-Lunaria-Keys':keys}:{}),...(body?{'Content-Type':'image/png','X-Lunaria-Layout':layout}:{})},body
   });
   const release=token=>post('stop',token).catch(()=>{});
+  // Only a paired local OBS session may reserve the selected accelerators.
+  // Keep this stream independent of painting, worker ticks and frame uploads.
+  function stopKeys(frame){
+    if(!frame?.keys)return;
+    const keys=frame.keys;
+    frame.keys=null;
+    keys.controller.abort();
+    keys.clear();
+  }
+  function syncKeys(request,onKey,clear,report){
+    const frame=active;
+    if(!request||!frame?.token){stopKeys(frame);return false;}
+    if(frame.keys?.request===request)return true;
+    stopKeys(frame);
+    const stream=frame.keys={request,controller:new AbortController(),clear};
+    void readKeys(frame,stream,onKey,report);
+    return true;
+  }
+  async function readKeys(frame,stream,onKey,report){
+    const requested=stream.request.split(':')[1];
+    try{
+      const response=await post('keys',frame.token,null,null,stream.controller.signal,stream.request);
+      if(frame.keys!==stream||!response.ok||!response.body?.getReader)return;
+      const reader=response.body.getReader(),decoder=new TextDecoder();
+      let buffer='',registered;
+      while(frame.keys===stream){
+        const {value,done}=await reader.read();
+        if(done||frame.keys!==stream)break;
+        buffer+=decoder.decode(value,{stream:true});
+        const lines=buffer.split('\n');
+        buffer=lines.pop();
+        if(buffer.length>48)break;
+        for(const line of lines){
+          if(!registered){
+            const ready=/^ready ([A-Z0-9]{0,36})$/.exec(line);
+            if(!ready||[...ready[1]].some(k=>!requested.includes(k)))return;
+            registered=new Set(ready[1]);
+            report(ready[1]);
+            if(!registered.size)return;
+          }else{
+            if(!/^[+-][A-Z0-9]$/.test(line)||!registered.has(line[1]))return;
+            onKey(line[1],line[0]==='+');
+          }
+        }
+      }
+    }catch{/* A missing companion never interrupts the avatar stream. */}
+    finally{
+      if(frame.keys===stream){
+        stopKeys(frame);
+        report(null);
+      }
+    }
+  }
   function stopTicks(frame,stream=frame?.stream){
     if(!stream||frame.stream!==stream)return;
     frame.stream=null;
@@ -155,6 +208,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     const previous=active;
     active=null;
     stopTicks(previous);
+    stopKeys(previous);
     if(previous)discardNext(previous);
     previous?.encoder?.terminate();
     if(previous?.timer)clearTimeout(previous.timer);
@@ -404,6 +458,6 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     }
     return active.canvas;
   }
-  return {start,syncLocal,syncTicks,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
+  return {start,syncLocal,syncTicks,syncKeys,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
     get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

@@ -22,33 +22,6 @@ export class FrameClock {
   }
 }
 
-// Only software canvases reduce their internal pixel count. A skipped
-// deadline once in a while (e.g. a 30 Hz OBS source) is not overload.
-export class RenderBudget {
-  scale=1;
-  elapsed=0;
-  frames=0;
-  stable=0;
-  update(dt){
-    this.elapsed+=dt;
-    this.frames++;
-    if(this.elapsed<.75)return false;
-    const ratio=this.frames/(this.elapsed*FPS);
-    this.elapsed=this.frames=0;
-    const old=this.scale;
-    if(ratio<.86){
-      this.scale=Math.max(.42,old*Math.max(.66,Math.sqrt(ratio)*.96));
-      this.stable=0;
-    }else if(ratio>=.99){
-      if(++this.stable>=12){
-        this.scale=Math.min(1,old+.07);
-        this.stable=0;
-      }
-    }else this.stable=0;
-    return this.scale!==old;
-  }
-}
-
 const mix=(a,b,t)=>a+(b-a)*t;
 function interpolate(a,b,t){
   const out={...(t<.5?a:b)};

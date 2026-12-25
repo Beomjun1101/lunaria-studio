@@ -71,14 +71,14 @@ async function studio(missing=[],storage=new Map(),host={}){
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
   const events={};
-  const navigator={mediaDevices:supports('media')?{getUserMedia(){state.mediaRequests++;throw Error('Unexpected camera request');}}:null};
+  const navigator={platform:host.platform,mediaDevices:supports('media')?{getUserMedia(){state.mediaRequests++;throw Error('Unexpected camera request');}}:null};
   const window={...host,navigator,localStorage:{getItem:key=>storage.get(key),setItem:(k,v)=>storage.set(k,v)},addEventListener(type,fn){(events[type]??=[]).push(fn);},AudioContext:Context,Audio:class {},
     AudioWorkletNode:supports('worklet')?class {}:undefined,
     MediaRecorder:supports('recorder')?class {}:undefined};
   const nodes={privateCameraData:true};
   const context={
     createShareWindow,
-    liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
+    studioOrigin,liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
     location:{reload(){state.reloaded=true;}},
     fetch:async()=>({ok:true,headers:{get:()=>state.remoteBuild}}),
     requestAnimationFrame:fn=>{state.next=fn;},FrameClock,Rig,Greeting,HeadShake,ExpressionMixer,demo,rest,clamp,
@@ -917,7 +917,7 @@ test('Lip-delay interpolation resolves 10 ms changes and drops pre-stall syllabl
   assert.equal(syllables.length,0);
 });
 
-test('Slow overlay delivery reduces texture cost while the live rig stays at 32 FPS',async()=>{
+test('Slow overlay delivery preserves full resolution while the live rig stays at 32 FPS',async()=>{
   let encode;
   const canvas={toBlob(done){encode=done;}};
   const host={location:{origin:studioOrigin},document:{createElement:()=>canvas},
@@ -926,17 +926,20 @@ test('Slow overlay delivery reduces texture cost while the live rig stays at 32 
   ui.webcam.onclick();
   await ui.gameStart.onclick();
   tick();
-  const initial=canvas.width;
+  const initial=canvas.width,height=canvas.height;
+  assert.ok(initial>0&&height>0);
   async function run(frames,stride){
     for(let i=0;i<frames;i++){
       if(i%stride===0)await encode({type:'image/png'});
       tick();
+      assert.equal(canvas.width,initial);
+      assert.equal(canvas.height,height);
     }
   }
   await run(32*3,2);
   assert.equal(ui.renderRate.textContent,'32 FPS');
   assert.match(ui.performance.textContent,/투명 창 전송 16 FPS/);
-  assert.ok(canvas.width<initial);
+  assert.equal(canvas.width,initial);
   await run(32*10,1);
   assert.equal(canvas.width,initial);
   assert.match(ui.performance.textContent,/투명 창 전송 32 FPS/);
@@ -944,7 +947,7 @@ test('Slow overlay delivery reduces texture cost while the live rig stays at 32 
   assert.equal(state.mediaRequests,0);
   await ui.gameStart.onclick();
 });
-test('Severe transfer pressure cuts texture cost promptly and keeps the studio rig current',async()=>{
+test('Severe transfer pressure retains full resolution and keeps the studio rig current',async()=>{
   let finish;
   const canvas={toBlob(done){finish=done;}};
   const host={location:{origin:studioOrigin},document:{createElement:()=>canvas},
@@ -958,7 +961,8 @@ test('Severe transfer pressure cuts texture cost promptly and keeps the studio r
     if(i%8===0)await finish({type:'image/png'});
     tick();
   }
-  assert.ok(canvas.width<=initial*.41);
+  assert.ok(initial>0);
+  assert.equal(canvas.width,initial);
   assert.match(ui.performance.textContent,/투명 창 전송 4 FPS/);
   assert.equal(ui.renderRate.textContent,'32 FPS');
   state.live={yaw:.35};

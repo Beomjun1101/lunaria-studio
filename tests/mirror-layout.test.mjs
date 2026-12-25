@@ -36,9 +36,8 @@ test('Crop and viewport preserve the studio anchor, scale and waist to within on
     near(a.y+(v.y+1440*v.scale)*a.h/height,(p.y+1440*p.scale)/h,a.h/height);
     near(a.y+v.y*a.h/height,p.y/h,a.h/height);
     near(a.h/height*v.scale*1440,p.scale*1440/h,a.h/height);
-    const eco=mirrorFrame(w,h,screen,{...settings,eco:1,emotion:48,sway:0,accessory:2},projection);
-    assert.deepEqual(eco.layout,a);
-    assert.ok(eco.width<=width&&eco.height<=height);
+    const changed=mirrorFrame(w,h,screen,{...settings,emotion:48,sway:0,accessory:2},projection);
+    assert.deepEqual(changed,{layout:a,width,height,viewport:v});
   }
 });
 
@@ -81,13 +80,12 @@ test('Tiny mirrored portraits retain native detail and normal portraits retain t
   }
 });
 
-test('Adaptation under load reduces only the texture size, preserving the physical avatar',()=>{
+test('Legacy studio flags and quality arguments cannot reduce the mirrored texture',()=>{
   const settings={placeX:.922,placeY:1.072,placeSize:1.118};
-  const frame=q=>mirrorFrame(1080,810,{availWidth:1920,availHeight:1080},settings,projection,q);
-  const a=frame(1),b=frame(.65);
-  assert.deepEqual(a.layout,b.layout);
-  assert.ok(b.width*b.height<a.width*a.height*.44);
-  const anchor=f=>[(f.viewport.x+552*f.viewport.scale)/f.width,
-    (f.viewport.y+1440*f.viewport.scale)/f.height,f.viewport.scale/f.height];
-  anchor(a).forEach((value,i)=>near(value,anchor(b)[i],1e-8));
+  const screen={availWidth:1920,availHeight:1080};
+  const full=mirrorFrame(1080,810,screen,settings,projection);
+  near(full.viewport.scale*1440,645,2);
+  for(const q of [1,.8,.65,.4]){
+    assert.deepEqual(mirrorFrame(1080,810,screen,{...settings,eco:1},projection,q),full);
+  }
 });

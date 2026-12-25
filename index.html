@@ -195,6 +195,16 @@
         <p class="hint" id="shortcutStatus" role="status"></p>
         <details id="keyEditor">
           <summary>단축키 변경</summary>
+          <div id="globalKeys" hidden>
+            <label for="keyPriority">다른 창에서 단축키 우선 사용</label>
+            <select id="keyPriority" aria-describedby="keyConnection">
+              <option value="chord">⌃ Control + ⌥ Option + 지정 키</option>
+              <option value="plain">지정 키만 · 게임용</option>
+              <option value="off">끄기 · 스튜디오 안에서만</option>
+            </select>
+            <p class="hint" id="keyConnection" role="status"></p>
+            <p class="hint" id="plainWarning" hidden>게임용은 다른 앱의 채팅과 문서에서도 등록된 키의 입력을 막아요. 입력 전에는 꺼 주세요. 최대 12개까지 등록할 수 있어요.</p>
+          </div>
           <div class="key-row key-labels" aria-hidden="true">
             <span>키</span><span>표정 · 동작</span><span>적용 방식</span>
           </div>
@@ -220,7 +230,6 @@
           <input data-layout type="range" id="placeX" value="92.2" min="0" max="100" step="0.1"></div>
         <div class="slider"><label for="placeY">세로 위치 · 하단 기준</label><output for="placeY"></output>
           <input data-layout type="range" id="placeY" value="100" min="0" max="120" step="0.1"></div>
-        <label class="option"><input id="eco" type="checkbox">저사양 모드 · 화면 해상도 낮추기</label>
         <p class="hint">화면을 드래그해 위치를 옮기세요. 크기는 ‘크기’ 슬라이더로만 조절할 수 있어요. 배치는 자동 저장돼요.</p>
       </section>
       <section id="proportions">
