@@ -6,7 +6,7 @@ import {Detector} from '../studio/detector.js';
 // Synthetic landmark positions in face widths, with a weak cheek score
 // like the one produced by the bundled blendshape head on a widened mesh.
 function sample(tracker,t,{left=0,right=left,roll=0,yaw=0,pitch=0,aspect=16/9,
-  scale=.32,x=.5,mouth=.34,gap=.003,badPoint=false,pose={},score=.00007}={}){
+  scale=.32,x=.5,mouth=.34,gap=.003,badPoint=false,pose={},score=.00007,missing=false}={}){
   const p=[];
   const add=(i,u,v)=>{
     const a=u*Math.cos(yaw),b=v*Math.cos(pitch);
@@ -26,10 +26,10 @@ function sample(tracker,t,{left=0,right=left,roll=0,yaw=0,pitch=0,aspect=16/9,
   if(badPoint){p[132].x-=.05;p[361].x+=.05;}
   if(tracker instanceof Detector){
     add(33,-.3,-.16);add(133,-.12,-.16);add(362,.12,-.16);add(263,.3,-.16);
-    const face={faceLandmarks:[p],faceBlendshapes:[{categories:[{categoryName:'cheekPuff',score}]}]};
+    const face={faceLandmarks:[p],faceBlendshapes:[{categories:missing?[]:[{categoryName:'cheekPuff',score}]}]};
     return tracker.infer({width:aspect*720,height:720},t,{face}).puff;
   }
-  return tracker.sample({yaw,pitch,roll,smile:.03,round:.01,jaw:0,...pose},{cheekPuff:score},t,p,aspect).puff;
+  return tracker.sample({yaw,pitch,roll,smile:.03,round:.01,jaw:0,...pose},missing?{}:{cheekPuff:score},t,p,aspect).puff;
 }
 
 function baseline(fps=32){
@@ -43,6 +43,33 @@ test('The camera detector forwards the cheek contours when the blendshape is nea
   for(let i=0;i<30;i++)assert.equal(sample(detector,32*i),0);
   for(let i=30;i<60;i++)sample(detector,32*i,{left:.035,roll:.25});
   assert.ok(sample(detector,1920,{left:.035,roll:.25})>.95);
+});
+
+test('Face-only capture at 4 Hz recognizes a small bilateral puff even without a cheek category',()=>{
+  for(const options of [{missing:true},{score:0}]){
+    const d=new Detector(null,null,null,true);
+    for(let i=0;i<6;i++)assert.equal(sample(d,250*i,options),0);
+    for(let i=6;i<10;i++)assert.equal(sample(d,250*i,{...options,left:.018,right:0}),0);
+    for(let i=10;i<18;i++){
+      const value=sample(d,250*i,{...options,left:.0085,right:.0095,roll:.12});
+      if(i===10)assert.equal(value,0);
+      if(i>=12)assert.ok(value>.30,`Small puff only reached ${value}`);
+    }
+    for(let i=18;i<22;i++)sample(d,250*i,options);
+    assert.equal(sample(d,5500,options),0);
+  }
+});
+
+test('A steady steep laptop angle can learn a neutral mesh while moving pitch and speech are rejected',()=>{
+  for(const pitch of [-.85,.78]){
+    const tracker=new MouthGestures();
+    const neutral={pitch,missing:true};
+    for(let i=0;i<12;i++)assert.equal(sample(tracker,i*100,neutral),0);
+    for(let i=12;i<15;i++)assert.equal(sample(tracker,i*100,{...neutral,left:.03,pitch:pitch*.6}),0);
+    for(let i=15;i<20;i++)assert.equal(sample(tracker,i*100,{...neutral,left:.03,gap:.065}),0);
+    for(let i=20;i<28;i++)sample(tracker,i*100,{...neutral,left:.014});
+    assert.ok(tracker.puff>.8);
+  }
 });
 
 test('A sustained expansion on both cheeks survives weak model scores and a wink, then releases',()=>{

@@ -1,13 +1,136 @@
 import AppKit
 import WebKit
+import zlib
 
-// Only the hosted, password-protected studio is loaded. No JS/native
-// message bridge and no sharing of browser cookies or camera streams.
+// Only the hosted, password-protected studio can use the avatar relay.
 let studioURL = URL(string: "https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site/")!
 func isStudio(_ url: URL?) -> Bool {
     guard let u=url else { return false }
     return u.scheme=="https" && u.host==studioURL.host && (u.port ?? 443)==443 &&
         u.user==nil && u.password==nil
+}
+
+private final class RelayPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        completionHandler(.cancelAuthenticationChallenge,nil)
+    }
+}
+
+// No generic native fetch or access to the OBS reader URL. Only the main
+// studio may submit a bounded transparent portrait to the local writer.
+@MainActor private final class AvatarRelay: NSObject, WKScriptMessageHandlerWithReply {
+    weak var web: WKWebView?
+    private var pendingTick=false
+    private var nextTick:UInt64=0
+    private var requests=0
+    private let limit=5*1024*1024
+    private let session: URLSession = {
+        let config=URLSessionConfiguration.ephemeral
+        config.httpCookieStorage=nil
+        config.httpShouldSetCookies=false
+        config.urlCredentialStorage=nil
+        config.urlCache=nil
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.connectionProxyDictionary=[:]
+        config.timeoutIntervalForResource=4
+        return URLSession(configuration:config,delegate:RelayPolicy(),delegateQueue:nil)
+    }()
+    private func validPNG(_ data:Data)->Bool {
+        guard data.count>=57, data.count<=limit,
+              data.starts(with:[137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82]),
+              data[24]==8, data[25]==6, data[26]==0, data[27]==0, data[28]==0 else {return false}
+        return data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            func number(_ at:Int)->Int {Int(UInt32(bigEndian:raw.loadUnaligned(fromByteOffset:at,as:UInt32.self)))}
+            let w=number(16), h=number(20)
+            guard (1...1280).contains(w),(1...1280).contains(h),w*h<=1048576 else {return false}
+            let bytes=raw.bindMemory(to:UInt8.self).baseAddress!
+            var i=8, pixels=false
+            while i+12<=raw.count {
+                let size=number(i),kind=number(i+4),end=i+8+size
+                guard end+4<=raw.count,crc32(0,bytes+i+4,UInt32(size+4))==UInt(number(end)) else {return false}
+                if kind==0x49454e44 {return pixels && size==0 && end+4==raw.count} // IEND
+                if kind==0x49444154 && size>0 {pixels=true} // IDAT
+                if kind==0x6163544c || (kind==0x49484452 && i != 8) {return false} // acTL, duplicate IHDR
+                i=end+4
+            }
+            return false
+        }
+    }
+    private func request(_ action:String,_ args:[String:Any])->URLRequest? {
+        guard let token=args["token"] as? String else {return nil}
+        switch action {
+        case "status": guard token=="check" else {return nil}
+        case "open": guard token=="start" else {return nil}
+        case "frame","stop":
+            guard token.utf8.count==64, token.utf8.allSatisfy({(48...57).contains($0)||(97...102).contains($0)}) else {return nil}
+        default: return nil
+        }
+        let url=URL(string:"http://127.0.0.1:18765/overlay/"+action)!
+        var req=URLRequest(url:url,timeoutInterval:action=="frame" ? 1.2 : 4)
+        req.httpMethod="POST"
+        req.setValue(String(studioURL.absoluteString.dropLast()),forHTTPHeaderField:"Origin")
+        req.setValue(token,forHTTPHeaderField:"X-Lunaria-Overlay")
+        if action=="frame" {
+            guard args.count==4, let layout=args["layout"] as? String,layout.utf8.count<=512,
+                  let rect=try? JSONDecoder().decode([String:Double].self,from:Data(layout.utf8)),
+                  rect.count==5,let x=rect["x"],let y=rect["y"],let w=rect["w"],let h=rect["h"],let aspect=rect["aspect"],
+                  x>=0,x<=1,y>=0,y<=1,w>0,w<=1,h>0,h<=1,x+w<=1.00001,y+h<=1.00001,aspect>=0.1,aspect<=10,
+                  let line=try? JSONEncoder().encode(rect),let header=String(data:line,encoding:.utf8),
+                  let png=args["png"] as? String,png.utf8.count<=4*((limit+2)/3),
+                  let data=Data(base64Encoded:png),validPNG(data) else {return nil}
+            req.setValue(header,forHTTPHeaderField:"X-Lunaria-Layout")
+            req.setValue("image/png",forHTTPHeaderField:"Content-Type")
+            req.httpBody=data
+        } else if args.count != 2 {return nil}
+        return req
+    }
+    func userContentController(_ userContentController:WKUserContentController,didReceive message:WKScriptMessage,
+                               replyHandler:@escaping @MainActor (Any?,String?)->Void){
+        let origin=message.frameInfo.securityOrigin
+        guard let web=web,message.webView===web,message.frameInfo.isMainFrame,isStudio(web.url),
+              origin.protocol=="https",origin.host==studioURL.host,(origin.port==0||origin.port==443),
+              let args=message.body as? [String:Any],let action=args["action"] as? String
+        else {replyHandler(nil,"Invalid studio request");return}
+        if action=="tick" {
+            guard args.count==1,!pendingTick else {replyHandler(nil,"Tick unavailable");return}
+            pendingTick=true
+            // Count IPC and scheduling overhead within the same 32 Hz
+            // interval. A suspended Space never receives catch-up bursts.
+            let now=DispatchTime.now().uptimeNanoseconds, period:UInt64=31_250_000
+            if nextTick<=now {nextTick=now+period}
+            let deadline=DispatchTime(uptimeNanoseconds:nextTick)
+            nextTick+=period
+            DispatchQueue.main.asyncAfter(deadline:deadline){
+                self.pendingTick=false
+                replyHandler(true,nil)
+            }
+            return
+        }
+        guard requests<3,let req=request(action,args) else {replyHandler(nil,"Invalid relay request");return}
+        requests+=1
+        Task {
+            defer {requests-=1}
+            do {
+                let (bytes,response)=try await session.bytes(for:req)
+                guard let http=response as? HTTPURLResponse,http.url==req.url,!(300..<400).contains(http.statusCode),
+                      http.expectedContentLength<=4096 else {throw URLError(.badServerResponse)}
+                var data=Data()
+                for try await byte in bytes {
+                    guard data.count<4096 else {throw URLError(.dataLengthExceedsMaximum)}
+                    data.append(byte)
+                }
+                guard let text=String(data:data,encoding:.utf8) else {throw URLError(.cannotDecodeContentData)}
+                func flag(_ key:String)->Bool {http.value(forHTTPHeaderField:key)=="1"}
+                replyHandler(["status":http.statusCode,"body":text,"painted":flag("X-Overlay-Ready"),
+                              "resumed":flag("X-Overlay-Resumed"),"standby":flag("X-Lunaria-Standby")],nil)
+            }catch{replyHandler(nil,"Local avatar relay unavailable")}
+        }
+    }
 }
 
 @MainActor final class Studio: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate {
@@ -48,12 +171,15 @@ func isStudio(_ url: URL?) -> Bool {
         NSApp.mainMenu=bar
 
         let config=WKWebViewConfiguration()
+        let relay=AvatarRelay()
+        config.userContentController.addScriptMessageHandler(relay,contentWorld:.page,name:"lunariaOBS")
         config.applicationNameForUserAgent="LunariaStudioMac/1.0"
         config.preferences.isElementFullscreenEnabled=true
         if #available(macOS 14.0,*) { config.preferences.inactiveSchedulingPolicy = .none }
         // No automatic permission grant. Media requests still go through
         // the normal WebKit and macOS dialogs after a user action.
         web=WKWebView(frame:.zero,configuration:config)
+        relay.web=web
         web.navigationDelegate=self
         web.uiDelegate=self
         let area=NSScreen.main?.visibleFrame.size ?? NSSize(width:1200,height:800)

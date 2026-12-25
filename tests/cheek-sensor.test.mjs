@@ -127,6 +127,39 @@ test('The lower laptop mount still measures both cheeks through the supported pi
   assert.equal(sample(sensor,{left:.02},{pitch:.61}),undefined);
 });
 
+test('Steep laptop angles require a steady hold before accepting cheek measurements',t=>{
+  mockCanvas(t);
+  const sensor=new CheekSensor();
+  for(const pitch of [.88,-.79]){
+    assert.equal(sample(sensor,{}, {pitch}),undefined);
+    assert.equal(sample(sensor,{}, {pitch:pitch+.01}),undefined);
+    const rest=sample(sensor,{}, {pitch});
+    assert.ok(Number.isFinite(rest));
+    assert.ok(sample(sensor,{left:.018},{pitch})-rest>.013);
+    assert.equal(sample(sensor,{left:.018},{pitch:pitch*.80}),undefined);
+  }
+});
+
+test('Local WebKit recovery uses a detached 48×24 canvas and erases both readbacks',t=>{
+  const audit=mockCanvas(t);
+  const Canvas=globalThis.OffscreenCanvas,previous=globalThis.document;
+  t.after(()=>{if(previous===undefined)delete globalThis.document;else globalThis.document=previous;});
+  delete globalThis.OffscreenCanvas;
+  let surface;
+  globalThis.document={createElement(tag){
+    assert.equal(tag,'canvas');
+    return surface=new Canvas();
+  }};
+  const sensor=new CheekSensor();
+  const rest=sample(sensor,{video:true});
+  assert.ok(sample(sensor,{video:true,left:.02})-rest>.015);
+  assert.deepEqual([surface.width,surface.height],[48,24]);
+  assert.equal(audit.clears,4);
+  assert.ok(audit.buffers.every(buf=>buf.every(v=>v===0)));
+  sensor.dispose();
+  assert.equal(sample(sensor,{video:true}),undefined);
+});
+
 test('Transient cheek strips are small, cleared on both sides and released when disabled',t=>{
   const audit=mockCanvas(t),sensor=new CheekSensor();
   assert.ok(Number.isFinite(sample(sensor,{span:128})));

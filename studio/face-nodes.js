@@ -94,7 +94,7 @@ function cheekWidths(points,aspect){
 
 function cheekLift(state,pose,score,points,aspect,time,dt){
   if(pose.mouthCovered||pose.jaw>.10||pose.smile>.35||
-     Math.abs(pose.yaw)>.36||Math.abs(pose.pitch)>.72)return 0;
+     Math.abs(pose.yaw)>.36||Math.abs(pose.pitch)>.95)return 0;
   const widths=cheekWidths(points,aspect);
   if(!widths)return 0;
   // Some faces report a high mouthPucker even with relaxed, closed lips.
@@ -139,12 +139,12 @@ function cheekLift(state,pose,score,points,aspect,time,dt){
     return 0;
   }
   if(widths.mouth<base.mouth*.76||widths.mouth>base.mouth*1.10||
-     spread>.07||high>.18||low<.012||low<high*.33)return 0;
+     spread>.07||high>.18||low<.010||low<high*.33)return 0;
   // Widths are doubled radii. Check both sides, then use the bilateral
   // change to cancel small opposite shifts from yaw. Require more movement
   // on a noisy feed and still reject isolated or asymmetrical shifts.
-  const threshold=Math.max(.013,3*base.noise)+.004*Math.max(rounding,pose.smile);
-  return clamp(((l+r)/2-.12*spread-threshold)/.020);
+  const threshold=Math.max(.0125,3*base.noise)+.003*Math.max(rounding,pose.smile);
+  return clamp(((l+r)/2-.12*spread-threshold)/.012);
 }
 
 // Cheek inflation is a sustained gesture. Require two separate camera
@@ -158,7 +158,14 @@ export class MouthGestures {
     const elapsed=time-this.last;
     this.last=time;
     if(elapsed>1500||elapsed<0)this.floor=undefined;
-    if(elapsed>240||elapsed<0||pose.mouthCovered){
+    // At 4 Hz a normal interval already exceeds 240 ms. Only extend the
+    // deadline for a consistently slow feed, never for a single late frame.
+    const deadline=Math.max(240,Math.min(340,(this.period??0)*1.35));
+    if(elapsed>480||elapsed<0)this.period=undefined;
+    else if(elapsed>0)this.period=this.period==null?elapsed:.75*this.period+.25*elapsed;
+    const hasPuff=Number.isFinite(scores.cheekPuff);
+    const invalid=!hasPuff&&scores.cheekPuff!==undefined;
+    if(elapsed>deadline||elapsed<0||pose.mouthCovered||invalid){
       this.puff=0;
       this.pendingPuff=false;
       this.liftSince=undefined;
@@ -166,9 +173,8 @@ export class MouthGestures {
       // resting width through a short inference stall on a loaded webcam.
       if(elapsed>480||elapsed<0)this.neutral=undefined;
     }
-    if(pose.mouthCovered)return {puff:0};
+    if(pose.mouthCovered||invalid)return {puff:0};
     const dt=Math.min(125,Math.max(0,elapsed));
-    const hasPuff=Number.isFinite(scores.cheekPuff);
     const score=hasPuff?clamp(scores.cheekPuff):0;
     if(hasPuff&&score<.18&&pose.jaw<.07&&pose.round<.20&&pose.smile<.25&&Math.abs(pose.yaw)<.45){
       this.floor??=Math.min(score,.12);
@@ -183,7 +189,9 @@ export class MouthGestures {
     // Keep strong independent evidence during a wink or a slight head turn.
     const effort=Math.max(pose.round,pose.smile,clamp((Math.abs(pose.yaw)-.48)/.38));
     const threshold=floor+.088+.13*effort;
-    const lift=hasPuff?cheekLift(this,pose,score,points,aspect,time,dt):0;
+    // Some runtimes omit cheekPuff. The mesh still contains independent
+    // lower-cheek landmarks and a measured lip seal on those frames.
+    const lift=cheekLift(this,pose,score,points,aspect,time,dt);
     if(lift>.04)this.liftSince??=time;
     else this.liftSince=undefined;
     const sustained=time-this.liftSince>=80?lift:0;
@@ -194,7 +202,7 @@ export class MouthGestures {
       const next=value+(target-value)*(1-Math.exp(-dt/tau));
       return next<.01?0:next;
     };
-    this.puff=hasPuff?follow(this.puff,puff,this.pendingPuff):0;
+    this.puff=follow(this.puff,puff,this.pendingPuff);
     this.pendingPuff=puff>.04||lift>.04;
     return {puff:this.puff};
   }

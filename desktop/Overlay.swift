@@ -126,7 +126,9 @@ private final class FrameDecoder: NSObject, URLSessionDataDelegate, @unchecked S
         case 200:
             guard error == nil, let image = decode() else { return deliver(.retry) }
             deliver(.image(image, received))
-        case 408, 429, 500...599: deliver(.retry)
+        // A still-live poll may be superseded during a Space change.
+        // Do not tear down both the native window and OBS for that race.
+        case 408, 409, 429, 500...599: deliver(.retry)
         default: deliver(.closed)
         }
     }

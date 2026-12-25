@@ -4,6 +4,35 @@ import {headroom} from './proportions.js';
 // readiness probe. Opening the avatar still requires a click.
 const endpoint='http://127.0.0.1:18765/overlay/';
 export const studioOrigin='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
+// The signed Mac host can carry the isolated portrait to the same local
+// relay when WebKit rejects HTTPS-to-loopback requests. It accepts no URL,
+// arbitrary headers, camera stream or page capture. Other clients use HTTP.
+function nativePort(host){
+  if(host.location?.origin!==studioOrigin)return;
+  const port=host.webkit?.messageHandlers?.lunariaOBS;
+  return typeof port?.postMessage==='function'?port:undefined;
+}
+async function nativePost(port,action,token,blob,layout){
+  const message={action,token};
+  if(action==='frame'){
+    if(blob?.type!=='image/png'||blob.size>5*1024*1024)throw Error('invalid portrait');
+    message.layout=layout;
+    if(typeof Uint8Array.prototype.toBase64==='function'){
+      message.png=new Uint8Array(await blob.arrayBuffer()).toBase64();
+    }else{
+      message.png=await new Promise((resolve,reject)=>{
+        const reader=new FileReader();
+        reader.onload=()=>resolve(reader.result.split(',')[1]);
+        reader.onerror=reader.onabort=()=>reject(Error('encoding'));
+        reader.readAsDataURL(blob);
+      });
+    }
+  }
+  const {status,body,painted,resumed,standby}=await port.postMessage(message);
+  const flags={'X-Overlay-Ready':painted,'X-Overlay-Resumed':resumed,'X-Lunaria-Standby':standby};
+  return {status,ok:status>=200&&status<300,json:async()=>JSON.parse(body),
+    headers:{get:key=>flags[key]?'1':null}};
+}
 export function standbyCheck($,host){
   const checkbox=$('autoConnect'),status=$('connectState');
   if(host.location?.origin!==studioOrigin||!checkbox||!status)return;
@@ -23,7 +52,8 @@ export function standbyCheck($,host){
     status.textContent='이 컴퓨터의 투명 출력 확인 중…';
     const timer=setTimeout(()=>current.abort(),4500);
     try{
-      const response=await host.fetch(endpoint+'status',{
+      const port=nativePort(host);
+      const response=port?await nativePost(port,'status','check'):await host.fetch(endpoint+'status',{
         method:'POST',credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',
         cache:'no-store',mode:'cors',signal:current.signal,headers:{'X-Lunaria-Overlay':'check'}
       });
@@ -99,8 +129,10 @@ export function mirrorFrame(width,height,screen,settings,project){
 
 export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
   let active=null,generation=0;
+  const port=nativePort(host);
   const clock=()=>host.performance?.now()??performance.now();
-  const post=(action,token,body,layout,signal,keys)=>host.fetch(endpoint+action,{
+  const post=(action,token,body,layout,signal,keys)=>port&&action!=='keys'?
+    nativePost(port,action,token,body,layout):host.fetch(endpoint+action,{
     method:'POST',credentials:'omit',redirect:'error',cache:action==='frame'?'default':'no-store',
     referrerPolicy:'no-referrer',mode:'cors',keepalive:action==='stop',
     signal:signal??AbortSignal.timeout(action==='open'?18000:action==='frame'?1200:4000),
@@ -192,6 +224,17 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(frame.stream!==stream)return;
     if(!stream.allowVisible&&!host.document.hidden){stopTicks(frame);return;}
     try{
+      if(port){
+        // Only one wakeup may be pending. A stalled Space never queues
+        // historical ticks or renews a session without a painted avatar.
+        while(frame.stream===stream){
+          await port.postMessage({action:'tick'});
+          if(frame.stream!==stream)return;
+          stream.attempts=0;
+          stream.tick();
+        }
+        return;
+      }
       const response=await post('ticks',frame.token,undefined,undefined,stream.controller.signal);
       if(frame.stream!==stream)return;
       if(response.status>=500||response.status===408||response.status===429)throw Error('pulse unavailable');
@@ -255,10 +298,10 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
       const worker=frame.encoder=new host.Worker(new URL('./overlay-encoder.js',import.meta.url));
       if(token&&host.location?.origin===studioOrigin&&Number.isFinite(host.performance?.timeOrigin)&&
           typeof host.OffscreenCanvas.prototype?.transferToImageBitmap==='function'){
-        frame.direct=true;
+        frame.direct=!port;
         frame.detached=true;
         frame.canvas=new host.OffscreenCanvas(1,1);
-        worker.postMessage({relay:'connect',token});
+        if(frame.direct)worker.postMessage({relay:'connect',token});
       }
       worker.onerror=worker.onmessageerror=()=>{
         if(frame===active&&worker===frame.encoder)retire(frame);

@@ -156,7 +156,11 @@ function coarseHand(arm,i,ref,aspect,last,now,bodyTime){
 }
 
 const root=new URL('../runtime/',import.meta.url);
-const options=part=>({baseOptions:{modelAssetPath:new URL(part+'_landmarker.task',root).href,
+// Use a detached HTML canvas for main-thread recovery. Retrying with
+// the same OffscreenCanvas backend can repeat a WebKit worker failure.
+const options=part=>({
+  ...(typeof document!=='undefined'?{canvas:document.createElement('canvas')}:{}),
+  baseOptions:{modelAssetPath:new URL(part+'_landmarker.task',root).href,
   delegate:'CPU'},runningMode:'VIDEO'});
 async function vision(){
   const tasks=await import('../runtime/vision_bundle.mjs');

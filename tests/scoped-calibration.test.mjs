@@ -244,6 +244,51 @@ test('With no optical reference a consistent moderate landmark puff can complete
   assert.ok((await hold({...front,puff:.36})).puff>.8);
 });
 
+test('Step 8 accepts a weak sustained puff when the jaw score rises but actual lips stay sealed',async t=>{
+  const {camera,hold,frame}=await toPuff(t);
+  const puff={...front,lipGap:.007,jaw:.14,puff:.23};
+  for(const invalid of [{lipGap:.038},{lipGap:undefined},{puff:.06},{smile:.54},{mouthCovered:true}]){
+    await hold({...puff,...invalid});
+    assert.equal(camera.guide.step,'puff');
+    assert.equal(camera.guide.progress,0);
+  }
+  await frame(puff);
+  await frame({...front,lipGap:.042,puff:.91});
+  assert.equal(camera.guide.progress,0);
+  await hold(puff);
+  assert.equal(camera.guide.step,'open');
+  await hold({...front,jaw:.4});
+  await hold({...front,smile:.74});
+  assert.equal(camera.guide.step,'done');
+  assert.ok((await hold(puff)).puff>.8);
+  assert.equal((await hold({...puff,lipGap:.041})).puff,0);
+});
+
+test('Step 8 accepts small bilateral changes above a quiet baseline but never one moving edge',async t=>{
+  const {camera,hold}=await toPuff(t,{left:.44,right:.45});
+  const move=(left,right)=>hold({...front,cheekSignal:{left,right},lipGap:.004});
+  for(const change of [[.442,.455],[.455,.45],[.454,.435]]){
+    await move(...change);
+    assert.equal(camera.guide.progress,0);
+  }
+  await move(.446,.457);
+  assert.equal(camera.guide.step,'open');
+});
+
+test('Restored calibration measures new local cheek widths and never exports them',async t=>{
+  const session=await fixture(t);
+  const {camera,start,hold}=session;
+  const saved=await complete(session);
+  camera.stop();
+  await start();
+  assert.ok(camera.restoreCalibration(saved));
+  await hold({...front,cheekSignal:.455});
+  assert.equal(camera.guide.step,'done');
+  assert.ok((await hold({...front,cheekSignal:.475})).puff>.8);
+  assert.equal((await hold({...front,cheekSignal:.455})).puff,0);
+  assert.doesNotMatch(JSON.stringify(camera.captureCalibration()),/cheek|puff/i);
+});
+
 test('Skipping winks or cheeks does not exit the guide',async t=>{
   const {camera,hold}=await fixture(t);
   assert.equal(camera.guide.count,10);

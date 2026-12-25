@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
-import {FrameClock,interval} from '../studio/clock.js';
+import {FPS,FrameClock,interval} from '../studio/clock.js';
 import {Greeting,HeadShake} from '../studio/greeting.js';
 import {avatarWindow} from '../studio/avatar-window.js';
 import {createShareWindow} from '../studio/share-window.js';
@@ -62,12 +62,18 @@ async function studio(missing=[],storage=new Map(),host={}){
   if(supports('stream'))ui.avatar.captureStream=()=>{};
   ui.broadcast.close=ui.broadcast.showModal=ui.alignDialog.showModal=()=>{};
   ui.stage.requestFullscreen=()=>{};
+  const documentEvents={};
   const document={
     createElement:element,
     querySelector:()=>null,
     getElementById:id=>ui[id],querySelectorAll:s=>s.startsWith('input')?[ui.emotion,ui.reach]:[],
-    addEventListener(){},exitFullscreen(){},fullscreenEnabled:supports('fullscreen'),
+    addEventListener(type,fn){(documentEvents[type]??=[]).push(fn);},
+    exitFullscreen(){},fullscreenEnabled:supports('fullscreen'),
     body:{classList:{contains:name=>state[name],toggle:name=>state[name]=!state[name]}}
+  };
+  state.setHidden=hidden=>{
+    document.hidden=hidden;
+    for(const fn of documentEvents.visibilitychange)fn();
   };
   class Context {get audioWorklet(){throw Error('Unexpected AudioContext');}}
   const events={};
@@ -77,7 +83,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     MediaRecorder:supports('recorder')?class {}:undefined};
   const nodes={privateCameraData:true};
   const context={
-    createShareWindow,
+    createShareWindow,FPS,performance:host.performance,Worker:host.Worker,
     studioOrigin,liveCheck,setupVtsFace,BlinkGate,HeadContinuity,avatarWindow,projection,avatarFor,document,window,navigator,devicePixelRatio:1,URL,Image:class {},setInterval(fn){state.checkVersion=fn;},setTimeout(){},clearTimeout(){},
     location:{reload(){state.reloaded=true;}},
     fetch:async()=>({ok:true,headers:{get:()=>state.remoteBuild}}),
@@ -110,6 +116,7 @@ async function studio(missing=[],storage=new Map(),host={}){
     createModel:async()=>({
       async select(id){state.avatar=id;},thumbnail(){},
       render(rig,view,target,viewport){
+        if(view)state.previews=(state.previews??0)+1;
         state.view={...view};
         state.render={rig,target,viewport};
       },
@@ -916,6 +923,98 @@ test('Lip-delay interpolation resolves 10 ms changes and drops pre-stall syllabl
   settings.lipDelay=0;
   assert.equal(read(5600,voiced),voiced);
   assert.equal(syllables.length,0);
+});
+
+async function clockStudio(){
+  let now=0,stream;
+  const uploads=[],workers=[];
+  const host={location:{origin:studioOrigin},performance:{now:()=>now,timeOrigin:10000},
+    document:{createElement:()=>({toBlob:done=>done({type:'image/png'})})},
+    Worker:class{
+      constructor(url){
+        assert.match(url.pathname,/frame-worker\.js$/);
+        workers.push(this);
+      }
+      postMessage({fps}){this.fps=fps;}
+      terminate(){this.closed=true;}
+    },
+    async fetch(url,{signal}){
+      if(url.endsWith('/open'))return Response.json({token:'a'.repeat(64),layout:1,ticks:1});
+      if(url.endsWith('/ticks'))return new Response(new ReadableStream({start(controller){
+        stream=controller;
+        signal.addEventListener('abort',()=>controller.close());
+      }}));
+      if(url.endsWith('/frame'))uploads.push(now);
+      return new Response(null,{status:204});
+    }
+  };
+  const {ui,state,key}=await studio([],new Map(),host);
+  const raf=time=>state.next(now=time);
+  const pulse=async time=>{
+    now=time;
+    stream.enqueue(Uint8Array.of(10));
+    await new Promise(setImmediate);
+  };
+  const backup=time=>{now=time;workers.at(-1).onmessage();};
+  return {ui,state,key,uploads,workers,raf,pulse,backup};
+}
+
+test('OBS pulses fill missed slots during a slow visible rAF without double rendering',async()=>{
+  const {ui,workers,uploads,raf,pulse}=await clockStudio();
+  await ui.gameStart.onclick();
+  let start=0;
+  for(const hz of [60,30,24,15,10,0,60]){
+    const events=[...Array.from({length:hz},(_,i)=>[1000*i/hz,raf]),
+      ...Array.from({length:FPS},(_,i)=>[i*interval+5,pulse])];
+    for(const [offset,send] of events.sort(([a],[b])=>a-b))await send(start+offset);
+    start+=1000;
+    assert.equal(uploads.length,start/interval,`rAF at ${hz} Hz`);
+  }
+  assert.deepEqual(uploads.map(t=>Math.floor(t/interval)),uploads.map((_,i)=>i));
+  assert.equal(workers.length,0);
+  await ui.gameStart.onclick();
+});
+
+test('Spaces changes use one backup clock only for live output and discard late ticks after focus or stop',async()=>{
+  const {ui,state,key,workers,uploads,raf,pulse,backup}=await clockStudio();
+  ui.webcam.onclick();
+  key('blur');
+  state.setHidden(true);
+  assert.equal(workers.length,0);
+  await ui.gameStart.onclick();
+  assert.equal(workers.length,1);
+  assert.equal(workers[0].fps,FPS);
+  for(let i=0;i<FPS;i++){
+    backup(i*interval);
+    await pulse(i*interval+1);
+  }
+  assert.equal(uploads.length,FPS);
+  assert.equal(state.previews??0,0);
+  // The window reappears behind the game while the relay pulse stream stalls.
+  state.setHidden(false);
+  assert.equal(workers.length,1);
+  for(let i=FPS;i<2*FPS;i++){
+    backup(i*interval);
+    await Promise.resolve();
+  }
+  assert.equal(uploads.length,2*FPS);
+  assert.equal(state.previews,4);
+  key('focus');
+  assert.ok(workers[0].closed);
+  backup(2000);
+  assert.equal(uploads.length,2*FPS);
+  raf(2000);
+  await pulse(2001);
+  assert.equal(uploads.length,2*FPS+1);
+  assert.equal(state.previews,5);
+  key('blur');
+  assert.equal(workers.length,2);
+  await ui.gameStart.onclick();
+  assert.ok(workers[1].closed);
+  const lastPacket=state.packet;
+  backup(2100);
+  assert.equal(state.packet,lastPacket);
+  assert.deepEqual(state.cameraEvents,['start']);
 });
 
 test('Slow overlay delivery preserves full resolution while the live rig stays at 32 FPS',async()=>{

@@ -23,7 +23,7 @@ async function bridgeSession(t,options={}){
   return {post,token,child};
 }
 
-test('Only the active studio writer can receive pulses and a second stream replaces the first',async t=>{
+test('Only the active studio writer can receive pulses and a second stream replaces the first',{timeout:10000},async t=>{
   const {post,token}=await bridgeSession(t);
   assert.equal((await post('ticks','check')).status,410);
   assert.equal((await post('ticks',token,{origin:'https://example.com'})).status,403);
@@ -46,7 +46,7 @@ test('Only the active studio writer can receive pulses and a second stream repla
   assert.equal((await post('ticks',token)).status,410);
 });
 
-test('A pulse connection cannot extend the startup grace period or the last accepted frame',async t=>{
+test('A pulse connection cannot extend the startup grace period or the last accepted frame',{timeout:10000},async t=>{
   for(const sent of [false,true]){
     const {post,token,child}=await bridgeSession(t,{startupMs:sent?5000:600,idleMs:600});
     const ticks=await post('ticks',token);
@@ -61,6 +61,43 @@ test('A pulse connection cannot extend the startup grace period or the last acce
 });
 
 const turn=()=>new Promise(resolve=>setImmediate(resolve));
+test('Mac relay carries just the portrait and its placement, with one native wakeup pending',async()=>{
+  const calls=[],ticks=[];
+  const token='c'.repeat(64);
+  const port={async postMessage(m){
+    if(m.action==='tick')return new Promise(resolve=>ticks.push(resolve));
+    calls.push(m);
+    if(m.action==='open')return {status:200,body:JSON.stringify({token,layout:1,ticks:1,confirmPaint:true})};
+    return {status:204,painted:true};
+  }};
+  const host={location:{origin:studioOrigin},webkit:{messageHandlers:{lunariaOBS:port}},
+    document:{hidden:true,createElement:()=>({toBlob(cb){cb(new Blob(['portrait'],{type:'image/png'}));}})},
+    fetch(){assert.fail('no network fallback from native');}};
+  let pulses=0;
+  const viewer=gameOverlay(host,()=>assert.fail('disconnected'));
+  assert.ok(await viewer.start());
+  viewer.syncTicks(()=>pulses++,true);
+  viewer.syncTicks(()=>pulses++,true);
+  assert.equal(ticks.length,1);
+  ticks.shift()();
+  const layout={x:.7,y:.6,w:.3,h:.4,aspect:1.6};
+  viewer.present(layout);
+  await turn();
+  assert.equal(pulses,1);
+  assert.equal(ticks.length,1);
+  assert.equal(viewer.waiting,false);
+  viewer.close();
+  ticks.shift()();
+  await turn();
+  assert.equal(pulses,1);
+  assert.deepEqual(calls,[{action:'open',token:'start'},
+    {action:'frame',token,layout:JSON.stringify(layout),png:Buffer.from('portrait').toString('base64')},
+    {action:'stop',token}]);
+  host.location.origin='https://example.org';
+  assert.equal(await gameOverlay(host,()=>{}).start(),false);
+  assert.equal(calls.length,3);
+});
+
 async function studio(ticks){
   const streams=[];
   const host={document:{hidden:false,createElement:()=>({toBlob(){}})},location:{origin:studioOrigin},

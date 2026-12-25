@@ -101,7 +101,10 @@ export function createPortrait(origin,child,onFrame){
     if(!waiting||!image)return;
     // After decoder backoff the pending reader must wait for fresh
     // pixels instead of reviving a frame its stale timer just cleared.
-    if(Date.now()-imageAt>=1200){image=null;return;}
+    // Legacy one-shot readers cannot issue an idle poll for the next
+    // frame. Keep their original startup allowance.
+    const maxAge=waiting.req?.headers['x-lunaria-poll']==='1'?250:1200;
+    if(Date.now()-imageAt>=maxAge){image=null;return;}
     clearTimeout(heartbeat);
     ready=true;
     waiting.writeHead(200,{'Content-Type':'image/png'}).end(image);

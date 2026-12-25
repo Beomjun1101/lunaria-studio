@@ -329,6 +329,24 @@ test('A cold renderer gets a separate startup grace period, then idle sessions e
   assert.equal((await post('frame',token,png())).status,410);
 });
 
+test('Returning readers skip a 300 ms old pose and both receive the next live frame',async t=>{
+  const preview=createObsPreview();
+  const {base,open,post}=await fixture(t,{preview});
+  const {url,token}=await open();
+  const send=red=>post('frame',token,png(red),{
+    'X-Lunaria-Layout':JSON.stringify({x:0,y:0,w:1,h:1,aspect:1})});
+  assert.equal((await send(10)).status,204);
+  await new Promise(resolve=>setTimeout(resolve,300));
+  const readers=[url+'frame',base+preview.path+'frame'].map(async path=>{
+    const response=await fetch(path,{headers:{'X-Lunaria-Poll':'1'}});
+    assert.equal(response.status,200);
+    return Buffer.from(await response.arrayBuffer());
+  });
+  await new Promise(resolve=>setTimeout(resolve,40));
+  assert.equal((await send(20)).status,204);
+  for(const data of await Promise.all(readers))assert.deepEqual(data,png(20));
+});
+
 test('A game stall clears both displays and shortcuts, then a fresh PNG resumes the same OBS window',async t=>{
   const preview=createObsPreview();
   const {base,open,post,children}=await fixture(t,{preview,idleMs:650,hotkeyProgram:'mockkeys'});

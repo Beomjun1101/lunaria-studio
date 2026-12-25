@@ -68,7 +68,9 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
           samples++;
           totalMs+=performance.now()-deliveredAt;
         }
-        if(latest&&seq!==prev&&seq!==seen&&performance.now()-latest.time<650)return send(200);
+        // Match the encoder freshness budget on a reader restart. Keep a
+        // good draw visible but don't send an expired pose to a new reader.
+        if(latest&&seq!==prev&&seq!==seen&&performance.now()-latest.time<(poll?250:650))return send(200);
         // Stop may have landed during a decode, with no pending reader.
         if(!latest&&poll&&(seen>0||prev>0))return send(204);
         expiry=setTimeout(()=>send(204,poll&&!!latest),1150);

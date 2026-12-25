@@ -865,10 +865,9 @@ function speechAt(now,sample){
   return {jaw:a.jaw+(b.jaw-a.jaw)*t,round:a.round+(b.round-a.round)*t,
     speaking:(t<.5?a:b).speaking};
 }
-let lastForegroundRaf=-Infinity,lastPreview=-Infinity,mirrorErrors=0;
+let lastPreview=-Infinity,mirrorErrors=0;
 function animate(now) {
   requestAnimationFrame(animate);
-  lastForegroundRaf=now;
   renderFrame(now);
 }
 // Local UI only. Counts come from independent camera samples, not from
@@ -936,8 +935,8 @@ function showPerformance(now){
   const stats=$('performance'), lag=camera.processingMs;
   stats.hidden=!camera.active&&accepted===null;
   if(!stats.hidden){
-    const trackingRate=camera.active?'얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · 처리 '+
-      (Number.isFinite(lag)?Math.round(lag)+' ms':'대기 중'):'';
+    const trackingRate=camera.active?'얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · '+
+      (Number.isFinite(lag)?'처리 '+Math.round(lag)+' ms':camera.waitReason??'처리 대기 중'):'';
     stats.textContent=[trackingRate,accepted!==null?'투명 창 전송 '+accepted+' FPS':'',
       camera.active&&camera.reduced?'얼굴 인식 부하 조절 중':''].filter(Boolean).join(' · ');
   }
@@ -953,7 +952,7 @@ function renderFrame(now) {
 function drawFrame(now) {
   if(!frameClock.due(now)) return;
   showPerformance(now);
-  if(backgroundClock&&!output.active&&!recording&&!popout.active&&!gameScene.active&&!sharing.active)syncClock();
+  if(backgroundClock&&!needsOutputClock())syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
   const local=alignment.correct(camera.read(now),settings.reach);
@@ -1037,7 +1036,7 @@ function drawFrame(now) {
   output.send(goal,time,acting,hands,frameClock.stamp);
   // A second full-size WebGL pass for a window behind the game need not
   // compete with the actual broadcast. Keep both resolutions unchanged.
-  const away=popout.mirroring&&document.hasFocus?.()===false;
+  const away=popout.mirroring&&unfocused;
   const preview=!!recording||gameScene.active||
     (!document.hidden&&(!away||now-lastPreview>=250));
   if(preview)lastPreview=now;
@@ -1074,28 +1073,39 @@ function drawFrame(now) {
     recording.stream.getVideoTracks()[0].requestFrame?.();
   }
 }
-let backgroundClock;
-// A hidden tab can lose its timer budget even when the desktop receiver
-// still needs new frames. Both tick sources share FrameClock, so arrivals
-// in the same 1/32 s slot paint only once. Never replay missed intervals.
+let backgroundClock,unfocused=document.hasFocus?.()===false;
+function needsOutputClock(){
+  return output.active||recording||popout.active||gameScene.active||sharing.active;
+}
+// Switching Spaces can slow rAF to 10–30 Hz without marking the document
+// hidden. Let every relay pulse compete for the next FrameClock deadline.
+// The same 32 Hz gate owns rAF, relay and worker ticks, including on return.
 function onDesktopTick(){
-  const now=performance.now();
-  if(model&&popout.active&&(document.hidden||now-lastForegroundRaf>100))renderFrame(now);
+  if(model&&popout.active)renderFrame(performance.now());
 }
 function syncClock(){
   syncGlobalKeys?.();
-  const live=output.active||recording||popout.active||gameScene.active||sharing.active;
   popout.syncTicks(popout.active&&model?onDesktopTick:null,true);
-  if(document.hidden && live && model && !backgroundClock && typeof Worker==='function'){
-    const worker=new Worker(new URL('./frame-worker.js',import.meta.url));
-    backgroundClock=worker;
+  // Keep a single backup clock only while an output needs it. Camera-only
+  // tabs can sleep, and returning focus releases the worker immediately.
+  if(!(document.hidden||unfocused)||!model||!needsOutputClock()){
+    backgroundClock?.terminate();
+    backgroundClock=null;
+    return;
+  }
+  if(backgroundClock||typeof Worker!=='function')return;
+  try{
+    const worker=backgroundClock=new Worker(new URL('./frame-worker.js',import.meta.url));
     worker.onmessage=()=>{if(backgroundClock===worker)renderFrame(performance.now());};
     worker.postMessage({fps:FPS,deadline:performance.timeOrigin+(frameClock.next??performance.now())});
-  }else if(backgroundClock && (!document.hidden||!live)){
-    backgroundClock.terminate();
+  }catch{
+    // Relay pulses and rAF still work if the browser blocks this worker.
+    backgroundClock?.terminate();
     backgroundClock=null;
   }
 }
+window.addEventListener('blur',()=>{unfocused=true;syncClock();});
+window.addEventListener('focus',()=>{unfocused=false;syncClock();});
 document.addEventListener('visibilitychange',syncClock);
 window.addEventListener('pagehide',()=>{
   popout.syncTicks(null);

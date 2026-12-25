@@ -72,10 +72,16 @@ function radius(pixels){
 
 export class CheekSensor {
   #ctx;
+  #pitch;
+  #stable=0;
   unavailable=false;
   constructor(){
     try{
-      this.#ctx=new OffscreenCanvas(width,height).getContext('2d',{willReadFrequently:true});
+      // Main-thread recovery must also work without WebKit's worker canvas.
+      // Neither surface is mounted in the page or shared with the renderer.
+      const canvas=typeof document==='undefined'?new OffscreenCanvas(width,height):
+        Object.assign(document.createElement('canvas'),{width,height});
+      this.#ctx=canvas.getContext('2d',{willReadFrequently:true});
       this.unavailable=!this.#ctx?.getImageData;
     }catch{this.unavailable=true;}
   }
@@ -88,8 +94,10 @@ export class CheekSensor {
   // Preserve the two sides independently, in unmirrored image order. The
   // narrower side can switch as the user turns even a few degrees.
   samplePair(frame,points,pose){
+    const previous=this.#stable;
+    this.#stable=0;
     if(this.unavailable||pose.mouthCovered||pose.eyeCovered||pose.occluded||
-      Math.abs(pose.yaw)>.30||Math.abs(pose.pitch)>.60||pose.jaw>.18||pose.smile>.40)return;
+      Math.abs(pose.yaw)>.30||Math.abs(pose.pitch)>.95||pose.jaw>.18||pose.smile>.40)return;
     const [a,b,c,d,u,v]=[127,356,234,454,13,14].map(i=>points?.[i]);
     if(![a,b,c,d,u,v].every(visible))return;
     const w=frame.videoWidth||frame.width,h=frame.videoHeight||frame.height;
@@ -102,6 +110,15 @@ export class CheekSensor {
     // Keep the looser jaw limit only for a tight measured lip seal.
     const maxGap=pose.jaw>.10 ? .016 : .029;
     if(Math.abs(gap)>maxGap)return;
+    // A laptop below the user's face can give a large *resting* pitch.
+    // Require consecutive steady observations before accepting this angle.
+    if(Math.abs(pose.pitch)>.60){
+      if(!previous||Math.abs(pose.pitch-this.#pitch)>.065){
+        this.#pitch=pose.pitch;
+        this.#stable=1;
+      }else this.#stable=Math.min(previous+1,3);
+      if(this.#stable<3)return;
+    }
     const cx=(a.x+b.x+c.x+d.x)*w/4,cy=(a.y+b.y+c.y+d.y)*h/4;
     const halfW=(width*cos+height*Math.abs(sin))/(2*k);
     const halfH=(height*cos+width*Math.abs(sin))/(2*k);
