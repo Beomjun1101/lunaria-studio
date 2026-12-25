@@ -60,7 +60,9 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
   async function open(origin,res){
     if(active)return res.writeHead(409).end();
     if(!desktopAvailable(command))return res.writeHead(503).end();
-    const session=active={token:random()};
+    // OBS is an independent sink. Record the count at open so that a
+    // previous session's successful draw cannot confirm this new one.
+    const session=active={token:random(),obsAtOpen:preview?.stats?.painted};
     try{
       const child=session.child=spawn(...command,{stdio:['pipe','ignore','ignore']});
       child.once('exit',()=>{session.child=null;end(session);});
@@ -131,7 +133,11 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       if(first)await session.portrait.waitForPaint(Math.min(80,idleMs/2));
       if(active!==session)return res.writeHead(410).end();
       res.setHeader('Access-Control-Expose-Headers','X-Overlay-Ready');
-      res.setHeader('X-Overlay-Ready',session.portrait.painted?'1':'0');
+      // The browser cancels an unconfirmed output after 12 seconds.
+      // Keep it alive if either sink has acknowledged an actual paint.
+      // The OBS player only advances this counter for a delivered frame.
+      const obsPainted=preview?.stats?.painted>session.obsAtOpen;
+      res.setHeader('X-Overlay-Ready',session.portrait.painted||obsPainted?'1':'0');
     }
     res.writeHead(status).end();
   });

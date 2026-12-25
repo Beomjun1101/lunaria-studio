@@ -107,6 +107,46 @@ test('OBS timing counts each delivered draw once, ignoring repeated and invented
   assert.equal(preview.stats.painted,1);
 });
 
+test('An OBS draw alone confirms the current studio session without a native webview response',async t=>{
+  const preview=createObsPreview();
+  const {base,open,post}=await fixture(t,{preview});
+  const headers={'X-Lunaria-Layout':JSON.stringify({x:0,y:0,w:1,h:1,aspect:1})};
+  const write=async(token,id)=>{
+    const res=await post('frame',token,png(id),headers);
+    assert.equal(res.status,204);
+    return res.headers.get('X-Overlay-Ready');
+  };
+  const read=async(id,seen='0',painted='0')=>{
+    const res=await fetch(base+preview.path+'frame',{headers:{
+      'X-Lunaria-Poll':'1','X-Read-Frame':seen,'X-Last-Frame':painted
+    }});
+    assert.equal(res.status,200);
+    assert.deepEqual(Buffer.from(await res.arrayBuffer()),png(id));
+    return res.headers.get('X-Frame');
+  };
+
+  const first=await open();
+  assert.equal(await write(first.token,1),'0');
+  const one=await read(1);
+  assert.equal(await write(first.token,2),'0'); // delivery alone
+  const two=await read(2,one);
+  assert.equal(await write(first.token,3),'0'); // discarded before paint
+  const three=await read(3,two,'9999');
+  assert.equal(await write(first.token,4),'0'); // no such delivery
+  const four=await read(4,three,three);
+  assert.equal(await write(first.token,5),'1');
+  assert.equal(preview.stats.painted,1);
+  await post('stop',first.token);
+
+  const next=await open();
+  assert.equal(await write(next.token,6),'0');
+  const six=await read(6,four,four); // late response from the previous session
+  assert.equal(await write(next.token,7),'0');
+  await read(7,six,six);
+  assert.equal(await write(next.token,8),'1');
+  assert.equal(preview.stats.painted,2);
+});
+
 test('Idle polls hold a live source without frame replay or acknowledgement inflation',async t=>{
   const preview=createObsPreview();
   const {base,open,post}=await fixture(t,{preview});
