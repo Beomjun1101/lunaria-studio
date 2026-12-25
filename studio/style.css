@@ -304,7 +304,8 @@ body.game-active #jointMonitor,body.game-active #alignedPreview,
 body.game-active #quickOnly,body.game-active #only,body.game-active #only+.hint,
 body.game-active #alignOpen,body.game-active label:has(#studioCloseup){display:none}
 body.game-active #gameVideo,body.game-active #avatar{
-  display:block;position:absolute;inset:0;margin:auto;width:var(--game-width);height:var(--game-height)
+  display:block;position:absolute;inset:var(--game-top) auto auto var(--game-left);
+  width:var(--game-width);height:var(--game-height)
 }
 body.game-clean #stage{height:100dvh;min-height:0}
 body.game-clean #avatar{pointer-events:none}

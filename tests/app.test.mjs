@@ -123,6 +123,7 @@ async function studio(missing=[],storage=new Map(),host={}){
       releaseMirror(){state.released=true;}
     })
   };
+  host.prepare?.(context,ui);
   Object.assign(context,runInNewContext('(()=>{'+shortcuts+';return {expressionKeys,shortcutEditor};})()',context));
   await runInNewContext('(async()=>{'+source+'})()',context);
   const key=(type,code)=>events[type].forEach(fn=>fn({code,preventDefault(){}}));
@@ -923,6 +924,56 @@ test('Lip-delay interpolation resolves 10 ms changes and drops pre-stall syllabl
   settings.lipDelay=0;
   assert.equal(read(5600,voiced),voiced);
   assert.equal(syllables.length,0);
+});
+
+test('Studio records game pixels independently of the preview and ignores a late encoder start',async()=>{
+  const layers=[],recorders=[];
+  let file;
+  const host={location:{origin:studioOrigin},fetch(){throw Error('No desktop calls');},
+    prepare(context,ui){
+      const {document,window,navigator}=context;
+      window.document=document;
+      const videoTrack={getSettings:()=>({displaySurface:'window'}),readyState:'live',addEventListener(){},stop(){}};
+      navigator.mediaDevices.getDisplayMedia=async()=>({getTracks:()=>[videoTrack],getVideoTracks:()=>[videoTrack]});
+      Object.assign(document.body.classList,{add(){},remove(){}});
+      Object.assign(ui.gameVideo,{videoWidth:1920,videoHeight:1080,readyState:4,play(){},pause(){}});
+      ui.stage.style.removeProperty=()=>{};
+      ui.record.classList.add=ui.record.classList.remove=()=>{};
+      const create=document.createElement;
+      const ctx={fillRect(){},drawImage(...args){layers.push(args);}};
+      const captured={getTracks:()=>[],getVideoTracks:()=>[{}]};
+      document.createElement=tag=>tag==='canvas'?file={
+        getContext:()=>ctx,captureStream:()=>captured
+      }:create(tag);
+      context.MediaRecorder=window.MediaRecorder=class {
+        constructor(stream,options){this.options=options;recorders.push(this);}
+        start(){this.state='recording';}
+        stop(){this.state='inactive';}
+      };
+    }
+  };
+  const {ui,tick,state}=await studio(['worklet'],new Map(),host);
+  await ui.gameStart.onclick();
+  tick();
+  assert.equal(ui.avatar.width,960);
+  ui.record.onclick();
+  assert.equal(recorders[0].options.videoBitsPerSecond,11900000);
+  assert.equal(ui.record.textContent,'■ 준비 중');
+  ui.record.onclick();
+  ui.record.onclick();
+  recorders[0].onstart();
+  assert.equal(ui.record.textContent,'■ 준비 중');
+  recorders[1].onstart();
+  assert.equal(ui.record.textContent,'■ 저장');
+  ui.stage.clientWidth=640;ui.stage.clientHeight=360;
+  tick();
+  assert.deepEqual([file.width,file.height],[1920,1080]);
+  assert.deepEqual([ui.avatar.width,ui.avatar.height],[1920,1080]);
+  assert.deepEqual(layers.slice(-2),[[ui.gameVideo,0,0,1920,1080],[ui.avatar,0,0,1920,1080]]);
+  assert.equal(state.mediaRequests,0);
+  await ui.gameStart.onclick();
+  assert.equal(recorders[1].state,'inactive');
+  assert.equal(ui.avatar.width,640);
 });
 
 async function clockStudio(){

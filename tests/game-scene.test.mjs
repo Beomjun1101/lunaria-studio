@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fitGame} from '../studio/game-scene.js';
+import {fitGame,gamePixels,gameRecorder} from '../studio/game-scene.js';
 import {avatarWindow} from '../studio/avatar-window.js';
 import {studioOrigin} from '../studio/game-overlay.js';
 
@@ -21,8 +21,10 @@ function fixture(allowed=true){
         calls.push(options);
         if(state.reject)throw new DOMException('cancel','NotAllowedError');
         const track=state.track=Object.assign(new EventTarget(),{
-          getSettings(){return {displaySurface:state.surface};},
-          readyState:'live',stop(){this.readyState='ended';}
+          getSettings(){return {displaySurface:state.surface,...state.settings};},
+          getCapabilities(){return state.caps;},
+          applyConstraints:state.apply,
+          contentHint:'',readyState:'live',stop(){this.readyState='ended';}
         });
         if(state.wait)await state.wait;
         return {getVideoTracks:()=>[track],getTracks:()=>[track]};
@@ -60,7 +62,11 @@ test('No setup, probe or popup before the single studio action, only video from 
   assert.equal(calls[0].monitorTypeSurfaces,'exclude');
   assert.equal(calls[0].surfaceSwitching,'exclude');
   assert.equal(calls[0].video.frameRate.max,32);
+  assert.deepEqual(calls[0].video.resizeMode,{ideal:'none'});
+  assert.deepEqual(calls[0].video.width,{ideal:3840});
+  assert.deepEqual(calls[0].video.height,{ideal:2160});
   await clicked;
+  assert.equal(state.track.contentHint,'detail');
   assert.equal(view.opening,false);
   assert.equal(view.scene.active,true);
   assert.equal(view.active,false);
@@ -74,6 +80,162 @@ test('No setup, probe or popup before the single studio action, only video from 
   assert.equal(state.track.readyState,'ended');
   assert.equal(video.srcObject,null);
   assert.equal(classes.size,0);
+  assert.equal(calls.length,1);
+});
+
+test('Game and avatar share device pixel edges and re-fit at a new display scale',async()=>{
+  const {host,stage,view,$,click}=fixture();
+  stage.clientWidth=1536;stage.clientHeight=865;
+  await click();
+  for(const dpr of [1,1.25,1.5,2]){
+    host.devicePixelRatio=dpr;
+    view.scene.fit();
+    const pixel=k=>parseFloat(stage.style['--game-'+k])*dpr;
+    for(const name of ['left','top','width','height'])assert.ok(Number.isInteger(pixel(name)));
+    assert.ok(pixel('left')+pixel('width')<=Math.round(1536*dpr));
+    assert.ok(pixel('top')+pixel('height')<=Math.round(865*dpr));
+    if(dpr===1.25){
+      assert.deepEqual([pixel('top'),pixel('width'),pixel('height')],[0,1920,1080]);
+      assert.match($('gameResolution').textContent,/1920 × 1080/);
+    }
+  }
+  view.close();
+  assert.equal($('gameResolution').hidden,true);
+  for(const key of ['top','left','width','height'])assert.equal(stage.style['--game-'+key],undefined);
+});
+
+test('Downscaled tracks get one native retry without a new picker, only after validation',async()=>{
+  for(const scenario of ['success','reject','native','unsupported','monitor','cancel']){
+    const {click,view,calls,state,video}=fixture();
+    const attempts=[];
+    let release;
+    state.settings={width:1440,height:900,resizeMode:scenario==='native'?'none':'crop-and-scale'};
+    if(scenario!=='unsupported')state.caps={width:{max:2880},height:{max:1800},resizeMode:['none','crop-and-scale']};
+    if(scenario==='monitor')state.surface='monitor';
+    state.apply=async constraints=>{
+      attempts.push(constraints);
+      if(scenario==='reject')throw Error('unsupported');
+      if(scenario==='cancel')await new Promise(resolve=>{release=resolve;});
+    };
+    const opening=click();
+    if(scenario==='cancel'){
+      await new Promise(setImmediate);
+      view.close();
+      release();
+    }
+    await opening;
+    assert.equal(calls.length,1);
+    assert.equal(attempts.length,['native','monitor','unsupported'].includes(scenario)?0:1);
+    if(attempts.length)assert.deepEqual(attempts[0],{resizeMode:{exact:'none'},frameRate:{ideal:32,max:32}});
+    assert.equal(view.scene.active,!['monitor','cancel'].includes(scenario));
+    assert.equal(!!video.srcObject,view.scene.active);
+    view.close();
+  }
+});
+
+test('Combined output keeps game pixels when the sidebar shrinks and reboxes a resized source once',async()=>{
+  const {stage,view,video,click,calls,ops}=combined();
+  await click();
+  const still=view.scene.pixels(false);
+  assert.deepEqual(still,{width:1920,height:1080});
+  stage.dispatchEvent(new Event('dblclick'));
+  stage.clientWidth=800;stage.clientHeight=500;
+  assert.equal(view.scene.fit().clientHeight,450);
+  const movie=view.scene.pixels(true);
+  assert.deepEqual(movie,still);
+  const avatar={width:800,height:450},layers=[];
+  const ctx={fillRect(){layers.push('black');},drawImage(...layer){layers.push(layer);}};
+  view.scene.paint(ctx,avatar,movie.width,movie.height);
+  assert.deepEqual(layers.splice(0),[[video,0,0,1920,1080],[avatar,0,0,1920,1080]]);
+  video.videoWidth=0;video.videoHeight=0;
+  assert.deepEqual(view.scene.pixels(true),movie);
+  view.scene.paint(ctx,avatar,movie.width,movie.height);
+  assert.deepEqual(layers.splice(0),['black',[avatar,0,0,1920,1080]]);
+  video.videoWidth=1080;video.videoHeight=1440;
+  video.dispatchEvent(new Event('resize'));
+  view.scene.paint(ctx,avatar,movie.width,movie.height);
+  assert.deepEqual(layers,['black',[video,555,0,810,1080],[avatar,555,0,810,1080]]);
+  assert.equal(ctx.imageSmoothingQuality,'high');
+  assert.equal(calls.length,1);
+  assert.deepEqual(ops,['open']);
+  view.close();
+});
+
+test('Files keep native detail up to their budgets without inflating small or odd captures',()=>{
+  assert.deepEqual(gamePixels(3840,2160,false),{width:3840,height:2160});
+  assert.deepEqual(gamePixels(3840,2160,true),{width:2560,height:1440});
+  assert.deepEqual(gamePixels(1800,2880,true),{width:1440,height:2304});
+  assert.deepEqual(gamePixels(1281,721,false),{width:1281,height:721});
+  assert.deepEqual(gamePixels(1281,721,true),{width:1280,height:720});
+  for(const w of [320,959,1279,1920,1999,2560,3440,4096,5120,7680]){
+    for(const h of [360,721,1080,1440,1600,2160,4096]){
+      const {width,height}=gamePixels(w,h,true);
+      assert.ok(width%2===0&&height%2===0&&width<=w&&height<=h);
+      assert.ok(Math.max(width,height)<=2560&&Math.min(width,height)<=1440);
+      assert.ok(Math.abs(width*h-height*w)<2*Math.max(w,h));
+    }
+  }
+});
+
+test('Recorder requests detail and a pixel-dependent bitrate, with a browser default fallback',()=>{
+  const track={contentHint:''},options=[];
+  const stream={getVideoTracks:()=>[track]};
+  class Recorder {
+    constructor(source,opts){
+      assert.equal(source,stream);
+      options.push(opts?.videoBitsPerSecond);
+      if(opts&&options.length===4)throw Error('unsupported');
+    }
+  }
+  for(const w of [1280,1920,2560,1920]){
+    assert.ok(gameRecorder(stream,{width:w,height:w*9/16},Recorder) instanceof Recorder);
+    assert.equal(track.contentHint,'detail');
+    Object.freeze(track);
+  }
+  assert.deepEqual(options,[5300000,11900000,21200000,11900000,undefined]);
+});
+
+test('MP4 preference accounts for audio and preserves the bitrate if the encoder refuses the codec',()=>{
+  class Recorder{
+    static isTypeSupported(){return true;}
+    constructor(stream,options){
+      if(stream.block&&options.mimeType)throw Error('codec unavailable');
+      this.options=options;
+    }
+  }
+  for(const audio of [false,true]){
+    const stream={getVideoTracks:()=>[{}],getAudioTracks:()=>audio?[{}]:[]};
+    const record=()=>gameRecorder(stream,{width:1920,height:1080},Recorder);
+    const {mimeType}=record().options;
+    assert.ok(mimeType.startsWith('video/mp4')&&mimeType.includes('avc1'));
+    assert.equal(mimeType.includes('mp4a'),audio);
+    stream.block=true;
+    assert.deepEqual(record().options,{videoBitsPerSecond:11900000});
+  }
+});
+
+test('Clean fullscreen uses Enter only in the active game tab, without a second picker',async()=>{
+  const {host,stage,view,$,click,calls,classes}=fixture();
+  let count=0;
+  $('expand').click=()=>count++;
+  const enter=props=>host.dispatchEvent(Object.assign(new Event('keydown'),{key:'Enter',...props}));
+  await click();
+  enter();
+  assert.equal(count,1);
+  assert.ok(classes.has('game-clean'));
+  enter({repeat:true});enter({ctrlKey:true});enter({isComposing:true});
+  host.document.querySelector=()=>({});
+  enter();
+  host.document.querySelector=()=>null;
+  stage.dispatchEvent(new Event('dblclick'));
+  enter();
+  stage.dispatchEvent(new Event('dblclick'));
+  $('expand').hidden=true;
+  enter();
+  $('expand').hidden=false;
+  view.close();
+  enter();
+  assert.equal(count,1);
   assert.equal(calls.length,1);
 });
 

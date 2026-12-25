@@ -74,7 +74,7 @@ function writeSetting(key,value){
 let time = 0, paused = false, selected = 'happy';
 let lostInput=false;
 let tracking = 'off', toastTimer, drag, uiTimer;
-let model,lastPixelRatio,syncGlobalKeys;
+let model,lastPixelRatio,syncGlobalKeys,recording;
 // Check browser support without opening a camera, microphone or audio context.
 // A missing API should leave the other tools and the offline demo usable.
 const policy=document.permissionsPolicy??document.featurePolicy;
@@ -725,22 +725,29 @@ $('expand').onclick = async ()=>{
   } catch { toast('브라우저에서 전체 화면을 열 수 없어요.'); }
 };
 
-function resize() {
+function resize(file=recording?.canvas) {
   lastPixelRatio=devicePixelRatio;
   const {clientWidth,clientHeight}=gameScene.fit();
-  const ratio=Math.min(2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
+  let ratio=Math.min(2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
+  // Keep the avatar sharp in a full-resolution file even with the controls
+  // open. A still or recording never requires a second game renderer.
+  if(gameScene.active&&clientWidth&&clientHeight){
+    const fit=file?.width&&file.height?Math.min(file.width/clientWidth,file.height/clientHeight):0;
+    ratio=Math.min(Math.max(fit,devicePixelRatio),2560/Math.max(clientWidth,clientHeight),
+      1440/Math.min(clientWidth,clientHeight));
+  }
   const w=Math.max(1,Math.round(clientWidth*ratio)),h=Math.max(1,Math.round(clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
 }
-if(typeof ResizeObserver==='function')new ResizeObserver(resize).observe(stage);
-else window.addEventListener('resize',resize);
+if(typeof ResizeObserver==='function')new ResizeObserver(()=>resize()).observe(stage);
+else window.addEventListener('resize',()=>resize());
 
 const sky = new Image();
 sky.src='studio/twilight.png';
 function paintShot(shot) {
   const w = shot.width, h = shot.height;
+  if(gameScene.active)return gameScene.paint(shot.getContext('2d',{alpha:false}),avatar,w,h);
   const ctx = shot.getContext('2d');
-  if(gameScene.active)return gameScene.paint(ctx,avatar,w,h);
   if (stage.dataset.scene==='custom') {
     backgrounds.paint(ctx,w,h);
   } else if (stage.dataset.scene==='sky') {
@@ -757,16 +764,18 @@ function paintShot(shot) {
   }
   ctx.drawImage(avatar,0,0,w,h);
 }
-function captureCanvas(){
+function captureCanvas(movie=false){
   const c=document.createElement('canvas');
-  c.width=avatar.width;c.height=avatar.height;
+  const {width,height}=gameScene.active?gameScene.pixels(movie):avatar;
+  c.width=width;c.height=height;
+  if(gameScene.active)resize(c);
   return c;
 }
 let pendingShots=0;
 const finalizing=new Set();
 $('capture').onclick = ()=>{
   if (!model||!rig.settings) return;
-  resize();
+  if(!gameScene.active)resize();
   const shot=captureCanvas();
   model.render(rig,view);
   paintShot(shot);
@@ -782,7 +791,6 @@ $('capture').onclick = ()=>{
   });}catch{pendingShots--;toast('이미지를 저장할 수 없어요.');}
 };
 
-let recording;
 function stopRecording(){
   const r=recording;
   if(!r) return;
@@ -802,7 +810,7 @@ function stopRecording(){
 $('record').onclick=()=>{
   if(recording) return stopRecording();
   if(!model || !canRecord || gameScene.pending)return;
-  const canvas=captureCanvas();
+  const canvas=captureCanvas(true);
   const manual=typeof CanvasCaptureMediaStreamTrack!=='undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
   let stream;
   try {
@@ -813,16 +821,26 @@ $('record').onclick=()=>{
     stream=canvas.captureStream(manual?0:FPS);
     const track=voice?.track();
     if(track)stream.addTrack(track.clone());
-    const recorder=new MediaRecorder(stream);
+    const game=gameScene.active;
+    const recorder=game?gameScene.recorder(stream,canvas,MediaRecorder):new MediaRecorder(stream);
     const chunks=[];
+    // The encoder can take a moment to produce its first frame on a busy
+    // machine. A stop remains immediate, including during that interval.
+    let ready=!game;
+    if(game)recorder.onstart=()=>{
+      if(recording?.recorder!==recorder)return;
+      ready=true;
+      $('record').textContent='■ 저장';
+    };
     recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data);};
     recorder.onstop=()=>{
       finalizing.delete(recorder);
       if(recording?.recorder===recorder)stopRecording();
-      if(!chunks.length)return toast('녹화된 장면이 없어요.');
+      if(!chunks.length)return toast(ready?'녹화된 장면이 없어요.':'녹화 준비가 끝나기 전에 중지했어요.');
+      const type=chunks[0].type||recorder.mimeType;
       const link=document.createElement('a');
-      link.href=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
-      link.download='Lunaria-'+Date.now()+(recorder.mimeType.includes('mp4')?'.mp4':'.webm');
+      link.href=URL.createObjectURL(new Blob(chunks,{type}));
+      link.download='Lunaria-'+Date.now()+(type.includes('mp4')?'.mp4':'.webm');
       link.click();
       setTimeout(()=>URL.revokeObjectURL(link.href),30000);
     };
@@ -836,7 +854,7 @@ $('record').onclick=()=>{
     recording={recorder,stream,canvas,timer:setTimeout(stopRecording,300000)};
     syncClock();
     $('record').classList.add('live');
-    $('record').textContent='■ 저장';
+    $('record').textContent=ready?'■ 저장':'■ 준비 중';
     toast(track?'변조된 음성 포함 · 최대 5분':'무음 녹화 · 최대 5분');
   } catch {
     stream?.getTracks().forEach(t=>t.stop());
@@ -1068,7 +1086,7 @@ function drawFrame(now) {
     if(preview&&!gameScene.active)alignment.draw(nodes,rig,view);
   }
   if(recording){
-    recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
+    if(!gameScene.active)recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);
     paintShot(recording.canvas);
     recording.stream.getVideoTracks()[0].requestFrame?.();
   }

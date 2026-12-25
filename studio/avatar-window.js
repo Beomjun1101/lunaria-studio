@@ -147,6 +147,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     $('sceneHint').hidden=!mix||both;
     $('desktopHint').hidden=mix;
     $('bothHint').hidden=!both;
+    $('gameExpandHint').hidden=!mix||$('expand').hidden;
     $('retryDesktop').hidden=!both||!scene.active||native||busy;
     $('sceneBadge').hidden=!scene.active||!both||busy||native;
     $('sceneBadge').textContent='방송만';
