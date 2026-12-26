@@ -307,6 +307,18 @@ function connectedFace(t){
   return {advance,frame,found,read,ui,vts,disconnect:()=>ws.onclose()};
 }
 
+test('Switching from Maltese to Pingttuk drops old external face data but keeps the panel available',t=>{
+  const {frame,vts,ui,read}=connectedFace(t);
+  frame({FaceAngleX:24,EyeOpenLeft:0, MouthOpen:1});
+  vts.select('maltese');
+  assert.equal(vts.active,true);
+  vts.select('pingttuk');
+  assert.equal(vts.active,false);
+  assert.equal(ui.vtsPanel.hidden,false);
+  assert.equal(vts.handingOff,false);
+  assert.deepEqual(read(rest),rest);
+});
+
 test('Partial VTS frames preserve all unmeasured local axes, including one eye and mouth shape',t=>{
   const {frame,read,advance}=connectedFace(t);
   const local=Object.freeze({...rest,yaw:.4,pitch:.3,closedL:.9,closedR:.7,gazeX:.26,gazeY:-.4,

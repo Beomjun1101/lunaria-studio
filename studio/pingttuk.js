@@ -50,6 +50,47 @@ function armSkin(upper){
   return c.canvas;
 }
 
+// Sheet 002 shows the openings as if the shirt were empty. The neck,
+// waist and arms must pass through them on a dressed character.
+function tailor(parts){
+  const shirt=parts.pinkTop;
+  const rear=layer(454,340),front=layer(454,340),tie=layer(88,162);
+  const panel=new Path2D('M84 0H373L372 53Q338 110 345 222L356 316H92L110 225Q122 102 84 48Z');
+  const hem='M101 300 C125 279 150 281 180 284 C211 285 245 282 278 281 S333 282 354 300';
+  const neckline='M190 55 Q229 46 268 55';
+  // Keep both the inside of the collar and the turned-up hem behind
+  // the skin. Use the same UV frame as the front, even during a turn.
+  rear.clip(panel);
+  rear.clip(new Path2D('M160 0H297V68H160Z M90 265H360V308H90Z'));
+  rear.drawImage(shirt,0,0);
+  parts.pinkLining=rear.canvas;
+
+  front.clip(panel);
+  front.clip(new Path2D(hem+' L393 0 H279 Q278 21 268 55 Q229 46 190 55 Q181 23 179 0 H65Z'));
+  front.drawImage(shirt,0,0);
+  // Fill the small section of linen behind the independently moving tie.
+  const fold=front.createLinearGradient(185,0,270,0);
+  fold.addColorStop(0,'#faf6ff');fold.addColorStop(.54,'#e8dff5');fold.addColorStop(1,'#fbf6fe');
+  front.fillStyle=fold;
+  front.fill(new Path2D('M212 184 Q229 178 247 184 C270 215 277 251 261 287H193 C179 250 187 218 212 184Z'));
+  front.strokeStyle='#755273';front.lineWidth=1.8;
+  front.stroke(new Path2D(hem));front.stroke(new Path2D(neckline));
+  parts.pinkTop=front.canvas;
+  tie.translate(-184,-178);
+  tie.clip(new Path2D('M214 183 Q229 176 245 183 C259 201 271 237 267 258 Q263 282 225 340 Q189 280 187 257 C185 236 195 207 214 183Z'));
+  tie.drawImage(shirt,0,0);
+  parts.pinkTie=tie.canvas;
+
+  const body=layer(327,436);
+  body.clip(new Path2D('M119 0H207L207 38Q209 48 237 65L249 76L290 436H38L77 76L90 65Q117 48 119 38Z'));
+  body.drawImage(parts.pinkSkin,0,0);
+  body.globalCompositeOperation='source-atop';
+  const cast=body.createLinearGradient(0,255,0,287);
+  cast.addColorStop(0,'#ab536124');cast.addColorStop(.26,'#a44b644d');cast.addColorStop(1,'#b46a7300');
+  body.fillStyle=cast;body.fillRect(0,255,327,32);
+  parts.pinkSkin=body.canvas;
+}
+
 const faceRect=[222,20,960,1080];
 const back=[100,38,1204,1188],front=[64,5,1252,1115];
 const sides=[[46,143,435,991],[923,143,435,991]];
@@ -76,19 +117,10 @@ export function makePingttuk(parts){
   // Cover the sleeve seam when the elbow is lifted. The lower arm is a
   // separate articulated piece and does not inherit the cuff's rotation.
   const cap=layer(122,143);
-  cap.clip(new Path2D('M0 0H122V143L102 139 Q53 116 0 96Z'));
+  cap.clip(new Path2D('M0 0H122V143L102 138 Q60 113 0 93Z'));
   cap.drawImage(parts.pinkSleeve,0,0);
   parts.pinkCap=cap.canvas;
-  // The complete shirt on sheet 002 has the sleeves baked into it as well
-  // as the two loose arm sprites. Keep only the centre panel and collar.
-  const top=layer(454,340);
-  top.clip(new Path2D('M84 0H373L372 53Q338 110 345 222L356 340H92L110 225Q122 102 84 48Z'));
-  top.drawImage(parts.pinkTop,0,0);
-  parts.pinkTop=top.canvas;
-  const skinBody=layer(327,436);
-  skinBody.clip(new Path2D('M119 0H207L204 57L264 119L290 436H38L62 120L121 57Z'));
-  skinBody.drawImage(parts.pinkSkin,0,0);
-  parts.pinkSkin=skinBody.canvas;
+  tailor(parts);
   const [x,y,w,h]=faceRect;
   function face(c,p,rig,shape){
     c.save();c.clearRect(0,0,c.canvas.width,c.canvas.height);
@@ -108,9 +140,9 @@ export function makePingttuk(parts){
     ctx.translate(100,104);
     ctx.scale(.162*(shape?.width||1),.162*(shape?.height||1));
     ctx.translate(-702,-583);
+    ctx.drawImage(parts.pinkBraid,887,783,460,1660);
     ctx.drawImage(parts.pinkBack,...back);
     ctx.drawImage(parts.pinkSideL,...sides[0]);ctx.drawImage(parts.pinkSideR,...sides[1]);
-    ctx.drawImage(parts.pinkBraid,909,795,442,1610);
     preview??=layer(416,468);
     const p=typeof style==='string'?express(rest,style):{...rest,...style};
     ctx.drawImage(face(preview,p,null,shape),...faceRect);
@@ -146,31 +178,55 @@ export function drawPingttuk(draw,rig,head,foreground){
     });
   }
   if(!foreground){
+    drawRearBraid(draw,rig,head,accessories);
     hair('pinkBack',back,rig.pingBack);
     hair('pinkSideL',sides[0],rig.pingSide[0]);
     hair('pinkSideR',sides[1],rig.pingSide[1]);
     return;
   }
-  draw('pinkSkin',20,30,(u,v)=>rig.frame(552+(u-.5)*672,549+v*1036));
-  const tieSwing=clamp(rig.waist.angle(),-.4,.4)*s.dress/70;
-  draw('pinkTop',36,36,(u,v)=>{
-    const t=ease((v-.46)/.49)*ease((.145-Math.abs(u-.5))/.068);
-    const x=552+(u-.502)*861+tieSwing*128*t;
-    const y=633+646*v;
-    return rig.torso(x,y);
+  const shirt=(u,v)=>rig.torso(552+(u-.502)*861,633+646*v);
+  draw('pinkLining',24,18,shirt);
+  draw('pinkSkin',20,30,(u,v)=>{
+    const neck=1-ease((v-.09)/.095);
+    return rig.frame(552+(u-.498)*(672-94*neck),549+v*1036+13*neck);
   });
-  draw('shadow',8,6,(u,v)=>rig.frame(552+(u-.5)*175,564+v*90));
+  draw('shadow',8,6,(u,v)=>rig.frame(552+(u-.5)*135,564+v*90));
+  draw('pinkTop',36,36,shirt);
+  const tieSwing=clamp(rig.waist.angle(),-.4,.4)*s.dress/70;
+  draw('pinkTie',8,16,(u,v)=>{
+    const p=shirt((184+88*u)/454,(178+162*v)/340);
+    p.x+=tieSwing*128*ease(v);
+    return p;
+  });
   if(s.accessory!==0){
-    draw('pinkCollar',12,5,(u,v)=>rig.frame(552+(u-.5)*162,607+v*29));
+    draw('pinkCollar',12,5,(u,v)=>rig.frame(552+(u-.5)*144,607+v*29));
   }
 
-  // The single plait starts under the character's left ear. Its knot and
-  // tails follow a shared centreline, including during asymmetric turns.
+  draw('pinkFace',36,36,(u,v)=>projectHead(head,rig,faceRect[0]+u*faceRect[2],faceRect[1]+v*faceRect[3],true));
+  hair('pinkShadow',front,rig.pingHair,16);
+  hair('pinkFront',front,rig.pingHair);
+  if(accessories)for(const [i,key] of ['pinkBowL','pinkBowR'].entries()){
+    const [x,y,w,h]=bows[i];
+    const a=rig.pin[i].angle()*(s.jewels/72)*(s.hairpin/65)*.38;
+    draw(key,8,10,(u,v)=>{
+      const p=projectHead(head,rig,x+w*u,y+h*v);
+      p.x+=a*77*(v-.28);
+      p.y-=a*38*(u-.5);
+      return p;
+    });
+  }
+}
+
+function drawRearBraid(draw,rig,head,accessories){
+  // Start at the nape, pass behind the left shoulder and let the
+  // free end swing just outside the arm. Never change depth on a turn.
+  const s=rig.settings;
   const root=projectHead(head,rig,...rig.profile.roots.braid);
+  const shoulder=rig.frame(...rig.profile.arms.right);
   function braid(v){
     const d=rig.braidOffset(v);
-    const t=ease(v/.89);
-    return {x:root.x+105*t+(rig.frame(552,1090).x-root.x+173)*t*.5-105*ease(v/.68)+d.x,
+    const t=ease(v/.62);
+    return {x:root.x+(shoulder.x+85-root.x)*t-60*ease((v-.66)/.34)+d.x,
       y:root.y+990*v+d.y};
   }
   draw('pinkBraid',10,34,(u,v)=>{
@@ -185,19 +241,6 @@ export function drawPingttuk(draw,rig,head,foreground){
     draw('pinkTieBow',6,8,(u,v)=>{
       const x=(u-.51)*228,y=(v-.235)*242;
       return {x:pivot.x+cos*x+sin*y,y:pivot.y+cos*y-sin*x};
-    });
-  }
-  draw('pinkFace',36,36,(u,v)=>projectHead(head,rig,faceRect[0]+u*faceRect[2],faceRect[1]+v*faceRect[3],true));
-  hair('pinkShadow',front,rig.pingHair,16);
-  hair('pinkFront',front,rig.pingHair);
-  if(accessories)for(const [i,key] of ['pinkBowL','pinkBowR'].entries()){
-    const [x,y,w,h]=bows[i];
-    const a=rig.pin[i].angle()*(s.jewels/72)*(s.hairpin/65)*.38;
-    draw(key,8,10,(u,v)=>{
-      const p=projectHead(head,rig,x+w*u,y+h*v);
-      p.x+=a*77*(v-.28);
-      p.y-=a*38*(u-.5);
-      return p;
     });
   }
 }

@@ -3,10 +3,34 @@ import assert from 'node:assert/strict';
 import {avatars,avatarFor,avatarByIndex} from '../studio/avatars.js';
 import {Rig,rest} from '../studio/physics.js';
 import {bindLunaria} from '../studio/lunaria.js';
-import {fitRig,fitLayers,headroom} from '../studio/proportions.js';
+import {fitRig,fitLayers,headroom,proportions} from '../studio/proportions.js';
+import {drawPingttuk,pingArm} from '../studio/pingttuk.js';
 
 const pink=avatars.pingttuk;
 const step=(r,n,pose={},settings={})=>r.step({...rest,...pose},1/32,n/32,{avatar:2,...settings});
+
+test('The braid stays behind the sleeves and the same cloth folds around the neck and waist',()=>{
+  const rig=new Rig();
+  for(let n=0;n<96;n++){
+    step(rig,n,{yaw:Math.sin(n/7),roll:Math.cos(n/9),pitch:Math.sin(n/10),jaw:.65},
+      {accessory:1,shoulderWidth:.85,bodyHeight:1.15,bodyWidth:1.08});
+    const order=[],maps={};
+    const draw=fitLayers((key,cols,rows,project)=>{
+      order.push(key);maps[key]=project;
+    },fitRig(rig,proportions(rig.settings)));
+    const head=rig.head.bind(rig);
+    drawPingttuk(draw,rig,head,false);
+    for(const arm of rig.arms)arm.drawUpper((...args)=>pingArm(draw,...args));
+    drawPingttuk(draw,rig,head,true);
+    const before=(a,b)=>assert.ok(order.includes(a)&&order.indexOf(a)<order.indexOf(b),a+' before '+b);
+    before('pinkBraid','pinkCap');before('pinkTieBow','pinkUpper');
+    before('pinkLining','pinkSkin');before('pinkSkin','pinkTop');
+    before('pinkTop','pinkTie');before('pinkCollar','pinkFace');
+    for(const v of [.015,.17,.83,.91])
+      assert.deepEqual(maps.pinkTop(.51,v),maps.pinkLining(.51,v));
+    assert.deepEqual(maps.pinkTie(.5,0),maps.pinkTop(228/454,178/340));
+  }
+});
 
 test('Pingttuk shares a grid and motion source while keeping its own calibration and arm anchors',()=>{
   assert.equal(avatarByIndex(2),pink);

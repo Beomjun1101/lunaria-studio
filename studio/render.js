@@ -294,7 +294,8 @@ function canvasRenderer(canvas,parts) {
       key==='dogFace'||key==='pinkFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
     // The seam and the cables bend at different rates. Subdividing only
     // one side of a shared edge can cut a slit just beneath the lace.
-    const knitGrid=key==='knit'?clamp(Math.ceil(Math.sqrt(34*scale)),3,8):0;
+    const fabric=key==='knit'||key==='pinkTop'||key==='pinkLining'||key==='pinkSkin';
+    const knitGrid=fabric?clamp(Math.ceil(Math.sqrt(34*scale)),3,8):0;
     // A full-width strip cannot follow two shoulders that move differently.
     // Fit small affine patches to all four corners instead. Sample past each
     // edge so even a diagonal wrist has no uncovered anti-aliased pixels.

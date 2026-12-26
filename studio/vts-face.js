@@ -71,7 +71,7 @@ export function setupVtsFace($,host,changed){
   const panel=$('vtsPanel'),toggle=$('vtsToggle'),status=$('vtsStatus');
   const headTransfer=new HeadTransfer();
   const contacts=new Map();
-  let stopping=false;
+  let stopping=false,selected;
   let pose=null,lastFace=-Infinity,state='off',lastMessage='';
   function stale(){
     pose=null;
@@ -124,7 +124,8 @@ export function setupVtsFace($,host,changed){
   return {
     select(id){
       panel.hidden=(id!=='maltese'&&id!=='pingttuk')||typeof host.WebSocket!=='function';
-      if(panel.hidden)stop();
+      if(panel.hidden||(selected&&selected!==id))stop();
+      selected=id;
     },
     read,
     sample(now,local,localStamp){

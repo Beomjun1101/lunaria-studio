@@ -14,10 +14,10 @@ const source=readFileSync(new URL('../studio/camera.js',import.meta.url),'utf8')
 const flush=()=>new Promise(setImmediate);
 const failure=name=>Object.assign(new Error(name),{name});
 
-async function setup(t,id='front-01'){
+async function setup(t,id='front-01',autoStart=true){
   t.mock.timers.enable({apis:['setTimeout','setInterval','Date']});
   const video={currentTime:0,readyState:3,async play(){}};
-  const modes=[],requests=[],streams=[];
+  const modes=[],messages=[],requests=[],streams=[];
   const device={id,permission:'granted',pose:{...rest},async open(){
     const track=new EventTarget();
     const deviceId=device.id;
@@ -49,9 +49,8 @@ async function setup(t,id='front-01'){
     rest,clamp,ease,lerp,FPS,interval,navigator,window,models,console,Date,
     document,...window,URL,performance:{now:Date.now}
   });
-  const camera=createCamera(video,mode=>modes.push(mode));
+  const camera=createCamera(video,(mode,message)=>{modes.push(mode);messages.push(message);});
   t.after(()=>camera.stop());
-  await camera.start();
   async function advance(ms,frozen=false){
     let pose;
     for(let elapsed=0;elapsed<ms;elapsed+=50){
@@ -67,10 +66,111 @@ async function setup(t,id='front-01'){
     device.pose=pose;
     return advance(800);
   }
-  await advance(100);
-  assert.equal(modes.at(-1),'live');
-  return {camera,device,requests,streams,video,modes,advance,hold,document,window,workers};
+  if(autoStart){
+    await camera.start();
+    await advance(100);
+    assert.equal(modes.at(-1),'live');
+  }
+  return {camera,device,requests,streams,video,modes,messages,advance,hold,document,window,workers};
 }
+
+test('Initial permission wait expires once, settles start and never revives a late camera',async t=>{
+  const {camera,device,requests,video,modes,messages}=await setup(t,undefined,false);
+  camera.setCalibrationAvatar('pingttuk');
+  const open=device.open,pending=Promise.withResolvers();
+  device.open=()=>pending.promise;
+  const starting=camera.start();
+  await camera.start();
+  t.mock.timers.tick(29999);
+  assert.equal(camera.active,true);
+  assert.equal(requests.length,1);
+  t.mock.timers.tick(1);
+  await starting;
+  assert.equal(camera.active,false);
+  assert.match(messages.at(-1),/30초.*카메라 권한.*다시 연결/);
+  t.mock.timers.tick(60000);
+  assert.equal(requests.length,1);
+  assert.deepEqual(modes,['starting','off']);
+  device.open=open;
+  await camera.start();
+  const live=video.srcObject;
+  const late=await open();
+  pending.resolve(late);
+  await flush();
+  assert.ok(late.track.stopped);
+  assert.equal(video.srcObject,live);
+  assert.equal(live.track.readyState,'live');
+  assert.equal(camera.guide.count,10);
+  assert.equal(requests.length,2);
+  assert.ok(requests.every(req=>req.audio===false));
+});
+
+test('Cancelling a pending first start does not duplicate an unanswered permission prompt',async t=>{
+  const {camera,device,requests,video,messages,advance}=await setup(t,undefined,false);
+  const open=device.open,pending=Promise.withResolvers();
+  device.permission='prompt';
+  device.open=()=>pending.promise;
+  const starting=camera.start();
+  camera.stop();
+  await starting;
+  await camera.start();
+  assert.equal(requests.length,1);
+  assert.match(messages.at(-1),/이전 카메라 권한 요청/);
+  assert.equal(camera.active,false);
+  const late=await open();
+  pending.resolve(late);
+  await flush();
+  assert.ok(late.track.stopped);
+  assert.ok(!video.srcObject);
+  device.permission='granted';
+  device.open=open;
+  await camera.start();
+  await advance(100);
+  assert.equal(requests.length,2);
+  assert.equal(video.srcObject.track.readyState,'live');
+});
+
+test('A late initial grant leaves a fresh playback window and no timer after success',async t=>{
+  const {camera,device,requests,video,modes}=await setup(t,undefined,false);
+  const open=device.open,pending=Promise.withResolvers(),playing=Promise.withResolvers();
+  device.open=()=>pending.promise;
+  video.play=()=>playing.promise;
+  const starting=camera.start();
+  t.mock.timers.tick(29999);
+  pending.resolve(await open());
+  await flush();
+  t.mock.timers.tick(29999);
+  assert.equal(camera.active,true);
+  assert.equal(camera.waitReason,'웹캠 영상 재생 대기 중');
+  playing.resolve();
+  await starting;
+  t.mock.timers.tick(60000);
+  assert.equal(modes.at(-1),'loading');
+  assert.equal(camera.active,true);
+  assert.equal(requests.length,1);
+});
+
+test('A stalled initial play releases the track and a late rejection cannot stop a manual retry',async t=>{
+  const {camera,requests,video,streams,messages,modes,advance}=await setup(t,undefined,false);
+  const play=video.play,stuck=Promise.withResolvers();
+  video.play=()=>stuck.promise;
+  const starting=camera.start();
+  await flush();
+  t.mock.timers.tick(30000);
+  await starting;
+  assert.match(messages.at(-1),/30초.*영상 재생.*다시 연결/);
+  assert.equal(camera.active,false);
+  assert.ok(streams[0].track.stopped);
+  assert.equal(video.srcObject,null);
+  video.play=play;
+  await camera.start();
+  stuck.reject(failure('AbortError'));
+  streams[0].track.disconnect();
+  await advance(1000);
+  assert.equal(modes.at(-1),'live');
+  assert.equal(video.srcObject,streams[1]);
+  assert.equal(requests.length,2);
+});
 
 test('A disconnected track returns to the same camera and resumes the current guide step',async t=>{
   const {camera,device,requests,streams,video,modes,advance,hold}=await setup(t);

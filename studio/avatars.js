@@ -27,7 +27,7 @@ export const avatars=freeze({
     eyes:{left:536,right:868,y:747},shoulder:294,shoulderY:716,handUnit:355,
     face:{nose:[702,840],mouth:[702,932],chin:[702,1081],browL:[536,623],browR:[868,623]},
     roots:{left:[260,415],right:[1144,415],backL:[346,310],backR:[1058,310],
-      front:[702,154],braid:[1030,799]},
+      front:[702,154],braid:[937,801]},
     pins:[[318,210],[1086,210]],ears:[[339,816],[1065,816]],
     bodice:[[428,905],[676,905]],pendant:[552,642],waist:[552,1360],
     wristOrigin:94,arms:{left:[258,716],right:[846,716],elbow:[65,353],wrist:[54,729],palmScale:.91},

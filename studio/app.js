@@ -216,6 +216,7 @@ const camera = createCamera(decoder,(state,message)=>{
   }
   setButton('webcam',connected?'stop':'webcam',connected?'웹캠 연결 해제':'웹캠 연결');
   modeButton();
+  updateNotice();
 });
 
 const vts=setupVtsFace($,window,interrupted=>{

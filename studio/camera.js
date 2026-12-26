@@ -914,6 +914,7 @@ const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영
 
 export function createCamera(video, update) {
   let current = null,mount='front',avatar='lunaria',preferFaceOnly=false;
+  let pendingOpen;
   const extendedFace=()=>avatar==='maltese'||avatar==='pingttuk';
   function updateCheeks(session){
     if(!session?.ready)return;
@@ -974,6 +975,7 @@ export function createCamera(video, update) {
     }
   }
   function release(session){
+    session.cancelStart?.();
     if(session.retryTimer!=null)clearTimeout(session.retryTimer);
     if(session.deadline!=null)clearTimeout(session.deadline);
     if(session.callback!=null)video.cancelVideoFrameCallback?.(session.callback);
@@ -1132,7 +1134,24 @@ export function createCamera(video, update) {
     const session=current=newSession(new TrackingFilter(mount));
     session.filter.beginGuide(undefined,extendedFace());
     update('starting');
-    return connect(session);
+    // Neither the permission sheet nor a pending play() can be aborted
+    // portably. Settle the caller immediately on stop, while connect()
+    // retains ownership of any stream which arrives after cancellation.
+    const cancelled=new Promise(resolve=>{session.cancelStart=resolve;});
+    try{await Promise.race([connect(session),cancelled]);}
+    finally{session.cancelStart=null;}
+  }
+
+  function watchStart(session){
+    if(session.deadline!=null)clearTimeout(session.deadline);
+    // Give the user a full permission window and the decoder its own
+    // deadline. An explicit retry is the only way to reopen the camera.
+    session.deadline=globalThis.window?.setTimeout?.(()=>{
+      if(current!==session||session.playing)return;
+      stop(session.stream?
+        '30초 동안 웹캠 영상 재생이 시작되지 않았어요. 카메라를 사용하는 다른 앱을 확인하고 다시 연결해 주세요.':
+        '30초 동안 웹캠 응답이 없어요. 카메라 권한 창과 기기 연결을 확인한 뒤 다시 연결해 주세요.');
+    },30000);
   }
 
   async function connect(session){
@@ -1150,11 +1169,29 @@ export function createCamera(video, update) {
         try{permission=await navigator.permissions?.query({name:'camera'});}catch{}
         if(current!==session)return;
         if(permission&&permission.state!=='granted')return stop(blockedCamera);
+      }else{
+        watchStart(session);
+        // A cancelled browser prompt may still be visible after a manual
+        // retry. Do not stack another prompt when it is still outstanding.
+        if(pendingOpen&&navigator.permissions?.query){
+          let permission;
+          try{permission=await navigator.permissions.query({name:'camera'});}catch{}
+          if(current!==session)return;
+          if(permission?.state==='denied')return stop(blockedCamera);
+          if(pendingOpen&&permission?.state==='prompt')
+            return stop('이전 카메라 권한 요청이 남아 있어요. 권한 창에서 응답한 뒤 다시 연결해 주세요.');
+        }
       }
-      const stream=await navigator.mediaDevices.getUserMedia({
-        video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:FPS,max:FPS},
-          ...(device?{deviceId:{exact:device}}:{facingMode:'user'})},audio:false
-      });
+      let stream;
+      pendingOpen=session;
+      try{
+        stream=await navigator.mediaDevices.getUserMedia({
+          video:{width:{ideal:1280},height:{ideal:720},frameRate:{ideal:FPS,max:FPS},
+            ...(device?{deviceId:{exact:device}}:{facingMode:'user'})},audio:false
+        });
+      }finally{
+        if(pendingOpen===session)pendingOpen=null;
+      }
       if (current !== session) {
         stream.getTracks().forEach(track=>track.stop());
         return;
@@ -1168,6 +1205,7 @@ export function createCamera(video, update) {
       session.ended=()=>reconnect(session);
       track.addEventListener('ended',session.ended);
       video.srcObject=stream;
+      if(!session.attempt)watchStart(session);
       await video.play();
       if(session!==current)return;
       if(session.deadline!=null)clearTimeout(session.deadline);
@@ -1324,7 +1362,7 @@ export function createCamera(video, update) {
     },
     get waitReason(){
       const s=current;
-      if(!s?.playing)return '웹캠 연결 중';
+      if(!s?.playing)return s?.stream?'웹캠 영상 재생 대기 중':'웹캠 연결 중';
       if(s.track.muted)return '카메라 입력 일시 중지';
       if(video.paused)return '영상 재생 재시도 중';
       if(!s.ready)return s.local?'호환 모드 준비 중':'모델 준비 중';

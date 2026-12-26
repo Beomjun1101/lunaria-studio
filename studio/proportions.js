@@ -108,7 +108,7 @@ const headLayers=new Set(['dogFace','fringe','fringeShadow','left','right','nape
   'head','face','drop','chain','earL','earR']);
 const longLayers=new Set(['hairBack','lockL','lockR','pinkBraid','pinkTieBow']);
 const bodyLayers=new Set(['knit','collar','bow','bell','torso','midnight','rose','shadow',
-  'pinkTop','pinkSkin','pinkCollar','pinkTie','pinkWaist']);
+  'pinkTop','pinkSkin','pinkCollar','pinkTie','pinkLining']);
 
 export function fitLayers(draw,fit){
   if(!fit)return draw;

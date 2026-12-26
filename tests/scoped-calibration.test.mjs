@@ -11,7 +11,7 @@ const source=readFileSync(new URL('../studio/camera.js',import.meta.url),'utf8')
 const front={...rest,yaw:.05,eyeMeasured:true,closedL:.05,closedR:.07,smile:.1,jaw:.04,
   nodes:{face:{width:.26}},shoulders:{height:1.7,shift:.06,roll:.03}};
 
-async function fixture(t,mount='front'){
+async function fixture(t,mount='front',avatar='maltese'){
   let now=0,opens=0,worker;
   class Worker {
     constructor(){worker=this;}
@@ -30,7 +30,7 @@ async function fixture(t,mount='front'){
     window:{Worker,OffscreenCanvas:true,createImageBitmap:true},createImageBitmap:async()=>({close(){}})
   });
   const camera=createCamera(video,()=>{});
-  camera.setCalibrationAvatar('maltese');
+  camera.setCalibrationAvatar(avatar);
   camera.setMount(mount);
   t.after(()=>camera.stop());
   async function start(){
@@ -67,8 +67,9 @@ async function complete({camera,hold},measured=true){
   return JSON.parse(JSON.stringify(camera.captureCalibration()));
 }
 
-test('The Maltese setup advances on measured expressions, never a timer or a wrong-side wink',async t=>{
-  const {camera,frame,hold,age}=await fixture(t);
+for(const avatar of ['maltese','pingttuk'])
+test(avatar+' setup advances on measured expressions, never a timer or a wrong-side wink',async t=>{
+  const {camera,frame,hold,age}=await fixture(t,'front',avatar);
   assert.equal(camera.guide.count,10);
   const expect=async(step,wrong,right,next)=>{
     assert.equal(camera.guide.step,step);
@@ -103,6 +104,32 @@ test('The Maltese setup advances on measured expressions, never a timer or a wro
   assert.ok((await hold({...front,jaw:.10,smile:.40,cheekSignal:.47})).puff>.88);
   assert.equal((await hold({...front,jaw:.10,smile:.42,cheekSignal:.47})).puff,0);
   assert.equal((await hold({...front,jaw:.44,cheekSignal:.47})).puff,0);
+});
+
+test('Pingttuk preserves a held vowel, independent winks and a clean return on the same virtual input',async t=>{
+  for(const mount of ['front','lap']){
+    const session=await fixture(t,mount,'pingttuk');
+    const {camera,hold,frame}=session;
+    const saved=await complete(session);
+    assert.equal(saved.avatar,'pingttuk');
+    assert.equal(saved.mount,mount);
+    for(const [closed,open] of [['closedL','closedR'],['closedR','closedL']]){
+      await hold(front);
+      const wink=await hold({...front,[closed]:.96});
+      assert.ok(wink[closed]>.92&&wink[open]<.08);
+    }
+    await hold(front);
+    await hold({...front,jaw:.45});
+    for(let n=0;n<64;n++){
+      const pose=await frame({...front,jaw:.45+.004*Math.sin(n)});
+      assert.ok(pose.jaw>.65&&pose.closedL<.08&&pose.closedR<.08);
+    }
+    assert.ok((await hold(front)).jaw<.05);
+    camera.setCalibrationAvatar('maltese');
+    assert.equal(camera.restoreCalibration(saved),false);
+    assert.equal(camera.guide.step,'front');
+    assert.equal(session.opens,1);
+  }
 });
 
 test('A measured vowel clears the cheek seal even with a weak jaw score',async t=>{
