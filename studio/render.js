@@ -287,7 +287,9 @@ function canvasRenderer(canvas,parts) {
     // At a sharp turn, adaptive strips on the bang tips can split at
     // different places. Use the same regular grid for hair and shadow.
     const fringe=key==='fringe'||key==='fringeShadow';
-    const faceGrid=fringe?2*clamp(Math.round(Math.sqrt(88*scale)),4,14):
+    // Matched sleeve rows prevent seams at the elbow in Canvas 2D.
+    const sleeve=key==='upper'||key==='lower';
+    const faceGrid=sleeve?(scale>.65?10:8):fringe?2*clamp(Math.round(Math.sqrt(88*scale)),4,14):
       key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
     // The seam and the cables bend at different rates. Subdividing only
     // one side of a shared edge can cut a slit just beneath the lace.
@@ -343,6 +345,41 @@ function canvasRenderer(canvas,parts) {
     }
   }
   return {begin,draw};
+}
+
+// Fit outstretched hands in broadcast space without rescaling the avatar
+// or feeding a corrected wrist back into the next camera measurement.
+export function fitStageArms(arms,settings,width,height,viewport){
+  if(settings.avatar!==1||settings.wideArms||!Number.isFinite(settings.placeSize)||
+     !arms.some(a=>a.raise>0)||!width||!height)return arms;
+  const {x,scale}=viewport??projection(width,height,{broadcast:true},settings);
+  const left=-x/scale+23,right=(width-x)/scale-23;
+  return arms.map(arm=>{
+    if(!arm.raise||arm.wrist.x>left+420&&arm.wrist.x<right-420)return arm;
+    const points=arm.landmarks();
+    let hi=-Infinity,lo=Infinity;
+    for(const p of points){hi=Math.max(hi,p.x);lo=Math.min(lo,p.x);}
+    const side=hi>right?1:lo<left?-1:0;
+    if(!side)return arm;
+    const edge=side>0?right:left,over=side>0?hi-right:left-lo;
+    const {elbow,wrist}=arm;
+    // Fold at the elbow first. The cuff and all digits share one rigid
+    // rotation, preserving both link length and the wrist bend.
+    const outward=(wrist.x-elbow.x)*side;
+    const turn=-side*Math.min(.98,over/460)*ease((elbow.y-wrist.y+60)/210)*ease((outward+40)/160);
+    const c=Math.cos(turn),s=Math.sin(turn);
+    const turnX=p=>elbow.x+(p.x-elbow.x)*c-(p.y-elbow.y)*s;
+    let residual=0;
+    for(const p of points)residual=Math.max(residual,side*(turnX(p)-edge));
+    // A near-horizontal palm can still touch the border. Bring the
+    // forearm in together, keeping the shoulder seam pinned.
+    const dx=-side*residual;
+    return Object.assign(Object.create(arm),{
+      elbow:{x:elbow.x+dx,y:elbow.y},
+      wrist:{x:turnX(wrist)+dx,y:elbow.y+(wrist.x-elbow.x)*s+(wrist.y-elbow.y)*c},
+      handAngle:arm.handAngle+turn,forearm:arm.forearm+turn
+    });
+  });
 }
 
 // The wide view keeps a fixed scale, including during a wave. Pointer
@@ -517,10 +554,10 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   }
   // Render the same solved pose on a dedicated display surface. No studio
   // preview, user-selected background, game, or camera is copied here.
-  let shared,sharedHead,sharedRig,sharedFit,sharedShape;
+  let shared,sharedHead,sharedRig,sharedFit,sharedShape,sharedArms;
   function releaseShared(){
     if(shared)dropGPU(shared.canvas);
-    shared=sharedHead=sharedRig=sharedFit=sharedShape=null;
+    shared=sharedHead=sharedRig=sharedFit=sharedShape=sharedArms=null;
   }
   function renderShared(rig,target,layout){
     if(lost||disposed||rig!==sharedRig||!sharedHead)throw Error('No avatar frame');
@@ -636,6 +673,9 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     // Only the illustrated head layer should inherit the fringe motion.
     const shape=sharedShape=proportions(rig.settings);
     const fit=sharedFit=fitRig(rig,shape);
+    const stage=target??(view?.broadcast?canvas:null);
+    const arms=fit?.arms??rig.arms;
+    sharedArms=stage?fitStageArms(arms,rig.settings,stage.width,stage.height,viewport):arms;
     rig.trackedHead=fit?(u,v)=>fit.marker(head,u,v):(u,v)=>head(u,v,false);
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
@@ -706,7 +746,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       else if(opacity>0)arm.draw((key,cols,rows,project,alpha=1)=>
         costume(key,cols,rows,project,alpha*Math.sqrt(opacity)));
     }
-    const arms=sharedFit?.arms??rig.arms;
+    const arms=sharedArms;
     for (const arm of arms){
       arm.drawUpper(costume);
       drawArm(arm,true);

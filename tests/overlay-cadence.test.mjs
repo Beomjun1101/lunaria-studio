@@ -68,9 +68,9 @@ test('Mac relay carries just the portrait and its placement, with one native wak
     if(m.action==='tick')return new Promise(resolve=>ticks.push(resolve));
     calls.push(m);
     if(m.action==='open')return {status:200,body:JSON.stringify({token,layout:1,ticks:1,confirmPaint:true})};
-    return {status:204,painted:true};
+    return {status:204,painted:true,obs:'31,18'};
   }};
-  const host={location:{origin:studioOrigin},webkit:{messageHandlers:{lunariaOBS:port}},
+  const host={location:{origin:studioOrigin},performance:{now:()=>500},webkit:{messageHandlers:{lunariaOBS:port}},
     document:{hidden:true,createElement:()=>({toBlob(cb){cb(new Blob(['portrait'],{type:'image/png'}));}})},
     fetch(){assert.fail('no network fallback from native');}};
   let pulses=0;
@@ -86,6 +86,7 @@ test('Mac relay carries just the portrait and its placement, with one native wak
   assert.equal(pulses,1);
   assert.equal(ticks.length,1);
   assert.equal(viewer.waiting,false);
+  assert.deepEqual(viewer.obsStatus(),{fps:31,age:18});
   viewer.close();
   ticks.shift()();
   await turn();

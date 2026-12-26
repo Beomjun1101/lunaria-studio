@@ -285,3 +285,13 @@ test('Named local save, reload and deletion stay separate from portable loading 
   await $('presetFile').onchange();assert.deepEqual(loaded,['A','말티즈 방송']);
   assert.equal($('presetList').value,'B');
 });
+
+test('Voice auto-alignment survives portable settings without clobbering a manual delay',()=>{
+  const data=sample();
+  for(const automatic of [false,true]){
+    data.profiles.maltese.motion.autoLip=automatic;
+    assert.deepEqual(decodePreset(JSON.stringify(data)),data);
+  }
+  data.profiles.maltese.motion.autoLip='on';
+  assert.throws(()=>decodePreset(JSON.stringify(data)));
+});

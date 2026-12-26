@@ -251,6 +251,9 @@ export class Arm {
   transition = 1;
   depth = idle.depth;
   behind = 0;
+  occluded = false;
+  occlusionTime = 0;
+  depthAge = 0;
   dt = 1/32;
   liftRate = 2.7;
   upperAngle = Math.atan2(idle.elbowX,idle.elbowY);
@@ -283,7 +286,25 @@ export class Arm {
     // A sustained tracking loss lowers the whole arm beside the body.
     // Filter relative wrist depth before changing body occlusion. A
     // single noisy z estimate must never hide a palm touching the face.
-    const behind=raised&&(found?.behind??0)>.55;
+    let behind=raised&&(found?.behind??0)>.55;
+    if(profile?.id==='maltese'){
+      // Pose depth becomes noisy at the cheek and is sometimes missing
+      // between body scans. Keep the committed layer across short gaps.
+      const contact=found&&Math.hypot(found.x,found.y)<1.24;
+      this.depthAge=Number.isFinite(found?.behind)?0:this.depthAge+dt;
+      if(!raised||this.depthAge>.25){
+        this.occluded=false;
+        this.occlusionTime=0;
+      }else if(!this.depthAge){
+        const target=this.occluded?found.behind>.38:found.behind>(contact?.81:.64);
+        this.occlusionTime=target===this.occluded?0:this.occlusionTime+dt;
+        if(this.occlusionTime>=(target&&contact?.13:.059)){
+          this.occluded=target;
+          this.occlusionTime=0;
+        }
+      }
+      behind=this.occluded;
+    }
     this.behind=lerp(this.behind,behind?1:0,1-Math.exp(-dt*(behind?10:19)));
     const entering = this.raise === 0;
     if (!found || !raised) {
@@ -381,7 +402,7 @@ export class Arm {
     const follow=(delta,threshold)=>settle
       ? lerp(speed,calm,settle*(1-ease((Math.abs(delta)/threshold-.35)/.65))):speed;
     this.angle += turn*follow(turn,.13)*(found.orientation??1);
-    const edge=found.poseOnly?0:1-ease((Math.abs(found.facing)-.06)/.44);
+    const edge=found.poseOnly||!Number.isFinite(found.facing)?0:1-ease((Math.abs(found.facing)-.06)/.44);
     this.edge=lerp(this.edge,edge,1-Math.exp(-dt*15));
     const smooth=(a,b,threshold)=>lerp(a,b,follow(b-a,threshold));
     this.spread = smooth(this.spread,found.spread,.22);
@@ -389,7 +410,14 @@ export class Arm {
       this.fingers[i]=smooth(this.fingers[i],found.extended[i],.22);
       this.splay[i]=smooth(this.splay[i],found.splay?.[i]??0,.28);
     }
-    for(let j=0;j<10;j++)this.curl[j]=smooth(this.curl[j],found.curl?.[j]??0,.22);
+    for(let j=0;j<10;j++){
+      const target=found.curl?.[j]??0;
+      // The distal joint follows the knuckle fractionally later as a
+      // finger curls. Release both together to keep quick taps readable.
+      const slower=profile?.id==='maltese'&&j%2&&target>this.curl[j];
+      const response=follow(target-this.curl[j],.22);
+      this.curl[j]=lerp(this.curl[j],target,slower?Math.min(response,1-Math.exp(-17*dt)):response);
+    }
     this.depth = smooth(this.depth,clamp(found.size ?? .47,.25,.85),.085);
     const facing = found.facing*this.side;
     if (Math.abs(facing)>.21) this.back = facing<0;
@@ -539,9 +567,12 @@ export class Arm {
     const {side,shoulder,elbow}=this;
     const dx=shoulder.x-elbow.x, dy=shoulder.y-elbow.y;
     const length=Math.max(.1,Math.hypot(dx,dy));
+    const lifted=this.profile?.id==='maltese'?this.raise*ease((this.shoulder.y-this.wrist.y+100)/480):0;
     draw('sleeve',3,10,(u,v)=>{
-      const w=(u-.5)*side*172;
-      const t=1.04-v*1.17;
+      // Keep the upper knit tucked into the shoulder on a head pat.
+      const cap=lifted*ease((.7-v)/.58);
+      const w=(u-.5)*side*172*(1+.21*cap);
+      const t=1.04-v*1.17+cap*24/length;
       return {x:elbow.x+dx*t+w*dy/length,y:elbow.y+dy*t-w*dx/length};
     });
   }
@@ -603,6 +634,11 @@ export class Arm {
         const offset=gestureOffset(this,style,u*width,v*height);
         x+=offset.x*scale*zoom;
         y+=offset.y*scale*zoom;
+        if(this.profile?.id==='maltese'){
+          // Turn a pointing or folded hand edge-on as well as an open
+          // palm, tapering to zero before the painted wrist.
+          x*=1-.24*this.edge*ease((342-v*height)/172);
+        }
       }
       x *= mirror;
       // In a tight bend, compress the inside of the wrist before its edge
@@ -661,9 +697,16 @@ export class Arm {
     const mix=ease(this.transition);
     if(mix<1)this.drawHand(draw,this.previousStyle,Math.sqrt(1-mix),zoom,nx,ny);
     if(mix>0)this.drawHand(draw,style,Math.sqrt(mix),zoom,nx,ny);
+    const knit=this.profile?.id==='maltese';
+    const short=knit?ease((315-length)/198):0;
     draw('sleeve',6,20,(u,v)=>{
-      const w = (u-.5)*side*lerp(182*zoom,173,v);
-      const t = .99*v + (5+47*v)/length;
+      // The lace on the source image is oblique. Level the opening in
+      // forearm space, overlapping the wrist by the same amount on both
+      // sides. Short projected sleeves compress at the elbow, not the cuff.
+      const cuff=knit?ease((.45-v)/.32):0;
+      const w = (u-.5)*side*lerp(182*zoom,173,v)*(1-.15*cuff-.16*short*(1-cuff));
+      const edge=cuff*(.072*Math.tanh((u-.5)*3.7)-.053);
+      const t = .99*v + (5+47*v+edge*Math.min(length+42,440))/length;
       return {x:wrist.x+dx*t+w*nx, y:wrist.y+dy*t+w*ny};
     });
   }

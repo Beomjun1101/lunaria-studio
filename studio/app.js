@@ -563,7 +563,7 @@ if(/Mac/.test(navigator.platform||'')&&window.location?.origin===studioOrigin){
 
 const layoutKey='lunaria.broadcastLayout';
 const placement={placeX:.922,placeY:1,placeSize:1};
-const broadcastView=()=>gameScene.active||document.body.classList.contains('only') ||
+const broadcastView=()=>gameScene.active||gameScene.safe||document.body.classList.contains('only') ||
   (!$('studioCloseup').checked&&!alignment.active);
 function layout(values,save=true){
   for(const key of Object.keys(placement)){
@@ -632,8 +632,15 @@ bindControls(avatar);
 function motionControls(){
   const data=Object.fromEntries(inputs.map(el=>[el.id,Number(el.value)]));
   for(const k of ['wardrobe','accessory','wideArms','eyeCorrection'])data[k]=settings[k];
+  data.autoLip=!!$('autoLip').checked;
   return data;
 }
+function setLipMode(auto){
+  $('autoLip').checked=auto;
+  $('lipDelay').disabled=auto;
+  syllables.length=0;
+}
+$('autoLip').onchange=()=>{setLipMode($('autoLip').checked);saveMotion();};
 function saveMotion(){
   if(!settings.placeSize)return;
   writeSetting('lunaria.motion',JSON.stringify(motionControls()));
@@ -664,6 +671,7 @@ function restoreProfile(){
   }
   $('wideArms').checked=settings.wideArms=data.wideArms===true;
   $('eyeCorrection').checked=data.eyeCorrection!==0;
+  setLipMode(data.autoLip??!data.lipDelay);
   $('accessory').value=String([0,1,2].includes(data.accessory)?data.accessory:1);
   $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
   looks();
@@ -695,6 +703,7 @@ $('reset').onclick = ()=>{
   $('wideArms').onchange();
   $('studioCloseup').checked=false;
   voice?.reset();
+  setLipMode(true);
   backgrounds.reset();
   resetPreview();
   layout(placement);
@@ -728,10 +737,10 @@ function resize(file=recording?.canvas) {
   let ratio=Math.min(2,devicePixelRatio,2140/Math.max(clientWidth,clientHeight));
   // Keep the avatar sharp in a full-resolution file even with the controls
   // open. A still or recording never requires a second game renderer.
-  if(gameScene.active&&clientWidth&&clientHeight){
+  if((gameScene.active||popout.mirroring)&&clientWidth&&clientHeight){
     const fit=file?.width&&file.height?Math.min(file.width/clientWidth,file.height/clientHeight):0;
-    ratio=Math.min(Math.max(fit,devicePixelRatio),2560/Math.max(clientWidth,clientHeight),
-      1440/Math.min(clientWidth,clientHeight));
+    ratio=Math.min(Math.max(fit,devicePixelRatio),3840/Math.max(clientWidth,clientHeight),
+      2160/Math.min(clientWidth,clientHeight));
   }
   const w=Math.max(1,Math.round(clientWidth*ratio)),h=Math.max(1,Math.round(clientHeight*ratio));
   if(avatar.width!==w||avatar.height!==h){avatar.width=w;avatar.height=h;}
@@ -861,8 +870,7 @@ $('record').onclick=()=>{
 
 const frameClock=new FrameClock();
 const syllables=[];
-function speechAt(now,sample){
-  const delay=(settings.lipDelay||0)*1000;
+function speechAt(now,sample,delay=(settings.lipDelay||0)*1000){
   if(!sample||!delay){syllables.length=0;return sample;}
   const previous=syllables.at(-1);
   // A suspended tab has no continuous speech history. Don't play its
@@ -936,6 +944,7 @@ function showTracking(pose,now){
   if($('trackingRate').textContent!==rate+held)$('trackingRate').textContent=rate+held;
 }
 let frameCount=0,statsSince;
+let relayRate=null;
 function showPerformance(now){
   if(statsSince==null||now-statsSince>3000){
     popout.sampleRate(now);
@@ -945,14 +954,17 @@ function showPerformance(now){
   const elapsed=now-statsSince;
   if(elapsed<1000)return;
   const rate=Math.round(frameCount*1000/elapsed);
-  const accepted=popout.sampleRate(now);
+  const accepted=relayRate=popout.sampleRate(now);
+  const obs=popout.obsStatus(now);
   $('renderRate').textContent=rate+' FPS';
   const stats=$('performance'), lag=camera.processingMs;
-  stats.hidden=!camera.active&&accepted===null;
+  stats.hidden=!camera.active&&accepted===null&&!obs;
   if(!stats.hidden){
     const trackingRate=camera.active?'얼굴 인식 '+(now-camera.lastFace<500?camera.faceRate:0)+'회/초 · '+
       (Number.isFinite(lag)?'처리 '+Math.round(lag)+' ms':camera.waitReason??'처리 대기 중'):'';
     stats.textContent=[trackingRate,accepted!==null?'투명 창 전송 '+accepted+' FPS':'',
+      !obs?'':!Number.isFinite(obs.age)?'OBS 소스 표시 대기 중':
+        obs.age>=1500?'OBS 소스 응답 없음 · 장면과 소스 표시를 확인하세요':'OBS 소스 표시 '+obs.fps+' FPS',
       camera.active&&camera.reduced?'얼굴 인식 부하 조절 중':''].filter(Boolean).join(' · ');
   }
   frameCount=0;statsSince=now;
@@ -970,7 +982,7 @@ function drawFrame(now) {
   if(backgroundClock&&!needsOutputClock())syncClock();
   const dt = frameClock.seconds;
   if (!paused) time += dt;
-  const local=alignment.correct(camera.read(now),settings.reach);
+  const local=alignment.correct(camera.read(now,needsOutputClock(),!!settings.eyeCorrection),settings.reach);
   // Keep the local filter on the camera's clock. External samples must
   // neither refresh old shoulders nor resume from an unrelated head pose.
   const blending=vts.connected||vts.handingOff;
@@ -983,9 +995,13 @@ function drawFrame(now) {
   showGuide(now);
   const nodes=camera.nodes(now);
   if(sharing.active&&!sharing.avatar)sharing.drawNodes(camera.active&&tracking!=='reconnecting'?nodes:null);
-  if(!document.hidden)updateJoints(nodes,camera.active&&!gameScene.active);
-  const speech=speechAt(now,voice?.speech(dt));
-  diagnostics.sample(now,lastFace,nodes,speech,trackingInput);
+  if(!document.hidden)updateJoints(nodes,camera.active&&!gameScene.active&&!gameScene.safe);
+  const lip=$('autoLip').checked?(voice?.lipOffset??0):(settings.lipDelay||0)*1000;
+  const speech=speechAt(now,voice?.speech(dt),lip);
+  if($('liveCheck').open)diagnostics.sample(now,lastFace,nodes,speech,trackingInput,{
+    camera:camera.active&&!external,faceRate:camera.faceRate??0,processingMs:camera.processingMs,
+    sent:popout.active?relayRate:null,obs:popout.obsStatus(now),lip
+  });
   const indicator=$('speechStatus');
   indicator.hidden=!speech;
   if(speech&&indicator.dataset.active!==String(speech.speaking)){
@@ -1080,7 +1096,7 @@ function drawFrame(now) {
     if(sharing.avatar)sharing.drawAvatar(model,rig,camera.active||vts.active||lostInput,
       trackingFace&&!!live&&now-lastFace<480);
     // Node guides and alignment handles are confined to the local preview.
-    if(preview&&!gameScene.active)alignment.draw(nodes,rig,view);
+    if(preview&&!gameScene.active&&!gameScene.safe)alignment.draw(nodes,rig,view);
   }
   if(recording){
     if(!gameScene.active)recording.canvas.getContext('2d').clearRect(0,0,recording.canvas.width,recording.canvas.height);

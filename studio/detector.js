@@ -332,6 +332,14 @@ export class Detector {
     // a full scan, as does reacquisition after a long interruption.
     const sparse=this.loaded!==false&&gap>=80&&gap<(this.overloaded?480:240);
     const idle=this.emptyHands>=4&&!this.visibleWrist(time);
+    // On a loaded device a partial blink warrants one immediate face
+    // result. Defer only idle scans, for one frame, with a cooldown.
+    // A visible wrist, late sample or long gap always runs the usual plan.
+    if(idle&&this.loaded&&this.lidFollow===this.lastScan&&gap>0&&gap<=135&&
+       time-this.lastPalm<185&&time-(this.lastPriority??-Infinity)>480){
+      this.lastPriority=time;
+      return {skipPalm:true,bodyInterval:Infinity};
+    }
     const skipPalm=idle&&(sparse?this.lastPalm===this.lastScan:time-this.lastPalm<(this.loaded?106:74));
     const bodyInterval=idle&&sparse&&!skipPalm?Math.max(180,gap+1):this.loaded?95:this.poseModel?48:50;
     return {skipPalm,bodyInterval};
@@ -483,6 +491,13 @@ export class Detector {
       closedL:scores.eyeBlinkLeft,closedR:scores.eyeBlinkRight,yaw:rotation.yaw
     },timestamp,covered);
     const pose=measurePose(reference,guided,rotation,scores,eyes,blink);
+    // Only a scalar above the learned open-eye floor leaves the detector.
+    const effort=Math.min(scores.eyeBlinkLeft-(this.eyelids.left.floor??0),
+      scores.eyeBlinkRight-(this.eyelids.right.floor??0));
+    if(Number.isFinite(effort))pose.blinkEffort=clamp01(effort);
+    const closing=Math.min(blink.closedL,blink.closedR);
+    if(effort>.14&&closing>.12&&closing<.75&&Math.abs(blink.closedL-blink.closedR)<.16&&
+       !covered.some(Boolean)&&eyes.every(Boolean))this.lidFollow=timestamp;
     if(mouthCovered){
       pose.mouthCovered=true;
       // Keep a brief hand crossing from cutting off a syllable. Do not

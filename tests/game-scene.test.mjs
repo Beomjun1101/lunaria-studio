@@ -31,6 +31,7 @@ function fixture(allowed=true){
       }
     }},
     document:{
+      title:'스튜디오',
       querySelector:()=>null,permissionsPolicy:{allowsFeature:()=>allowed},
       body:{classList:{
         add:s=>classes.add(s),remove:s=>classes.delete(s),toggle:(s,value)=>value?classes.add(s):classes.delete(s)
@@ -79,7 +80,9 @@ test('No setup, probe or popup before the single studio action, only video from 
   await click();
   assert.equal(state.track.readyState,'ended');
   assert.equal(video.srcObject,null);
-  assert.equal(classes.size,0);
+  assert.deepEqual([...classes],['game-safe']);
+  await click();
+  assert.equal(view.scene.safe,true);
   assert.equal(calls.length,1);
 });
 
@@ -104,12 +107,40 @@ test('Game and avatar share device pixel edges and re-fit at a new display scale
   for(const key of ['top','left','width','height'])assert.equal(stage.style['--game-'+key],undefined);
 });
 
+test('Retina preview preserves native or integer HUD pixels, including after reopening controls',async()=>{
+  const {host,stage,view,video,$,click}=fixture();
+  host.devicePixelRatio=2;
+  host.innerWidth=1512;host.innerHeight=982;
+  stage.clientWidth=1512;stage.clientHeight=982;
+  $('gameSharp').checked=true;
+  await click();
+  const pixels=()=>{
+    const {clientWidth,clientHeight}=view.scene.fit();
+    return [clientWidth*2,clientHeight*2];
+  };
+  assert.deepEqual(pixels(),[1920,1080]);
+  assert.match($('gameResolution').textContent,/현재 표시 1920 × 1080/);
+  video.videoWidth=1280;video.videoHeight=720;
+  assert.deepEqual(pixels(),[2560,1440]);
+  assert.equal(video.style['image-rendering'],'pixelated');
+  $('gameSharp').checked=false;
+  $('gameSharp').onchange();
+  assert.deepEqual(pixels(),[3024,1701]);
+  assert.equal(video.style['image-rendering'],'auto');
+  $('gameSharp').checked=true;
+  stage.clientWidth=524;
+  assert.deepEqual(pixels(),[1048,590]);
+  assert.deepEqual(view.scene.pixels(true),{width:1280,height:720});
+  view.close();
+});
+
 test('Downscaled tracks get one native retry without a new picker, only after validation',async()=>{
-  for(const scenario of ['success','reject','native','unsupported','monitor','cancel']){
+  for(const scenario of ['success','reject','native','unknown','unsupported','monitor','cancel']){
     const {click,view,calls,state,video}=fixture();
     const attempts=[];
     let release;
     state.settings={width:1440,height:900,resizeMode:scenario==='native'?'none':'crop-and-scale'};
+    if(scenario==='unknown')delete state.settings.resizeMode;
     if(scenario!=='unsupported')state.caps={width:{max:2880},height:{max:1800},resizeMode:['none','crop-and-scale']};
     if(scenario==='monitor')state.surface='monitor';
     state.apply=async constraints=>{
@@ -271,10 +302,53 @@ test('Controls, Escape, browser stop and reopening leave no stale video, callbac
     if(stop==='ended')state.track.dispatchEvent(new Event('ended'));
     if(stop==='close')view.close();
     assert.equal(view.scene.active,false);
+    assert.equal(view.scene.safe,true);
+    assert.deepEqual([...classes],['game-safe']);
+    assert.match(host.document.title,/Shift\+Enter/);
+    host.dispatchEvent(Object.assign(new Event('keydown'),{key:'Enter'}));
+    view.close();
+    assert.equal(view.scene.safe,true);
+    if(stop==='escape')stage.dispatchEvent(new Event('dblclick'));
+    else host.dispatchEvent(Object.assign(new Event('keydown'),{key:'Enter',shiftKey:true}));
+    assert.equal(view.scene.safe,false);
+    assert.equal(host.document.title,'스튜디오');
     assert.equal(classes.size,0);
     assert.equal(state.track.readyState,'ended');
   }
   assert.equal(state.stops,3);
+});
+
+test('A switch away from the selected surface closes dialogs and hides settings even with controls open',async()=>{
+  const {state,video,host,stage,classes,view,click}=fixture();
+  let closed=0;
+  host.document.querySelectorAll=()=>[{close(){closed++;}}];
+  await click();
+  stage.dispatchEvent(new Event('dblclick'));
+  assert.ok(!classes.has('game-clean'));
+  state.surface='monitor';
+  video.dispatchEvent(new Event('resize'));
+  assert.equal(video.srcObject,null);
+  assert.equal(state.track.readyState,'ended');
+  assert.equal(closed,1);
+  assert.ok(view.scene.safe);
+  view.close();
+});
+
+test('A muted window cannot leak a stale bitmap and resumes in the same layout without a second picker',async()=>{
+  const {state,view,video,click,calls}=fixture();
+  await click();
+  const layers=[],avatar={width:1920,height:1080};
+  const ctx={fillRect(){layers.push('black');},drawImage(src){layers.push(src);}};
+  for(const muted of [true,false]){
+    state.track.muted=muted;
+    state.track.dispatchEvent(new Event(muted?'mute':'unmute'));
+    assert.equal(video.style.visibility,muted?'hidden':'visible');
+    view.scene.paint(ctx,avatar,1920,1080);
+    assert.deepEqual(layers.splice(0),[muted?'black':video,avatar]);
+    assert.equal(view.scene.active,true);
+  }
+  assert.equal(calls.length,1);
+  view.close();
 });
 
 test('Deny monitors, unknown surfaces, capture errors and an existing recording without native fallback',async()=>{

@@ -115,8 +115,8 @@ function bobDepth(parts,context){
     const fur=layer(earWidth,earHeight);
     fur.drawImage(ear,0,0,earWidth,earHeight);
     const light=fur.createLinearGradient(i?0:earWidth,114,i?earWidth:0,42);
-    light.addColorStop(0,'rgba(132,89,79,.20)');
-    light.addColorStop(.37,'rgba(157,117,102,.05)');
+    light.addColorStop(0,'rgba(132,89,79,.26)');
+    light.addColorStop(.37,'rgba(157,117,102,.085)');
     light.addColorStop(.66,'rgba(255,252,234,.16)');
     light.addColorStop(1,'rgba(255,252,234,0)');
     fur.globalCompositeOperation='source-atop';
@@ -126,8 +126,10 @@ function bobDepth(parts,context){
   contact.filter='none';
   const shadow=contact.createLinearGradient(0,shadeTop,0,shadeTop+267);
   shadow.addColorStop(0,'rgba(114,80,72,.16)');
-  shadow.addColorStop(.26,'rgba(114,80,72,.27)');
-  shadow.addColorStop(.72,'rgba(114,80,72,0)');
+  // Keep only the pinned contact on the hair. The darker free edge
+  // lives on the turning ear itself so it cannot leave a ghost behind.
+  shadow.addColorStop(.21,'rgba(114,80,72,.27)');
+  shadow.addColorStop(.53,'rgba(114,80,72,0)');
   contact.globalCompositeOperation='source-in';
   contact.fillStyle=shadow;contact.fillRect(0,0,560,598);
   hair.globalCompositeOperation='source-atop';
@@ -244,11 +246,11 @@ export function makeMaltese(parts,software=false){
       // As the bridge turns into profile, catch light at the tip and
       // cast a narrow shadow back onto the cheek beneath the near eye.
       const side=Math.sign(yaw);
-      glow(ctx,250-19*side,369+4*nod,29,18,'176,82,59',.18*turn);
-      glow(ctx,250+5*yaw,359+2*nod,11,15,'255,248,226',.57*turn);
-      glow(ctx,250+122*side,304,97,106,'152,64,63',.17*turn);
-      glow(ctx,250-120*side,374-7*nod,94,61,'255,241,215',.30*turn);
-      glow(ctx,250+57*side,467,123,50,'159,77,62',.15*turn);
+      glow(ctx,250-19*yaw,369+4*nod,30,16,'176,82,59',.23*turn);
+      glow(ctx,250+7*yaw,359+2*nod,11,15,'255,248,226',.62*turn);
+      glow(ctx,250+136*side,306,105,122,'152,64,63',.22*turn);
+      glow(ctx,250-114*side,374-7*nod,96,59,'255,241,215',.34*turn);
+      glow(ctx,250+78*side,454-6*nod,120,60,'159,77,62',.20*turn);
     }
     // Give the bridge and both cheekbones a continuous light falloff.
     glow(ctx,251-13*yaw,346+nod*5,21,37,'172,68,52',.075+turn*.09);
@@ -269,8 +271,8 @@ export function makeMaltese(parts,software=false){
     const puff=ease(p.puff||0);
     if(puff)for(const side of [-1,1]){
       const x=250+side*(110+8*puff)-9*yaw;
-      glow(ctx,x+side*12,426,58,32,'189,79,71',.13*puff);
-      glow(ctx,x,378-5*nod,39,16,'255,246,222',(.52-.12*side*yaw)*puff);
+      glow(ctx,x+side*12,426,68,35,'189,79,71',.19*puff);
+      glow(ctx,x,383-5*nod,46,20,'255,246,222',(.63-.12*side*yaw)*puff);
     }
     if(shape)paintFeature(ctx,250,429,shape.mouthX,shape.mouthY,0,()=>puppyMouth(ctx,parts,p));
     else puppyMouth(ctx,parts,p);
@@ -380,8 +382,8 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
     // Inflate only the lower cheek, fading before the chin, the eye
     // sockets and the lips. Both software and Cubism project this surface.
     const pressure=puff*ease((Math.abs(x)-46)/95)*ease((y-314)/105)*ease((519-y)/84);
-    const pt=project(x+cheek*smile*x*.018+Math.sign(x)*18*pressure,
-      y-cheek*smile*6+6*pressure);
+    const pt=project(x+cheek*smile*x*.018+Math.sign(x)*20*pressure,
+      y-cheek*smile*6+7*pressure);
     const dx=x-(x<0?-eyeX:eyeX),dy=y-socketY;
     // The nasal side must taper to zero before the bridge. On the
     // outside spread the transition across the lid and the temple.
@@ -409,7 +411,9 @@ export function drawMaltese(draw,rig,head,front,garment,shape=proportions(rig.se
     const tip=ease((v-.64)/.35);
     const tuck=tip*(1-ease((Math.abs(x)-114)/153));
     const room=clearance*ease((Math.abs(x)-94)/78)*ease((145-Math.abs(y-socketY))/70);
-    const sideX=x*(1-.46*tuck-.059*tip)+Math.sign(x)*room;
+    // A full cheek displaces only the loose lock resting against it.
+    const contact=puff*ease((Math.abs(x)-80)/88)*ease((y-322)/90)*ease((514-y)/88);
+    const sideX=x*(1-.46*tuck-.059*tip)+Math.sign(x)*(room+8*contact);
     const sideY=y+tip*(11-24*ease((Math.abs(x)-156)/113))-12*ease((v-.92)/.08);
     // Speech moves the jaw beneath the bob, never the cut or its shadow.
     const base=project(sideX,sideY,false);

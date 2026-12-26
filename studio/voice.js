@@ -302,5 +302,13 @@ export function setupVoice($,toast,canRecord=true){
   }
   showMode('local');
   reset();
-  return {start,stop,reset,speech,getSettings,applySettings,get active(){return !!current||listing;},track:()=>current?.output?.stream.getAudioTracks()[0]};
+  // The local analyser precedes the dual-window shifter. Follow its
+  // weighted centre delay, including the 3-sample interpolation guard.
+  // VCClient and virtual inputs are measured after conversion already.
+  function offset(){
+    if(!current?.mouth||current.mode!=='local')return 0;
+    const rate=current.context.sampleRate;
+    return (3+.5*Math.round(rate*.05))*1000/rate;
+  }
+  return {start,stop,reset,speech,getSettings,applySettings,get lipOffset(){return offset();},get active(){return !!current||listing;},track:()=>current?.output?.stream.getAudioTracks()[0]};
 }

@@ -581,7 +581,11 @@ class HairLayer {
       const lag=.23+chain.length*.00076;
       const air=(.99+.22*Math.sin(time*.87-2.8*u))*(1+.40*ease((360-chain.length)/100));
       const gust=wind*.73+air*(630*Math.sin(a)+205*Math.sin(b));
-      const tip=wind*.73+air*(630*Math.sin(a-lag)+205*Math.sin(b-lag*1.6));
+      // The curl at the nape takes longer to catch the same gust than
+      // the short wisps. Vary only the free end, not the pinned hairline.
+      const ripple=rig.profile===avatars.maltese?
+        126*Math.sin((2.87+.5*u)*time+phase-.71*lag-.28*Math.cos(a)):0;
+      const tip=wind*.73+air*(630*Math.sin(a-lag)+205*Math.sin(b-lag*1.6)+ripple);
       const carry=.76-.25*Math.abs(2*u-1)+.12*Math.cos(phase);
       chain.solve(root,dt,Math.max(.91,damping)*1.18,rig.roll*.68,gust,carry,tip);
       // A hanging chain straightens under gravity. The curved ends also
@@ -594,7 +598,7 @@ class HairLayer {
       flex.vy+=rate*dt*(rate*(bounce-flex.y)-drag*flex.vy);
       flex.x+=flex.vx*dt;
       flex.y+=flex.vy*dt;
-      g.sweep=.54*flex.x;
+      g.sweep=.54*flex.x+.00041*ripple;
       g.lift=.54*flex.y+flutter;
     }
   }
@@ -756,6 +760,7 @@ export class Rig {
   earTips=[0,0];
   earDepth=[0,0];
   earRates=[{swing:0,tip:0,fold:0},{swing:0,tip:0,fold:0}];
+  laceLift=[0,0];
   extension=new Strand(4,290,5600,9.7,54);
   frontHair;
 
@@ -852,6 +857,7 @@ export class Rig {
   advance(goal,dt,time,settings,hands){
 
     const pose = this.pose;
+    const dog=this.profile===avatars.maltese;
     // Warmth builds a little after a smile and fades more slowly on release.
     const heat=clamp((goal.blush||0)+.42*(goal.joy||0)+.12*(goal.smile||0));
     const previous=pose.blush||0;
@@ -893,13 +899,23 @@ export class Rig {
         this.velocity[key]=clamp((this.velocity[key]-rate*tangent*dt)*decay,-9,9);
         pose[key]+=clamp(next-pose[key],-9*dt,9*dt);
       }else{
-        const speed=key.startsWith('gaze')?27:key==='jaw'?28:15;
+        // Start with a brow cue and let the cheeks catch up. Keep speech
+        // and the lid solver independent from these expression timings.
+        const speed=key.startsWith('gaze')?27:key==='jaw'?28:
+          dog&&key.startsWith('brow')?19:dog&&(key==='smile'||key==='frown')?12.5:15;
         pose[key]=lerp(pose[key],target,1-Math.exp(-speed*dt));
       }
     }
     // Low-amplitude breathing movement falls away when tracking a turn.
     const still=1-ease((Math.abs(pose.yaw)+Math.abs(pose.roll))/.28);
-    this.idleGaze=still*(.055*Math.sin(time*.76)+.023*Math.sin(time*1.68))*settings.breath/60;
+    if(dog){
+      // A short refocus separated by long fixations. Release completely
+      // during an intentional glance, a blink or a corrective centre hold.
+      const quiet=still*(1-ease(Math.hypot(pose.gazeX,pose.gazeY)/.22))
+        *(1-ease(Math.max(pose.closedL,pose.closedR)/.45));
+      const refocus=Math.tanh(5*Math.sin(.81*time+.47*Math.sin(.37*time)));
+      this.idleGaze=quiet*settings.breath/60*(.049*refocus+.012*Math.sin(1.39*time));
+    }else this.idleGaze=still*(.055*Math.sin(time*.76)+.023*Math.sin(time*1.68))*settings.breath/60;
     if(settings.eyeCorrection!==0)this.idleGaze*=this.fixation?.hold>0?0:.14;
     this.yaw = clamp(pose.yaw * turn, -1, 1);
     this.nod = clamp(pose.pitch * turn, -1, 1);
@@ -910,7 +926,8 @@ export class Rig {
     this.chestLean = lerp(this.chestLean, this.roll, 1 - Math.exp(-6 * dt));
     this.shift = pose.x * 72 * turn;
     this.lift = pose.y * 42 * turn;
-    this.breath = (Math.sin(time * 1.69) * 6 + Math.sin(time * 3.38 - .35) * 1.3) * settings.breath / 60*this.profile.breath;
+    const phase=time*1.69+(dog?.17*Math.sin(.48*time)+.09*Math.sin(.29*time):0);
+    this.breath = (Math.sin(phase) * 6 + Math.sin(phase*2 - .35) * 1.3) * settings.breath / 60*this.profile.breath;
     this.origin = {
       x:552 + this.shift + 33 * this.yaw + 125 * this.chestLean,
       y:466 + this.lift + 16 * this.nod - this.breath
@@ -924,8 +941,25 @@ export class Rig {
     const shrug=clamp(goal.shoulderLift||0,-.4,.4)*90;
     this.shoulderLift+=clamp((shrug-this.shoulderLift)*response,-116*dt,116*dt);
     this.neckRoll=this.chestLean*.33+this.shoulderTilt;
-    this.shoulderBreath=this.profile===avatars.maltese?
-      -1.85*Math.sin(time*1.69-.37)*settings.breath/60:1.9*Math.sin(time*1.92)*settings.breath/60;
+    this.shoulderBreath=dog?
+      -1.85*Math.sin(phase-.37)*settings.breath/60:1.9*Math.sin(time*1.92)*settings.breath/60;
+    if(dog){
+      // Limit extension along the actual neck axis. A jaw opening must
+      // never lift the head, so measure at the closed-jaw anchor.
+      const collar=this.frame(552,737),jaw=this.crown(...this.profile.face.chin,false);
+      const x=jaw.x-collar.x,y=jaw.y-collar.y;
+      const length=Math.hypot(x,y);
+      if(length>193){
+        const extra=length-193;
+        const pull=(extra-14*Math.tanh(extra/14))/length;
+        this.origin.x-=x*pull;
+        this.origin.y-=y*pull;
+        jaw.x-=x*pull;
+        jaw.y-=y*pull;
+        this.chin=this.crown(...this.profile.face.chin);
+      }
+      this.neckAnchor=jaw;
+    }
     const damping = .53 + settings.damping * .012;
     // The camera measures from the midpoint of the eyes. For a face
     // touch follow that same projected landmark through head turns. Blend
@@ -940,8 +974,15 @@ export class Rig {
         y:lerp(this.origin.y,(eyeL.y+eyeR.y)*.5+this.profile.wristOrigin,contact)
       }:this.origin;
       this.arms[i].step(h,dt,settings,origin,this.profile);
+      if(dog){
+        const arm=this.arms[i];
+        const pull=arm.raise*ease((this.profile.shoulderY-arm.y+100)/500);
+        this.laceLift[i]=lerp(this.laceLift[i],pull,1-Math.exp(-dt*13));
+      }
       this.arms[i].joints(this.frame(...(i?arms.right:arms.left)),this.profile);
-      this.bodice[i].update(this.frame(...this.profile.bodice[i]),dt,damping,settings.elastic/62);
+      const anchor=this.frame(...this.profile.bodice[i]);
+      if(dog)anchor.y+=.28*this.shoulderLift-12*this.laceLift[i];
+      this.bodice[i].update(anchor,dt,damping,settings.elastic/62);
     }
     // Commit front/back ordering only while both hands and sleeves are
     // separated. Lock for the entire overlap, even if palm size jitters.
@@ -982,8 +1023,9 @@ export class Rig {
         const curiosity=(i?1:-1)*(pose.browR-pose.browL)*.19;
         const lift=.1*(pose.smile-.55)+.26*pose.wide-.23*pose.frown+
           .19*pose.joy+curiosity-.11*Math.min(pose.closedL,pose.closedR)*(1-pose.joy);
-        const follow=clamp(lift,-.34,.49)-this.ears[i];
-        this.earSpeed[i]+=(follow*178-this.earSpeed[i]*17)*dt;
+        const wink=clamp(i?pose.closedR-pose.closedL:pose.closedL-pose.closedR);
+        const follow=clamp(lift+.105*ease(wink),-.34,.49)-this.ears[i];
+        this.earSpeed[i]+=(follow*(i?170:186)-this.earSpeed[i]*17)*dt;
         this.ears[i]+=this.earSpeed[i]*dt;
         this.flopEar(i,dt,time,turn,damping);
       }
@@ -1002,7 +1044,8 @@ export class Rig {
     const side=i?1:-1,v=this.velocity,rates=this.earRates[i];
     const lateral=Math.tanh((.105*v.yaw+.072*v.x-.054*v.roll)*turn);
     const vertical=Math.tanh((.098*v.pitch+.075*v.y)*turn);
-    const idle=.024*Math.sin(time*(1.87+.14*i)+i*1.92)*this.settings.breath/60;
+    const idle=(.024*Math.sin(time*(1.87+.14*i)+i*1.92)
+      +.011*Math.sin(.97*time+i*2.43))*this.settings.breath/60;
     const target=-.39*lateral+.21*this.roll+idle;
     const accel=(target-this.earSwing[i])*(335+side*18)-(18+6*damping)*rates.swing;
     rates.swing=clamp(rates.swing+accel*dt,-4.2,4.2);
@@ -1045,7 +1088,8 @@ export class Rig {
     // Multiply by yaw so the front keyform is completely unchanged.
     const wrap=ease((y+376)/218)*ease((96-y)/141)
       *ease((far+235)/142)*ease((310-far)/93);
-    const volume=wrap*(10+11*ease((149-far)/127));
+    const jawline=ease((y+122)/106)*ease((88-y)/81)*ease((far+215)/133)*ease((192-far)/95);
+    const volume=wrap*(10+11*ease((149-far)/127)+5*jawline);
     const turn=this.yaw*(mid*(chin+tip+crown)+temple+bridge+cheek+volume)
       -x*.028*this.yaw**2*ease((280-Math.abs(x))/94);
     const rise=3.6*this.yaw**2*wrap*ease((far+16)/121);
@@ -1103,11 +1147,15 @@ export class Rig {
     const dx = weight * (this.shift * .83 + this.chestYaw*37 + this.chestLean * 125 + this.shoulderShift);
     const roll = this.neckRoll;
     const throat = ease((675-y)/126);
-    const chinX = this.chin.x - 552;
-    const chinY = this.chin.y - (466+(this.profile.face.chin[1]-925)*.526);
+    // A syllable moves the chin over the throat, not the choker.
+    const anchor=this.profile===avatars.maltese?(this.neckAnchor??this.chin):this.chin;
+    const chinX = anchor.x - 552;
+    const chinY = anchor.y - (466+(this.profile.face.chin[1]-925)*.526);
     const baseY = -dy + this.lift*.73*weight + Math.abs(this.chestYaw)*12*weight;
     const stretch = 1 + this.breath * .0015 * weight - .014 * this.chestYaw**2 * weight;
-    const shoulder = arm * (this.shoulderBreath+this.shoulderLift);
+    const tension=this.profile===avatars.maltese?
+      this.laceLift[x<552?0:1]*ease((y-663)/91)*ease((1125-y)/270):0;
+    const shoulder = arm * (this.shoulderBreath+this.shoulderLift-23*tension);
     return {
       x:552 + (x - 552)*stretch + lerp(dx,chinX,throat*.85),
       y:y + lerp(baseY,chinY,throat*.74) + (x - 552)*lerp(roll*weight,this.roll*.65,throat) - neck*129 + shoulder
@@ -1125,7 +1173,11 @@ export class Rig {
     point.y+=fold*(this.breath*.48+this.chestYaw*7*Math.sin((x-552)/78));
     if(this.profile===avatars.maltese){
       // The cable-knit below the folded edge settles after the shoulders.
-      point.y+=fold*ease((y-905)/140)*(this.shoulderBreath*.95+this.shoulderLift*.13);
+      const lower=ease((y-905)/140);
+      const tension=this.laceLift[side]*ease(Math.abs(x-552)/222);
+      point.y+=fold*(lower*(this.shoulderBreath*.95+this.shoulderLift*.13)
+        -tension*(9-5*lower));
+      point.x+=fold*tension*(side?1:-1)*(6-4*lower);
     }
     const factor = ease((y-670)/213)*ease((1152-y)/153)*ease((285-Math.abs(x-552))/85);
     if (factor > 0) {
@@ -1200,7 +1252,11 @@ export class Rig {
     if(!layer)return point;
     const inset=.088*ease((v-.48)/.24);
     const d=layer.offset(clamp(cheek,inset,1-inset),v);
-    const under=ease((v-.80)/.19);
+    // The far cheek narrows in profile. Spread the transition to the
+    // long guide over more rows there, before the curl turns inward.
+    // Otherwise opposing tip velocities can reverse a foreshortened cell.
+    const wrap=.16*ease((Math.abs(this.yaw)-.25)/.75);
+    const under=ease((v-.80+wrap)/(.19+.88*wrap));
     if(under){
       // Blend displacements, not UVs. Passing through intermediate
       // guides would squeeze the tips together on a fast turn.

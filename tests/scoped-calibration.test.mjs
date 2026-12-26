@@ -305,14 +305,68 @@ test('Restored calibration measures new local cheek widths and never exports the
   const session=await fixture(t);
   const {camera,start,hold}=session;
   const saved=await complete(session);
+  const partial=await hold({...front,cheekSignal:.450});
   camera.stop();
   await start();
   assert.ok(camera.restoreCalibration(saved));
   await hold({...front,cheekSignal:.455});
   assert.equal(camera.guide.step,'done');
-  assert.ok((await hold({...front,cheekSignal:.475})).puff>.8);
+  assert.ok(Math.abs((await hold({...front,cheekSignal:.475})).puff-partial.puff)<.01);
+  assert.ok((await hold({...front,cheekSignal:.486})).puff>.88);
   assert.equal((await hold({...front,cheekSignal:.455})).puff,0);
   assert.doesNotMatch(JSON.stringify(camera.captureCalibration()),/cheek|puff/i);
+});
+
+test('Maltese restores weak asymmetric winks, sealed puff and visible vowels around a new rest pose',async t=>{
+  for(const mount of ['front','lap']){
+    const {camera,start,hold}=await fixture(t,mount);
+    const quiet={...front,lipGap:.007};
+    const winkL={closedL:.51,closedR:.17},winkR={closedL:.23,closedR:.65};
+    for(const changes of [{},{yaw:-.33},{yaw:.55},{closedL:.85,closedR:.90},
+      winkL,winkR,{},{puff:.24},{lipGap:.10,jaw:.16},{smile:.71}])await hold({...quiet,...changes});
+    assert.equal(camera.guide.step,'done');
+    const saved=JSON.parse(JSON.stringify(camera.captureCalibration()));
+    assert.ok(saved.winkLGain>saved.winkRGain&&saved.winkRGain>1);
+    assert.ok(saved.puffGain>7&&saved.lipGain>1.8);
+    assert.doesNotMatch(JSON.stringify(saved),/lipGap|lipRest|lipSpan|puffPeak|closed[LR]|device|nodes|shoulders/);
+    const sample=async base=>{
+      const responses=[];
+      for(const changes of [winkL,winkR,{puff:.24},{lipGap:base.lipGap+.036,jaw:.05}]){
+        await hold(base);
+        const {closedL,closedR,puff,jaw}=await hold({...base,...changes});
+        responses.push([closedL,closedR,puff,jaw]);
+      }
+      assert.ok(responses[0][0]>.92&&responses[0][1]<.08);
+      assert.ok(responses[1][1]>.92&&responses[1][0]<.08);
+      assert.ok(responses[2][2]>.88&&responses[3][3]>.35);
+      return responses.flat();
+    };
+    const before=await sample(quiet);
+    camera.stop();
+    await start();
+    const next={...quiet,lipGap:.024};
+    assert.ok(camera.restoreCalibration(saved));
+    await hold(next);
+    const after=await sample(next);
+    for(const [i,value] of after.entries())assert.ok(Math.abs(before[i]-value)<.01);
+    assert.equal((await hold(next)).jaw,0);
+  }
+});
+
+test('Legacy gains remain loadable, and each skipped or invalid gain is handled independently',async t=>{
+  const session=await fixture(t);
+  const {camera,hold}=session;
+  const {winkLGain,winkLRatio,winkRGain,winkRRatio,contourGain,...legacy}=await complete(session);
+  for(const bad of [{winkLGain},{winkRRatio},{winkRGain:2,winkRRatio:0},{winkLGain:1.7,winkLRatio:.6},
+    {lipGain:0},{puffGain:12},{contourGain:-1},{lipGain:'1'},{puffPeak:.3},{lipRest:.02}]){
+    assert.equal(camera.restoreCalibration({...legacy,...bad}),false);
+  }
+  assert.ok(camera.restoreCalibration(legacy));
+  await hold(front);
+  assert.deepEqual(JSON.parse(JSON.stringify(camera.captureCalibration())),legacy);
+  assert.ok(camera.restoreCalibration({...legacy,winkRGain,winkRRatio}));
+  await hold(front);
+  assert.deepEqual(JSON.parse(JSON.stringify(camera.captureCalibration())),{...legacy,winkRGain,winkRRatio});
 });
 
 test('Skipping winks or cheeks does not exit the guide',async t=>{
@@ -340,7 +394,8 @@ test('Only relative gains round-trip and a newly opened camera still needs a fre
     const {camera,start,hold}=session;
     const data=await complete(session);
     assert.deepEqual(Object.keys(data).sort(),
-      ['avatar','jawGain','left','mount','right','smileGain','spanL','spanR','version']);
+      ['avatar','contourGain','jawGain','left','mount','right','smileGain','spanL','spanR','version',
+        'winkLGain','winkLRatio','winkRGain','winkRRatio']);
     assert.equal(data.mount,mount);
     assert.equal(data.avatar,'maltese');
     camera.stop();

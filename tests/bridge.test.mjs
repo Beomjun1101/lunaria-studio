@@ -104,11 +104,18 @@ test('OBS timing counts each delivered draw once, ignoring repeated and invented
   const send=()=>preview.publish(png(3),'{}');
   send();await read(77);
   assert.equal(preview.timing(),null);
+  assert.deepEqual(preview.display(),{fps:0,age:Infinity});
   send();await read(1);
   assert.ok(Number.isFinite(preview.timing()));
   send();await read(1);
   assert.equal(preview.timing(),null);
   assert.equal(preview.stats.painted,1);
+  assert.equal(preview.display().fps,1);
+  const stalled=preview.display(performance.now()+2000);
+  assert.equal(stalled.fps,0);
+  assert.ok(stalled.age>=2000);
+  preview.clear();
+  assert.deepEqual(preview.display(),{fps:0,age:Infinity});
 });
 
 test('An OBS draw alone confirms the current studio session without a native webview response',async t=>{
@@ -118,6 +125,9 @@ test('An OBS draw alone confirms the current studio session without a native web
   const write=async(token,id)=>{
     const res=await post('frame',token,png(id),headers);
     assert.equal(res.status,204);
+    assert.match(res.headers.get('Access-Control-Expose-Headers'),/X-Lunaria-OBS/);
+    if(id===5||id===8)assert.match(res.headers.get('X-Lunaria-OBS'),/^1,\d+$/);
+    else assert.equal(res.headers.get('X-Lunaria-OBS'),'0,-1');
     return res.headers.get('X-Overlay-Ready');
   };
   const read=async(id,seen='0',painted='0')=>{

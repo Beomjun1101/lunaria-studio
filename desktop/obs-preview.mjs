@@ -14,6 +14,15 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
   const path='/obs/'+key+'/';
   let latest,waiting,seq=0,expiry,lastPainted=0,deliveredSeq=0,deliveredAt=0;
   const stats={received:0,delivered:0,painted:0};
+  // One second of draw acknowledgements only, bounded even if the
+  // producer misbehaves. Delivery, polling and decoding are not paints.
+  const paints=[];
+  function display(now=performance.now()){
+    const last=paints.at(-1);
+    let fps=0;
+    for(let i=paints.length-1;i>=0&&now-paints[i]<1000;i--)fps++;
+    return {fps,age:last===undefined?Infinity:Math.max(0,Math.round(now-last))};
+  }
   // The player's next read acknowledges its previous draw. Keep only
   // aggregate timings, never historical frames or a client identifier.
   let samples=0,totalMs=0;
@@ -41,6 +50,7 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
   }
   function clear(){
     latest=null;
+    paints.length=0;
     deliveredSeq=0;
     seq++;
     send(204);
@@ -65,8 +75,11 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
         if(prev>lastPainted&&prev===deliveredSeq){
           stats.painted++;
           lastPainted=prev;
+          const now=performance.now();
+          paints.push(now);
+          if(paints.length>64)paints.shift();
           samples++;
-          totalMs+=performance.now()-deliveredAt;
+          totalMs+=now-deliveredAt;
         }
         // Match the encoder freshness budget on a reader restart. Keep a
         // good draw visible but don't send an expired pose to a new reader.
@@ -79,5 +92,5 @@ export function createObsPreview(key=randomBytes(32).toString('hex')){
       default:return res.writeHead(404).end();
     }
   }
-  return {path,publish,receive,clear,stats,timing};
+  return {path,publish,receive,clear,stats,timing,display};
 }

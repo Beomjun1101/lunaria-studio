@@ -127,6 +127,7 @@ private final class RelayPolicy: NSObject, URLSessionTaskDelegate {
                 guard let text=String(data:data,encoding:.utf8) else {throw URLError(.cannotDecodeContentData)}
                 func flag(_ key:String)->Bool {http.value(forHTTPHeaderField:key)=="1"}
                 replyHandler(["status":http.statusCode,"body":text,"painted":flag("X-Overlay-Ready"),
+                              "obs":http.value(forHTTPHeaderField:"X-Lunaria-OBS") ?? "",
                               "resumed":flag("X-Overlay-Resumed"),"standby":flag("X-Lunaria-Standby")],nil)
             }catch{replyHandler(nil,"Local avatar relay unavailable")}
         }

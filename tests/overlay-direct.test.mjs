@@ -92,6 +92,31 @@ async function check(posts,expected){
   }
 }
 
+test('Worker relays OBS paints separately from successful uploads, including stall and recovery',async t=>{
+  let obs='0,-1';
+  const s=await studio(t,{upload:()=>new Response(null,{status:204,headers:{
+    'X-Overlay-Ready':'1','X-Lunaria-OBS':obs
+  }})});
+  assert.equal(s.overlay.obsStatus(),null);
+  s.draw(1);await s.deliver();
+  assert.deepEqual(s.overlay.obsStatus(),{fps:0,age:Infinity});
+  obs='26,21';
+  s.draw(2);await s.deliver();
+  assert.deepEqual(s.overlay.obsStatus(),{fps:26,age:21});
+  s.advance(1700);
+  assert.deepEqual(s.overlay.obsStatus(),{fps:0,age:1721});
+  obs='32,8';
+  s.draw(3);await s.deliver();
+  assert.deepEqual(s.overlay.obsStatus(),{fps:32,age:8});
+  s.draw(4);
+  await turn();
+  s.advance(1600);
+  await s.deliver();
+  assert.deepEqual(s.overlay.obsStatus(),{fps:0,age:1608});
+  s.overlay.close();
+  assert.equal(s.overlay.obsStatus(),null);
+});
+
 test('The worker delivers the portrait before the page handles any worker callbacks',async t=>{
   const s=await studio(t);
   s.draw(1);

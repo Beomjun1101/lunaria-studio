@@ -148,6 +148,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     $('desktopHint').hidden=mix;
     $('bothHint').hidden=!both;
     $('gameExpandHint').hidden=!mix||$('expand').hidden;
+    $('gameSharpMode').hidden=!mix;
     $('retryDesktop').hidden=!both||!scene.active||native||busy;
     $('sceneBadge').hidden=!scene.active||!both||busy||native;
     $('sceneBadge').textContent='방송만';
@@ -336,7 +337,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     }finally{if(token===attempt){opening=false;update();}}
   }
   function toggle(){
-    if(quick.disabled)return;
+    if(quick.disabled||scene.safe)return;
     if(local?.native)return openLocal();
     if(!canMix||mode.value==='desktop'||(bridge.active&&!scene.active))return transparent();
     $('broadcast').close();
@@ -353,7 +354,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
   };
   game.onclick=toggle;
   quick.onclick=()=>{
-    if(quick.disabled||quick.hidden)return;
+    if(quick.disabled||quick.hidden||scene.safe)return;
     // A stored broadcast choice must never turn a desktop click into a
     // display-capture request. Only the broadcast dialog starts sharing.
     if(scene.active||local?.native)return toggle();
@@ -403,7 +404,7 @@ export function avatarWindow($,toast,onChange,window=globalThis.window,local,sou
     return canvas;
   }
   function present(){if(frame&&bridge.active)bridge.present(frame.layout);}
-  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,syncTicks:bridge.syncTicks,syncKeys:bridge.syncKeys,get viewport(){return frame?.viewport;},
+  return {close,target,update,present,scene,sampleRate:bridge.sampleRate,obsStatus:bridge.obsStatus,syncTicks:bridge.syncTicks,syncKeys:bridge.syncKeys,get viewport(){return frame?.viewport;},
     get mirroring(){return bridge.active;},
     get opening(){return opening||scene.pending;},get active(){return !!output||bridge.active;}};
 }

@@ -36,14 +36,16 @@ async function setup(t,id='front-01',autoStart=true){
       return device.open();
     }}
   };
-  const models={prepare:async()=>({setMount(){},infer:()=>device.pose,release(){}})};
+  const models={released:0,prepare:async()=>({setMount(){},infer:()=>device.pose,release(){models.released++;}})};
   const workers=[];
   class Worker {
-    constructor(){workers.push(this);}
-    postMessage(){}
+    constructor(){this.messages=[];workers.push(this);}
+    postMessage(message){this.messages.push(message);}
+    reply(data){return this.onmessage({data});}
     terminate(){this.terminated=true;}
   }
-  const window={setTimeout,clearTimeout,setInterval,clearInterval,Worker,createImageBitmap:true};
+  device.bitmap=async()=>({close(){}});
+  const window={setTimeout,clearTimeout,setInterval,clearInterval,Worker,createImageBitmap:()=>device.bitmap()};
   const document={hidden:false,visibilityState:'visible'};
   const createCamera=runInNewContext(source+'\ncreateCamera',{
     rest,clamp,ease,lerp,FPS,interval,navigator,window,models,console,Date,
@@ -51,13 +53,13 @@ async function setup(t,id='front-01',autoStart=true){
   });
   const camera=createCamera(video,(mode,message)=>{modes.push(mode);messages.push(message);});
   t.after(()=>camera.stop());
-  async function advance(ms,frozen=false){
+  async function advance(ms,frozen=false,broadcast=false){
     let pose;
     for(let elapsed=0;elapsed<ms;elapsed+=50){
       t.mock.timers.tick(50);
       await flush();
       if(!frozen&&video.srcObject)video.currentTime+=.05;
-      pose=camera.read(Date.now());
+      pose=camera.read(Date.now(),broadcast);
     }
     await flush();
     return pose;
@@ -71,7 +73,7 @@ async function setup(t,id='front-01',autoStart=true){
     await advance(100);
     assert.equal(modes.at(-1),'live');
   }
-  return {camera,device,requests,streams,video,modes,messages,advance,hold,document,window,workers};
+  return {camera,device,requests,streams,video,modes,messages,advance,hold,document,window,workers,models};
 }
 
 test('Initial permission wait expires once, settles start and never revives a late camera',async t=>{
@@ -412,6 +414,95 @@ test('A browser suspension or platform camera mute does not trigger an automatic
   assert.equal(camera.active,true);
 });
 
+test('Hidden output resumes a paused decoder, then rebinds a stall without opening a second camera',async t=>{
+  const {document,video,advance,requests,streams}=await setup(t);
+  let plays=0;
+  video.play=async()=>{video.paused=false;plays++;};
+  video.paused=true;
+  document.hidden=true;
+  await advance(100,true,true);
+  assert.equal(plays,1);
+  await advance(1900,true,true);
+  assert.equal(plays,2);
+  assert.ok(await advance(5500,false,true));
+  assert.equal(plays,2);
+  assert.equal(requests.length,1);
+  assert.equal(video.srcObject,streams[0]);
+  assert.equal(streams[0].track.readyState,'live');
+});
+
+test('A confirmed hidden output freeze resumes only the granted original camera and keeps the guide',async t=>{
+  const {camera,document,video,advance,requests,streams,hold,device}=await setup(t);
+  await hold(rest);
+  assert.equal(camera.guide.step,'left');
+  document.hidden=true;
+  await advance(4200,true,true);
+  assert.equal(requests.length,1);
+  await advance(1200,true,true);
+  assert.equal(requests.length,2);
+  assert.equal(requests[1].audio,false);
+  assert.equal(requests[1].video.deviceId.exact,'front-01');
+  assert.equal(video.srcObject,streams[1]);
+  assert.ok(streams[0].track.stopped);
+  assert.equal(camera.guide.step,'left');
+  device.pose={...rest,yaw:-.4};
+  assert.ok(await advance(800,false,true));
+  assert.equal(camera.guide.step,'right');
+});
+
+test('A muted device, suspended page or advancing decoder count cannot trigger a hidden restart',async t=>{
+  const {camera,document,video,advance,requests,streams}=await setup(t);
+  document.hidden=true;
+  let plays=0,totalVideoFrames=0;
+  video.play=async()=>{plays++;};
+  t.mock.timers.tick(9000);
+  camera.read(Date.now(),true);
+  streams[0].track.muted=true;
+  await advance(9000,true,true);
+  streams[0].track.muted=false;
+  video.getVideoPlaybackQuality=()=>({totalVideoFrames:++totalVideoFrames});
+  assert.ok(await advance(9000,true,true));
+  assert.equal(plays,0);
+  assert.equal(requests.length,1);
+});
+
+for(const permission of ['prompt','denied',undefined]){
+  test('A hidden output stall never reopens the camera with permission '+permission,async t=>{
+    const {document,device,advance,requests,streams}=await setup(t);
+    document.hidden=true;
+    device.permission=permission;
+    await advance(9000,true,true);
+    assert.equal(requests.length,1);
+    assert.equal(streams[0].track.readyState,'live');
+    assert.ok(await advance(400,false,true));
+  });
+}
+
+test('An output stopped while permission is pending cannot restart a hidden camera',async t=>{
+  const {document,device,advance,requests,streams}=await setup(t);
+  const grant=Promise.withResolvers();
+  document.hidden=true;
+  device.permission=grant.promise;
+  await advance(5200,true,true);
+  await advance(100,true,false);
+  grant.resolve('granted');
+  await advance(2000,true,false);
+  assert.equal(requests.length,1);
+  assert.equal(streams[0].track.readyState,'live');
+});
+
+test('A hidden retry rechecks camera permission after release even when focus returns',async t=>{
+  const {camera,document,device,advance,modes,requests}=await setup(t);
+  document.hidden=true;
+  await advance(4650,true,true);
+  assert.equal(modes.at(-1),'reconnecting');
+  document.hidden=false;
+  Object.defineProperty(device,'permission',{get(){throw new Error('permission query unavailable');}});
+  await advance(1000);
+  assert.equal(requests.length,1);
+  assert.equal(camera.active,false);
+});
+
 test('A silent replacement worker falls back to local inference on the restored camera',async t=>{
   const {window,workers,streams,requests,advance,modes}=await setup(t);
   window.OffscreenCanvas=true;
@@ -421,4 +512,115 @@ test('A silent replacement worker falls back to local inference on the restored 
   assert.ok(workers[0].terminated);
   assert.equal(requests.length,2);
   assert.equal(modes.at(-1),'live');
+});
+
+async function localFallback(t){
+  const session=await setup(t,undefined,false);
+  const {camera,window,advance,workers,models}=session;
+  window.OffscreenCanvas=true;
+  camera.setCalibrationAvatar('maltese');
+  camera.setFaceOnly(true);
+  await camera.start();
+  workers[0].reply({type:'ready'});
+  await advance(2700);
+  assert.ok(workers[0].terminated);
+  assert.ok(await advance(4200));
+  assert.equal(workers.length,1);
+  assert.ok(await advance(1000));
+  assert.equal(workers.length,2);
+  assert.equal(models.released,0);
+  return session;
+}
+
+test('A recovered worker proves one frame while local tracking stays live, then takes over once',async t=>{
+  const {camera,models,advance,workers,requests,streams}=await localFallback(t);
+  const [old,candidate]=workers;
+  assert.equal(candidate.messages[0].faceOnly,true);
+  camera.setMount('lap');
+  assert.equal(candidate.messages.at(-1).mount,'lap');
+  await candidate.reply({type:'ready'});
+  const {frame,time}=candidate.messages.at(-1);
+  assert.ok(frame);
+  assert.ok(await advance(100));
+  candidate.reply({type:'pose',time:time-1,pose:rest});
+  assert.equal(models.released,0);
+  candidate.reply({type:'pose',time,pose:rest});
+  assert.equal(models.released,1);
+  assert.equal(candidate.messages.at(-1).type,'cheeks');
+  assert.equal(candidate.messages.at(-1).enabled,true);
+  old.onerror();
+  old.reply({type:'error'});
+  for(let n=0;n<14;n++){
+    await advance(50);
+    const input=candidate.messages.at(-1);
+    assert.ok(input.frame);
+    candidate.reply({type:'pose',time:input.time,pose:rest});
+  }
+  assert.equal(camera.guide.step,'left');
+  assert.ok(!candidate.terminated);
+  assert.equal(models.released,1);
+  assert.equal(requests.length,1);
+  assert.equal(streams[0].track.readyState,'live');
+  await candidate.onerror();
+  assert.ok(await advance(8000));
+  assert.equal(workers.length,2);
+});
+
+for(const failure of ['load timeout','probe timeout','stale pose','worker error']){
+  test('Local inference survives one replacement '+failure+' with no restart loop',async t=>{
+    const {models,advance,workers,requests}=await localFallback(t);
+    const candidate=workers[1];
+    if(failure==='worker error')candidate.onerror();
+    if(failure==='probe timeout')await candidate.reply({type:'ready'});
+    if(failure==='stale pose'){
+      await candidate.reply({type:'ready'});
+      const {time}=candidate.messages.at(-1);
+      assert.ok(await advance(550));
+      candidate.reply({type:'pose',time,pose:rest});
+    }
+    assert.ok(await advance(21000));
+    assert.ok(candidate.terminated);
+    assert.equal(workers.length,2);
+    assert.equal(models.released,0);
+    assert.equal(requests.length,1);
+  });
+}
+
+test('Stopping during worker validation closes a late bitmap and disposes both detectors',async t=>{
+  const {camera,device,models,workers,requests}=await localFallback(t);
+  const bitmap=Promise.withResolvers();
+  let closed=0;
+  device.bitmap=()=>bitmap.promise;
+  const pending=workers[1].reply({type:'ready'});
+  camera.stop();
+  bitmap.resolve({close(){closed++;}});
+  await pending;
+  assert.ok(workers[1].terminated);
+  assert.equal(models.released,1);
+  assert.equal(closed,1);
+  assert.equal(requests.length,1);
+  assert.equal(camera.active,false);
+});
+
+test('A late bitmap from the retired worker cannot enter the validated replacement',async t=>{
+  const {camera,device,window,workers,advance}=await setup(t,undefined,false);
+  window.OffscreenCanvas=true;
+  const bitmap=Promise.withResolvers();
+  let closed=0;
+  device.bitmap=()=>bitmap.promise;
+  await camera.start();
+  workers[0].reply({type:'ready'});
+  await advance(7800);
+  assert.equal(workers.length,2);
+  device.bitmap=async()=>({close(){}});
+  const candidate=workers[1];
+  await candidate.reply({type:'ready'});
+  const {time}=candidate.messages.at(-1);
+  candidate.reply({type:'pose',time,pose:rest});
+  bitmap.resolve({close(){closed++;}});
+  await flush();
+  assert.equal(closed,1);
+  assert.equal(candidate.messages.filter(message=>message.frame).length,1);
+  await advance(50);
+  assert.ok(candidate.messages.at(-1).time>time);
 });

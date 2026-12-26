@@ -298,7 +298,7 @@ body.only #stage{height:100dvh}
 #displayMode{width:100%;margin-top:10px;font-size:13px}
 #sceneBadge{color:#e0d8ff;background:#43376e;border-radius:6px;font-size:11px;padding:2px 5px}
 #gameVideo{display:none}
-body.game-active #stage{background:#000}
+body.game-active #stage,body.game-safe #stage{background:#000}
 body.game-active #jointMonitor,body.game-active #alignedPreview,
 body.game-active #quickOnly,body.game-active #only,body.game-active #only+.hint,
 body.game-active #alignOpen,body.game-active label:has(#studioCloseup){display:none}
@@ -306,9 +306,10 @@ body.game-active #gameVideo,body.game-active #avatar{
   display:block;position:absolute;inset:var(--game-top) auto auto var(--game-left);
   width:var(--game-width);height:var(--game-height)
 }
-body.game-clean #stage{height:100dvh;min-height:0}
-body.game-clean #avatar{pointer-events:none}
+body.game-clean #stage,body.game-safe #stage{height:100dvh;min-height:0}
+body.game-clean #avatar,body.game-safe #avatar{pointer-events:none}
 body.game-clean aside,body.game-clean #stage>:not(#avatar,#gameVideo){display:none}
+body.game-safe aside,body.game-safe dialog,body.game-safe #stage>:not(#avatar){display:none!important}
 #avatarScreens button{width:100%;margin-bottom:8px}
 #avatarScreens .hint{margin:0 0 14px}
 #broadcast{max-height:86dvh;overflow-y:auto}

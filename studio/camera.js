@@ -131,6 +131,23 @@ function calibrationData(data,avatar,mount){
     if(!within(spanL,.38,1)||!within(spanR,.38,1))return null;
     Object.assign(result,{spanL,spanR});
   }
+  // Optional v1 extensions. A skipped side stays absent. Reject incomplete
+  // pairs and fits that could never have passed the one-sided guide.
+  if(avatar==='maltese'){
+    for(const side of ['L','R']){
+      const gain='wink'+side+'Gain',ratio='wink'+side+'Ratio';
+      if(!Object.hasOwn(data,gain)&&!Object.hasOwn(data,ratio))continue;
+      if(!within(data[gain],1,1/.51)||!within(data[ratio],0,1)||
+         data[ratio]/data[gain]>.540001||(1-data[ratio])/data[gain]<.269999)return null;
+      result[gain]=data[gain];
+      result[ratio]=data[ratio];
+    }
+    for(const [key,min,max] of [['lipGain',.17/.255,.17/.09],['puffGain',1,11],['contourGain',.0058/.11,1]]){
+      if(!Object.hasOwn(data,key))continue;
+      if(!within(data[key],min,max))return null;
+      result[key]=data[key];
+    }
+  }
   return Object.keys(data).length===Object.keys(result).length &&
     Object.keys(result).every(key=>Object.hasOwn(data,key)) ? result : null;
 }
@@ -373,15 +390,27 @@ class Guide {
     const done=step==='smile' || !!this.saved;
     this.state={step:this.order[this.order.indexOf(step)+1],progress:done?1:0};
     if(this.saved){
-      const {left,right,jawGain,smileGain,spanL,spanR}=this.saved;
+      const {left,right,jawGain,smileGain,spanL,spanR,lipGain,puffGain,contourGain}=this.saved;
       const range=(open,span)=>({open,shut:Math.min(open+span,1)});
       const lids=spanL && raw.eyeMeasured ? {
         closedL:range(sample.closedL,spanL),closedR:range(sample.closedR,spanR)
       } : undefined;
       this.state.step='done';
       const cheeks=this.frontCheeks;
+      const winks={};
+      for(const side of ['L','R']){
+        const gain=this.saved['wink'+side+'Gain'];
+        if(gain)winks['closed'+side]={peak:1/gain,other:this.saved['wink'+side+'Ratio']/gain};
+      }
+      // Scale contour travel against the noise of this new face sample.
+      // Never reuse a resting width, aperture or other camera coordinate.
+      if(cheeks)cheeks.span=contourGain?Math.min(.11,cheeks.min/contourGain):Math.max(.014,cheeks.min*1.5);
       return {left,right,jawGain,smileGain,lids,closed:Math.min(.14,sample.jaw)+.012,
-        ...(cheeks?{cheeks:{...cheeks,span:Math.max(.014,cheeks.min*1.5)}}:{}),
+        ...(cheeks?{cheeks}:{}),
+        ...(winks.closedL||winks.closedR?{winks}:{}),
+        ...(puffGain?{puffPeak:.12+.88/puffGain}:{}),
+        ...(lipGain&&Number.isFinite(sample.lipGap)?{lipRest:clamp(sample.lipGap,0,.027),lipSpan:.17/lipGain}:{}),
+        ...(this.order===expressionSteps&&sample.round>.35?{roundFloor:Math.min(.85,sample.round)}:{}),
         neutral:sample.smile+.015};
     }
     if(step==='right'&&!raw.eyeMeasured)this.state.step='closed';
@@ -572,6 +601,55 @@ export class TrackingFilter {
   blinkUntil = {closedL:-Infinity,closedR:-Infinity};
   lastWeakBlink=-Infinity;
 
+  // A short blink may be split between two captures, neither of which
+  // reaches contact. Accumulate paired travel on the capture clock only.
+  // Estimate each session's resting level and jitter without retaining
+  // landmarks. Require a measured return, never a fade on tracking loss.
+  #blinkEdge(target,measured,time,elapsed,effort){
+    const {closedL:l,closedR:r,yaw,pitch}=target;
+    const prev=this.openPair;
+    if(!measured||this.recoverEdges===false||Math.abs(yaw)>.52||Math.abs(pitch)>.58||
+       Math.abs(l-r)>.115||Math.max(l,r)>=.76||elapsed>155||elapsed<=0||
+       prev&&(Math.abs(prev.yaw-yaw)>.12||Math.abs(prev.pitch-pitch)>.12)){
+      this.openPair=null;
+      return false;
+    }
+    const value=(l+r)/2;
+    if(!prev){
+      if(value<.15)this.openPair={value,yaw,pitch,noise:0,count:1,shots:0,total:0};
+      return false;
+    }
+    prev.yaw=yaw;
+    prev.pitch=pitch;
+    const delta=value-prev.value;
+    const floor=Math.max(.065,prev.noise*3);
+    if(delta<=floor&&value<.19){
+      const pulse=prev.shots>0&&prev.total>=Math.max(.185,6*prev.noise)&&
+        time-prev.start<=270&&Math.abs(delta)<.068;
+      prev.rise=prev.shots?0:clamp(delta,0,.06);
+      prev.noise=lerp(prev.noise,Math.abs(delta),.25);
+      prev.value=lerp(prev.value,value,.24);
+      prev.count=prev.shots?1:Math.min(12,prev.count+1);
+      prev.shots=prev.total=0;
+      return pulse;
+    }
+    if(prev.count<4||elapsed<48||prev.shots>=2||time-this.lastWeakBlink<520||
+       delta<=floor||Math.min(l,r)-prev.value<floor*.72){
+      this.openPair=null;
+      return false;
+    }
+    // A weak contour on its own can also be a glance down. If the
+    // detector supplied muscle evidence, veto a small uncorroborated dip.
+    if(delta<.36&&effort<.17){this.openPair=null;return false;}
+    if(!prev.shots){
+      prev.start=time;
+      prev.total=prev.rise||0;
+    }
+    prev.shots++;
+    prev.total+=delta;
+    return false;
+  }
+
   #sampleShoulders(sample,time){
     // The body detector updates more slowly than the face. A repeated
     // skeleton must never confirm its own jump or extend a stale hold.
@@ -637,7 +715,7 @@ export class TrackingFilter {
     const initialFront=this.#guide?.startup && this.#guide.state.step==='front';
     cheek=cheekPair(cheek);
     const profile=this.#guide?.collect(fresh ? raw : null,time,this.mount,cheek);
-    if (!valid) return;
+    if (!valid) {this.openPair=null;return;}
 
     const first=!this.center;
     if(fresh)this.settle(raw,time);
@@ -684,6 +762,7 @@ export class TrackingFilter {
     const low=Math.min(target.closedL,target.closedR);
     const high=Math.max(target.closedL,target.closedR);
     const measured=fresh&&raw.eyeMeasured&&!raw.eyeCovered&&!raw.eyeMissing;
+    const returned=this.#blinkEdge(target,measured,time,elapsed,raw.blinkEffort);
     const previousLid=Math.max(this.pose.closedL,this.pose.closedR);
     const fastEdge=measured&&low>.50&&high>.61&&high-low<.34&&elapsed<170&&low-previousLid>.28;
     // A sparse sample can catch just one edge of a blink. A sharp paired
@@ -696,7 +775,7 @@ export class TrackingFilter {
     // Full contact and unilateral winks bypass this check.
     const weakEdge=(fastEdge||slowEdge)&&high<.76;
     const repeat=weakEdge&&time-this.lastWeakBlink<520;
-    if(weakEdge)this.lastWeakBlink=time;
+    if(weakEdge||returned)this.lastWeakBlink=time;
     const snap=fastEdge&&!repeat,peak=slowEdge&&!repeat;
     // Bridge a single weak observation only while the very same wink
     // is still asymmetric. Playback frames cannot extend this deadline.
@@ -719,7 +798,7 @@ export class TrackingFilter {
       // tracking loss must still relax at the regular blink speed.
       this.sustained[key]=held&&this.shut[key];
       if(this.shut[key])target[key]=1;
-      if(this.shut[key]||peak){
+      if(this.shut[key]||peak||returned){
         // One fast closure should survive two 32 Hz paints even when
         // inference returns twice before the next animation callback.
         const observed=measured?Math.max(arrival,this.received):this.received;
@@ -932,6 +1011,7 @@ export function createCamera(video, update) {
     mount=next;
     current?.detector?.setMount(mount);
     current?.worker?.postMessage({type:'mount',mount});
+    current?.replacement?.worker.postMessage({type:'mount',mount});
     clearCalibration();
   }
   function setCalibrationAvatar(id){
@@ -947,6 +1027,17 @@ export function createCamera(video, update) {
     if(lids){
       data.spanL=lids.closedL.shut-lids.closedL.open;
       data.spanR=lids.closedR.shut-lids.closedR.open;
+    }
+    if(extendedFace()){
+      for(const side of ['L','R']){
+        const wink=profile.winks?.['closed'+side];
+        if(!wink)continue;
+        data['wink'+side+'Gain']=1/wink.peak;
+        data['wink'+side+'Ratio']=wink.other/wink.peak;
+      }
+      if(profile.lipSpan)data.lipGain=.17/profile.lipSpan;
+      if(profile.puffPeak)data.puffGain=.88/(profile.puffPeak-.12);
+      if(profile.cheeks)data.contourGain=profile.cheeks.min/profile.cheeks.span;
     }
     return calibrationData(data,avatar,mount);
   }
@@ -982,6 +1073,7 @@ export function createCamera(video, update) {
     if(session.ended)session.track.removeEventListener?.('ended',session.ended);
     session.stream?.getTracks().forEach(track=>track.stop());
     session.worker?.terminate();
+    session.replacement?.worker.terminate();
     session.detector?.release();
     if(session.stream&&video.srcObject===session.stream)video.srcObject=null;
   }
@@ -1003,29 +1095,63 @@ export function createCamera(video, update) {
     const delay=reconnectDelays[session.attempt];
     if(delay==null)return stop('웹캠을 복구하지 못했어요. 장치를 확인하고 다시 연결해 주세요.');
     const next=current=newSession(session.filter.resumeCalibration(),session.attempt+1,session.deviceId,session.faceOnly);
+    next.requireGrant=!!globalThis.document?.hidden||!!session.requireGrant;
     release(session);
     next.retryTimer=setTimeout(()=>connect(next),delay);
     update('reconnecting','기존 웹캠에 다시 연결하고 있어요. '+next.attempt+' / '+reconnectDelays.length+'회 · 웹캠 버튼으로 취소');
   }
 
+  async function cameraPermission(){
+    try{return await navigator.permissions?.query({name:'camera'});}catch{}
+  }
+
+  // Only an active output with regular ticks can distinguish a hidden
+  // decoder stall from an OS suspension. Reuse the open stream first.
+  function recoverHidden(session,time){
+    if(video.srcObject!==session.stream)return;
+    const elapsed=time-session.lastProgress;
+    if(elapsed>=1500&&!session.rebound){
+      session.rebound=true;
+      session.playAttempt=time;
+      video.srcObject=null;
+      video.srcObject=session.stream;
+      video.play().catch(()=>{});
+      session.clock=video.currentTime;
+      session.frameTime=video.currentTime;
+      session.pending=null;
+      return;
+    }
+    if(elapsed<4500||!session.deviceId)return;
+    // Recheck on a *subsequent* output tick. A late permission result
+    // alone must never wake the camera after output or polling stopped.
+    if(session.checkPermission){
+      if(session.checkPermission.granted)reconnect(session);
+      return;
+    }
+    const request=session.checkPermission={};
+    cameraPermission().then(permission=>{request.granted=permission?.state==='granted';});
+  }
+
   // Advancing video time, not a recognized face, is the liveness signal.
-  // A covered face or a browser-throttled background tab is not a disconnect.
-  function checkVideo(session,time){
+  function checkVideo(session,time,background){
     if(!session.playing)return;
     if(session.track.readyState==='ended')return reconnect(session);
     const hidden=globalThis.document?.hidden;
-    if(video.paused&&!hidden&&!session.track.muted&&video.srcObject===session.stream&&
+    if(video.paused&&(!hidden||background)&&!session.track.muted&&session.track.enabled!==false&&video.srcObject===session.stream&&
        time-(session.playAttempt??-Infinity)>1500){
       session.playAttempt=time;
       video.play().catch(()=>{});
     }
-    if(!session.deviceId)return;
-    if(hidden||session.track.muted||session.track.enabled===false||
+    if((hidden&&!background)||session.track.muted||session.track.enabled===false||
        time-session.lastVideo<500||time-session.lastDecoded<500||
-       video.currentTime!==session.clock||session.lastCheck==null||time-session.lastCheck>4500){
+       video.currentTime!==session.clock||session.lastCheck==null||time-session.lastCheck>(hidden?1500:4500)){
       session.clock=video.currentTime;
       session.lastProgress=time;
-    }else if(time-session.lastProgress>=3500){
+      session.rebound=false;
+      session.checkPermission=null;
+    }else if(hidden){
+      recoverHidden(session,time);
+    }else if(session.deviceId&&time-session.lastProgress>=3500){
       return reconnect(session);
     }
     session.lastCheck=time;
@@ -1046,8 +1172,75 @@ export function createCamera(video, update) {
     session.callback=video.requestVideoFrameCallback(next);
   }
 
+  // Keep local inference running until the replacement has decoded one
+  // frame. Its probe is never fed into calibration or painted a second time.
+  function discardReplacement(session){
+    session.replacement?.worker.terminate();
+    session.replacement=null;
+  }
+  async function probe(session,candidate){
+    const time=performance.now();
+    candidate.time=time;
+    candidate.deadline=time+2500;
+    let frame;
+    try{
+      frame=await createImageBitmap(video);
+      if(session!==current||candidate!==session.replacement)return frame.close();
+      candidate.worker.postMessage({frame,time},[frame]);
+    }catch{
+      frame?.close();
+      if(candidate===session.replacement)discardReplacement(session);
+    }
+  }
+  function startWorker(session,replacing=false){
+    let worker;
+    const fail=()=>{
+      if(current!==session)return;
+      if(worker&&session.replacement?.worker===worker)return discardReplacement(session);
+      if(session.worker===worker)return fallback(session);
+    };
+    try{
+      worker=new Worker(new URL('tracking-worker.js',import.meta.url));
+      if(replacing)session.replacement={worker,deadline:performance.now()+20000};
+      else{
+        session.worker=worker;
+        session.loadStarted=performance.now();
+      }
+      worker.onerror=worker.onmessageerror=fail;
+      worker.onmessage=({data})=>{
+        if(session!==current||!data)return;
+        if(data.type==='error')return fail();
+        const candidate=session.replacement;
+        if(candidate?.worker===worker){
+          if(performance.now()>=candidate.deadline)return discardReplacement(session);
+          if(data.type==='ready'&&candidate.time==null)return probe(session,candidate);
+          if(data.type!=='pose'||candidate.time==null||data.time!==candidate.time)return;
+          // Late poses would be dropped by accept(). Do not trade a live
+          // detector for a worker that is already behind on the first frame.
+          if(performance.now()-candidate.time>=520)return discardReplacement(session);
+          session.lastSent=Math.max(session.lastSent,candidate.time);
+          session.replacement=null;
+          session.worker=worker;
+          session.local=false;
+          session.detector.release();
+          session.detector=null;
+          session.cheekActive=false;
+          updateCheeks(session);
+          return;
+        }
+        if(session.worker!==worker)return;
+        if(data.type==='ready'&&!session.ready)listen(session);
+        if(data.type==='pose')accept(session,data.pose,data.time);
+      };
+      worker.postMessage({type:'load',mount,faceOnly:session.faceOnly});
+    }catch{
+      if(!replacing||worker)return fail();
+    }
+  }
+
   async function fallback(session) {
     if (session !== current || session.local) return;
+    const retryWorker=!!session.worker&&!session.retriedWorker;
     session.local = true;
     session.loadStarted=performance.now();
     session.ready = false;
@@ -1066,6 +1259,7 @@ export function createCamera(video, update) {
       session.detector = detector;
       session.cheekActive=false;
       listen(session);
+      if(retryWorker)session.workerRetryAt=performance.now()+5000;
     } catch (error) {
       console.error(error);
       if (session === current) stop('추적 모델을 열지 못했어요. 최신 Chrome에서 다시 연결해 주세요.');
@@ -1097,7 +1291,10 @@ export function createCamera(video, update) {
       if(session.attempt){
         if(arrival-(session.goodFrame??-Infinity)>1000)session.stableSince=arrival;
         session.goodFrame=arrival;
-        if(arrival-session.stableSince>=2000)session.attempt=0;
+        if(arrival-session.stableSince>=2000){
+          session.attempt=0;
+          session.requireGrant=false;
+        }
       }
       session.nodes=nodes;
       // Projected face size guards the eyelid and 80 px cheek contour
@@ -1165,17 +1362,16 @@ export function createCamera(video, update) {
         session.deadline=setTimeout(()=>{
           if(current===session)stop('웹캠 응답이 없어요. 기기를 확인하고 다시 연결해 주세요.');
         },15000);
-        let permission;
-        try{permission=await navigator.permissions?.query({name:'camera'});}catch{}
+        const permission=await cameraPermission();
         if(current!==session)return;
-        if(permission&&permission.state!=='granted')return stop(blockedCamera);
+        if((permission||session.requireGrant||globalThis.document?.hidden)&&permission?.state!=='granted')
+          return stop(blockedCamera);
       }else{
         watchStart(session);
         // A cancelled browser prompt may still be visible after a manual
         // retry. Do not stack another prompt when it is still outstanding.
         if(pendingOpen&&navigator.permissions?.query){
-          let permission;
-          try{permission=await navigator.permissions.query({name:'camera'});}catch{}
+          const permission=await cameraPermission();
           if(current!==session)return;
           if(permission?.state==='denied')return stop(blockedCamera);
           if(pendingOpen&&permission?.state==='prompt')
@@ -1215,20 +1411,7 @@ export function createCamera(video, update) {
       session.clock=video.currentTime;
       update('loading');
       if (!window.OffscreenCanvas || !window.createImageBitmap || !window.Worker) return fallback(session);
-      try {
-        const worker = new Worker(new URL('tracking-worker.js',import.meta.url));
-        session.worker = worker;
-        session.loadStarted = performance.now();
-        worker.onerror = () => fallback(session);
-        worker.onmessageerror = () => fallback(session);
-        worker.onmessage = ({data}) => {
-          if (session !== current || session.worker !== worker || !data) return;
-          if (data.type === 'ready' && !session.ready) listen(session);
-          if (data.type === 'pose') accept(session,data.pose,data.time);
-          if (data.type === 'error') fallback(session);
-        };
-        worker.postMessage({type:'load',mount,faceOnly:session.faceOnly});
-      } catch { fallback(session); }
+      return startWorker(session);
     } catch (error) {
       if (current !== session) return;
       if(session.attempt&&['NotFoundError','OverconstrainedError','NotReadableError','AbortError'].includes(error.name))
@@ -1287,6 +1470,7 @@ export function createCamera(video, update) {
     s.lastSent = time;
     s.busy = true;
     if (s.worker) {
+      const worker=s.worker;
       const edge=Math.max(video.videoWidth,video.videoHeight);
       // Avoid a full-size decode/transfer under game + OBS contention.
       // Protect small and turned faces, including portrait camera inputs.
@@ -1295,31 +1479,39 @@ export function createCamera(video, update) {
       const bitmap=s.reduce && !s.noResize && edge>edgeLimit && video.videoWidth && video.videoHeight ?
         createImageBitmap(video,{resizeWidth:Math.round(video.videoWidth*scale),
           resizeHeight:Math.round(video.videoHeight*scale),resizeQuality:'low'}).catch(()=>{
+            if(s!==current||s.worker!==worker)return;
             s.noResize=true;
-            if(s===current && s.worker)return createImageBitmap(video);
+            return createImageBitmap(video);
           }) : createImageBitmap(video);
       bitmap.then(frame=>{
         if(!frame)return;
-        if (current!==s || !s.worker) return frame.close();
-        try { s.worker.postMessage({frame,time,loaded:!!s.reduce,overloaded:!!s.overloaded},[frame]); }
+        if (current!==s || s.worker!==worker) return frame.close();
+        try { worker.postMessage({frame,time,loaded:!!s.reduce,overloaded:!!s.overloaded},[frame]); }
         catch { frame.close();fallback(s); }
-      }).catch(()=>fallback(s));
+      }).catch(()=>{if(s.worker===worker)fallback(s);});
     } else if (s.detector) {
       try { accept(s,s.detector.infer(video,time),time); }
       catch { stop('얼굴 추적이 중단됐어요. 다시 연결해 주세요.'); }
     }
   }
 
-  function read(time) {
+  function read(time,background=false,recoverEdges=true) {
     const s = current;
     if (!s) return null;
-    checkVideo(s,time);
+    s.filter.recoverEdges=recoverEdges;
+    checkVideo(s,time,background);
     if(current!==s)return null;
     if(s.local&&!s.ready&&time-s.loadStarted>20000){
       stop('얼굴 추적 모델을 불러오지 못했어요. 연결을 확인한 뒤 웹캠을 다시 켜 주세요.');
       return null;
     }
     if (s.worker && ((!s.ready && time-s.loadStarted>20000) || (s.busy && time-s.lastSent>2500))) fallback(s);
+    if(s.replacement&&time>=s.replacement.deadline)discardReplacement(s);
+    if(s.local&&s.ready&&!s.retriedWorker&&time>=s.workerRetryAt&&time-s.processedAt<500&&
+       video.readyState>=2&&!s.track.muted&&s.track.enabled!==false){
+      s.retriedWorker=true;
+      startWorker(s,true);
+    }
     // A hidden or background video may stop receiving frame callbacks.
     if (s.ready && (s.lastVideo==null || time-s.lastVideo>140)) capture(s,time);
     if (s!==current || (!s.ready && (s.mode==='starting'||s.mode==='reconnecting'))) return null;

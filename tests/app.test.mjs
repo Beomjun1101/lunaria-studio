@@ -993,6 +993,71 @@ test('Studio records game pixels independently of the preview and ignores a late
   assert.equal(ui.avatar.width,640);
 });
 
+test('Retina game preview renders on device pixels and a still uses the original 4K source with controls open',async()=>{
+  const layers=[];
+  let shot;
+  const host={location:{origin:studioOrigin},fetch(){throw Error('No desktop calls');},
+    prepare(context,ui){
+      const {document,window,navigator}=context;
+      context.devicePixelRatio=window.devicePixelRatio=2;
+      window.document=document;
+      const track={getSettings:()=>({displaySurface:'window'}),readyState:'live',addEventListener(){},stop(){}};
+      navigator.mediaDevices.getDisplayMedia=async()=>({getTracks:()=>[track],getVideoTracks:()=>[track]});
+      Object.assign(document.body.classList,{add(){},remove(){}});
+      Object.assign(ui.stage,{clientWidth:1512,clientHeight:982});
+      Object.assign(ui.gameVideo,{videoWidth:3840,videoHeight:2160,readyState:4,play(){},pause(){}});
+      ui.stage.style.removeProperty=()=>{};
+      ui.gameSharp.checked=true;
+      const create=document.createElement;
+      const ctx={fillRect(){},drawImage(...args){layers.push(args);}};
+      document.createElement=tag=>tag==='canvas'?shot={getContext:()=>ctx,toBlob:done=>done(null)}:create(tag);
+    }
+  };
+  const {ui,tick,state}=await studio([],new Map(),host);
+  await ui.gameStart.onclick();
+  tick();
+  assert.deepEqual([ui.avatar.width,ui.avatar.height],[3024,1701]);
+  ui.stage.clientWidth=1152;
+  tick();
+  assert.deepEqual([ui.avatar.width,ui.avatar.height],[2304,1296]);
+  ui.capture.onclick();
+  assert.deepEqual([shot.width,shot.height,ui.avatar.width,ui.avatar.height],[3840,2160,3840,2160]);
+  assert.deepEqual(layers,[[ui.gameVideo,0,0,3840,2160],[ui.avatar,0,0,3840,2160]]);
+  tick();
+  assert.deepEqual([ui.avatar.width,ui.avatar.height],[2304,1296]);
+  assert.equal(state.mediaRequests,0);
+  await ui.gameStart.onclick();
+});
+
+test('Desktop mirroring keeps Retina pixels while the studio distinguishes OBS stalled, waiting and recovered',async()=>{
+  let now=0,obs='0,-1';
+  const host={location:{origin:studioOrigin},performance:{now:()=>now},
+    document:{createElement:()=>({toBlob:done=>done({type:'image/png'})})},
+    async fetch(url){
+      if(url.endsWith('/open'))return Response.json({token:'a'.repeat(64),layout:1});
+      return new Response(null,{status:204,headers:{'X-Overlay-Ready':'1','X-Lunaria-OBS':obs}});
+    },
+    prepare(context,ui){
+      context.devicePixelRatio=context.window.devicePixelRatio=2;
+      Object.assign(ui.stage,{clientWidth:1512,clientHeight:982});
+    }
+  };
+  const {ui,tick,state}=await studio([],new Map(),host);
+  await ui.quickWindow.onclick();
+  const run=async()=>{
+    for(let i=0;i<=FPS;i++){now+=interval;tick();await new Promise(setImmediate);}
+    assert.deepEqual([ui.avatar.width,ui.avatar.height],[3024,1964]);
+    return ui.performance.textContent;
+  };
+  assert.match(await run(),/OBS 소스 표시 대기 중/);
+  obs='0,2000';
+  assert.match(await run(),/투명 창 전송 32 FPS.+OBS 소스 응답 없음/);
+  obs='28,10';
+  assert.match(await run(),/투명 창 전송 32 FPS.+OBS 소스 표시 28 FPS/);
+  assert.equal(state.mediaRequests,0);
+  await ui.quickWindow.onclick();
+});
+
 async function clockStudio(){
   let now=0,stream;
   const uploads=[],workers=[];

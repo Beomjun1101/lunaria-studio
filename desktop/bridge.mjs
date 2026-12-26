@@ -174,7 +174,14 @@ export function createBridge({port=18765,spawn=launch,command=desktopCommand(pro
       // later uploads on the renderer, including during a slow boot.
       if(first)await session.portrait.waitForPaint(Math.min(80,idleMs/2));
       if(active!==session)return res.writeHead(410).end();
-      res.setHeader('Access-Control-Expose-Headers',resumed?'X-Overlay-Ready, X-Overlay-Resumed':'X-Overlay-Ready');
+      const expose=['X-Overlay-Ready'];
+      if(resumed)expose.push('X-Overlay-Resumed');
+      if(preview?.display){
+        const {fps,age}=preview.display();
+        res.setHeader('X-Lunaria-OBS',fps+','+(Number.isFinite(age)?age:-1));
+        expose.push('X-Lunaria-OBS');
+      }
+      res.setHeader('Access-Control-Expose-Headers',expose.join(', '));
       if(resumed)res.setHeader('X-Overlay-Resumed','1');
       // The browser cancels an unconfirmed output after 12 seconds.
       // Keep it alive if either sink has acknowledged an actual paint.

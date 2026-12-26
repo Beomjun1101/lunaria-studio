@@ -28,10 +28,10 @@ async function nativePost(port,action,token,blob,layout){
       });
     }
   }
-  const {status,body,painted,resumed,standby}=await port.postMessage(message);
+  const {status,body,painted,resumed,standby,obs}=await port.postMessage(message);
   const flags={'X-Overlay-Ready':painted,'X-Overlay-Resumed':resumed,'X-Lunaria-Standby':standby};
   return {status,ok:status>=200&&status<300,json:async()=>JSON.parse(body),
-    headers:{get:key=>flags[key]?'1':null}};
+    headers:{get:key=>key==='X-Lunaria-OBS'?obs:flags[key]?'1':null}};
 }
 export function standbyCheck($,host){
   const checkbox=$('autoConnect'),status=$('connectState');
@@ -311,7 +311,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
         if(data.relay==='ack'){
           if(data.status===204){
             frame.directReady=true;
-            acknowledge(frame,data.painted,data.resumed);
+            acknowledge(frame,data.painted,data.resumed,data.obs,data.sampledAt);
           }
           else if(!revoked(frame,data.status))fail(frame);
           return;
@@ -384,8 +384,20 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     if(++frame.failures===3)recovery(true);
     if(frame.failures>1)frame.retryAt=now+Math.min(800,32*2**(frame.failures-2));
   }
-  function acknowledge(frame,painted,resumed){
+  function obsStatus(now=clock()){
+    const obs=active?.obs;
+    if(!obs)return null;
+    const age=Math.max(0,now-obs.at);
+    return {age,fps:age>=1000?0:obs.fps};
+  }
+  function acknowledge(frame,painted,resumed,obs,sampledAt){
     const now=clock();
+    // Old bridges have no OBS data. Never substitute transfer throughput.
+    if(typeof obs==='string'&&/^\d{1,2},(?:-1|\d{1,12})$/.test(obs)){
+      const [fps,age]=obs.split(',').map(Number);
+      const sampled=Number.isFinite(sampledAt)?Math.min(now,sampledAt-host.performance.timeOrigin):now;
+      frame.obs={fps,at:age<0?-Infinity:sampled-age};
+    }
     if(frame.resumeMs&&frame.restoreKeys&&(resumed||now-frame.lastAckAt>=12000)){
       const restore=frame.restoreKeys;
       stopKeys(frame);
@@ -423,7 +435,7 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
         if(revoked(frame,response.status))return;
         if(!response.ok)throw Error();
         acknowledge(frame,response.headers?.get('X-Overlay-Ready')==='1',
-          response.headers?.get('X-Overlay-Resumed')==='1');
+          response.headers?.get('X-Overlay-Resumed')==='1',response.headers?.get('X-Lunaria-OBS'));
       }catch{
         if(frame===active)fail(frame);
       }finally{frame.uploading=false;}
@@ -536,6 +548,6 @@ export function gameOverlay(host,disconnected,recovery=()=>{},onPaint=()=>{}){
     }
     return active.canvas;
   }
-  return {start,syncLocal,syncTicks,syncKeys,close,present,target,sampleRate,get waiting(){return !!active?.timer;},
+  return {start,syncLocal,syncTicks,syncKeys,close,present,target,sampleRate,obsStatus,get waiting(){return !!active?.timer;},
     get legacy(){return !!active?.legacy;},get active(){return !!active;}};
 }

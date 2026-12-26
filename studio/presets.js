@@ -22,7 +22,7 @@ const within=(value,min,max)=>Number.isFinite(value)&&value>=min&&value<=max;
 const validName=name=>typeof name==='string'&&name.trim()===name&&name.length>=1&&name.length<=40&&
   !/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(name);
 function validMotion(key,value){
-  if(key==='wideArms')return typeof value==='boolean';
+  if(key==='autoLip'||key==='wideArms')return typeof value==='boolean';
   if(!Number.isInteger(value))return false;
   if(Object.hasOwn(shapeRange,key))return Math.abs(value-100)<=shapeRange[key];
   if(key==='lipDelay')return within(value,0,240)&&value%10===0;
@@ -40,10 +40,12 @@ function validLayout(layout){
     within(layout.placeX,0,1)&&within(layout.placeY,0,1.2);
 }
 function validProfile(p,id){
+  const motionKeys=Object.keys(defaults);
+  if(record(p?.motion)&&Object.hasOwn(p.motion,'autoLip'))motionKeys.push('autoLip');
   return exact(p,'motion','layout','defaultPose','shortcuts','joints')&&
     poses.includes(p.defaultPose)&&validLayout(p.layout)&&validOffsets(p.joints)&&
     validBindings(p.shortcuts,commands(id))&&
-    (exact(p.motion,...Object.keys(defaults))||exact(p.motion,...Object.keys(defaults),...Object.keys(shapeRange)))&&
+    (exact(p.motion,...motionKeys)||exact(p.motion,...motionKeys,...Object.keys(shapeRange)))&&
     Object.entries(p.motion).every(([key,value])=>validMotion(key,value));
 }
 function validVoice(v){
@@ -128,6 +130,7 @@ function savedProfile(storage,id){
   };
   const motion={...defaults},stored=get('motion');
   for(const key of Object.keys(defaults))if(validMotion(key,stored?.[key]))motion[key]=stored[key];
+  if(typeof stored?.autoLip==='boolean')motion.autoLip=stored.autoLip;
   for(const key of Object.keys(shapeRange))motion[key]=validMotion(key,stored?.[key])?stored[key]:100;
   const layout=get('layout'),defaultPose=get('defaultPose'),joints=get('joints');
   const shortcuts=savedBindings(get('shortcuts'));

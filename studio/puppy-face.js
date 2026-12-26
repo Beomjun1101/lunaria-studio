@@ -36,7 +36,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
   // binocular blinks retain their relaxed, lower closure curve.
   const other=clamp(p[i?'closedL':'closedR']||0);
   const wink=ease((shut-other-.12)/.88)*(1-joy);
-  const lift=11*joy+3*smile+8*wink;
+  const lift=13*joy+3*smile+8*wink;
   const laugh=ease(joy*1.25)*ease(shut*1.18);
   const accent=ease(joy)*(.64+.36*ease(shut));
   c.save();
@@ -85,7 +85,11 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
   // the eye reopens so the iris does not pop in above the closed lash.
   const relaxed=ease(shut);
   const outer=lerp(7-10*smile,10-3*laugh,shut)-4*wink,inner=3+8*shut;
-  const fold=lerp(lerp(17-3*smile*shut,-14,laugh),-11,wink);
+  // The upper lid travels first in a blink. A smiling cheek instead
+  // pushes the lower lid up first. Move the shared arc, never scale the iris.
+  const travel=4*shut*(1-shut);
+  const fold=lerp(lerp(17-3*smile*shut,-14,laugh),-11,wink)
+    +travel*(3.7-6.4*joy-2.1*wink);
   const top=fold-open*65, bottom=fold+open*(30-3*smile);
   // Both lids converge on exactly the same curve. Relax the corners
   // into a shallow, slightly asymmetric crescent as the cheeks rise.
@@ -103,7 +107,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
     c.translate(0,-4);
     c.lineCap='round';
     c.beginPath();upper();
-    c.globalAlpha*=1-.55*relaxed;
+    c.globalAlpha*=1-.55*relaxed+.13*travel;
     c.strokeStyle='rgba(160,66,81,.045)';c.lineWidth=22-9*relaxed;c.stroke();
     c.strokeStyle='rgba(139,58,68,.09)';c.lineWidth=15-8*relaxed;c.stroke();
     c.restore();
@@ -200,7 +204,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
     // Taper to the inner corner. The full upper band grows away from the
     // iris, then narrows into a brush-like stroke when the lids meet.
     const edge=outer-13+6.8*relaxed;
-    const a=top-22+9.7*relaxed,b=top-drop-10+3.9*relaxed;
+    const a=top-22+9.7*relaxed-1.2*travel,b=top-drop-10+3.9*relaxed;
     const ax=ox+6-7*relaxed,bx=ix+1-4*relaxed;
     c.fillStyle='rgb('+Math.round(64+13*relaxed)+','
       +Math.round(35+8*relaxed)+','+Math.round(43+5*relaxed)+')';
@@ -216,7 +220,7 @@ export function puppyEye(c,parts,p,i,only='',yaw=p.yaw){
       const x=cubic(t,-57,ax,bx,43);
       const y=cubic(t,edge,a,b,inner);
       const reach=(14-24*t)*(1-.22*relaxed);
-      const rise=(8.3-16*t)*(1-.49*relaxed+.24*wink);
+      const rise=(8.3-16*t)*(1-.49*relaxed+.24*wink+.17*travel+.13*laugh);
       c.beginPath();
       c.moveTo(x-4,y+3);
       c.quadraticCurveTo(x-.76*reach,y+1,x-reach,y-rise);

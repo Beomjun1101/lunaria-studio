@@ -32,6 +32,7 @@ async function transmit(){
           body:item.blob
         });
         self.postMessage({relay:'ack',id:item.id,status:response.status,
+          obs:response.headers.get('X-Lunaria-OBS'),sampledAt:now(),
           painted:response.headers.get('X-Overlay-Ready')==='1',
           resumed:response.headers.get('X-Overlay-Resumed')==='1'});
       }catch{

@@ -10,7 +10,13 @@ function arc(t){
     const [end,b]=turns[i];
     if(t<=end){
       const [start,a]=turns[i-1];
-      return lerp(a,b,.5-.5*Math.cos(Math.PI*(t-start)/(end-start)));
+      const u=(t-start)/(end-start);
+      // Taper acceleration into the first sweep and out of the return.
+      // Retain momentum through the intermediate reversals.
+      const arc=.5-.5*Math.cos(Math.PI*u);
+      const settle=u*u*u*(10-15*u+6*u*u);
+      return lerp(a,b,i===1?lerp(settle,arc,ease(u)):
+        i===turns.length-1?lerp(arc,settle,ease(u)):arc);
     }
   }
   return 0;
@@ -28,6 +34,7 @@ export class HeadShake {
     const t=this.time;
     if(t>=1.24){this.reset();return pose;}
     const swing=this.side*arc(t),follow=this.side*arc(t-.057);
+    const shoulders=this.side*arc(t-.075);
     const bow=ease(t/.29)*ease((1.214-t)/.46);
     // Keep the current camera heading, with less excursion towards an
     // already turned side. The neck follows a short arc, the torso lags.
@@ -37,8 +44,8 @@ export class HeadShake {
       pitch:clamp(pose.pitch+.096*bow-.155*follow*follow,-1,1),
       x:clamp(pose.x+.087*follow,-1,1),
       y:clamp(pose.y+.056*bow-.082*swing*swing,-1,1),
-      shoulderShift:clamp((pose.shoulderShift??0)+.077*follow,-.55,.55),
-      shoulderTilt:clamp((pose.shoulderTilt??0)+.026*follow,-.38,.38)};
+      shoulderShift:clamp((pose.shoulderShift??0)+.077*shoulders,-.55,.55),
+      shoulderTilt:clamp((pose.shoulderTilt??0)+.026*shoulders,-.38,.38)};
   }
 }
 

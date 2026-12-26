@@ -140,6 +140,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   const loading=voice.start();
   assert.equal(voice.speech(dt),null);
   await loading;
+  assert.ok(Math.abs(voice.lipOffset-25.0625)<.001);
   assert.equal(ui.monitor.checked,false);
   assert.equal(voice.track(),tracks[1]);
   assert.equal(requests[0].noiseSuppression,false);
@@ -214,6 +215,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   assert.equal(voice.track(),tracks.at(-1));
   assert.equal(ui.monitor.checked,false);
   assert.deepEqual(voice.getSettings(),virtual);
+  assert.equal(voice.lipOffset,0);
   const last=filters.at(-1);
   assert.equal(last.parameters.get('enabled').value,0);
   assert.equal(sources.at(-1).next,last);
@@ -272,6 +274,7 @@ test('Voice tracks local speech, protects active routes and fails closed on disc
   const direct=setup($,message=>warnings.push(message));
   direct.applySettings(ai);
   await direct.start();
+  assert.equal(direct.lipOffset,0);
   const input=sources.at(-1),filter=filters.at(-1),lip=analysers.at(-2);
   assert.equal(input.next,filter);
   assert.equal(filter.next,converted);
