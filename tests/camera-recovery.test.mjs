@@ -76,7 +76,7 @@ async function setup(t,id='front-01',autoStart=true){
 
 test('Initial permission wait expires once, settles start and never revives a late camera',async t=>{
   const {camera,device,requests,video,modes,messages}=await setup(t,undefined,false);
-  camera.setCalibrationAvatar('pingttuk');
+  camera.setCalibrationAvatar('maltese');
   const open=device.open,pending=Promise.withResolvers();
   device.open=()=>pending.promise;
   const starting=camera.start();

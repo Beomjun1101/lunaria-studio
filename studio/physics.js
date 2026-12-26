@@ -1,4 +1,4 @@
-import {avatars,avatarByIndex} from './avatars.js';
+import {avatars} from './avatars.js';
 import {Arm} from './hands.js';
 export const clamp = (value, lo = 0, hi = 1) => Math.max(lo, Math.min(hi, value));
 export const lerp = (from, to, weight) => from + (to - from) * weight;
@@ -545,24 +545,6 @@ const rearLocks={width:530,height:1448,cx:265,cy:466,guides:[
   [.04,.29,.95,16,6,30],[.18,.22,.99,14,7,35],[.34,.26,.97,8,8,43],
   [.65,.24,.98,8,8.1,42],[.81,.26,.96,14,7.4,37],[.96,.28,.99,16,6.3,28]
 ]};
-// UV ranges belong to the separate sheets. Convert their anchors to the
-// head's 1378 × 1142 coordinate system before running the shared solver.
-const headLayer=(x,y,w,h,guides)=>({
-  width:w*.526,height:h*.526,cx:(702-x)*.526,cy:(925-y)*.526,guides
-});
-const pinkFront=headLayer(90,0,1224,1120,[
-  [.09,.27,.84,21,6.5,34],[.19,.20,.98,18,7.3,40],[.30,.17,.62,12,8.8,61],
-  [.44,.13,.54,11,9.3,58],[.55,.12,.66,14,7.9,47],[.67,.15,.55,12,8.4,56],
-  [.79,.19,.96,18,6.7,38],[.92,.25,.82,22,7.1,35]
-]);
-const pinkBack=headLayer(100,40,1204,1200,[
-  [.08,.24,.85,17,7.1,38],[.27,.17,.96,15,7.5,33],[.48,.18,.99,9,8.1,46],
-  [.73,.17,.94,14,7.1,37],[.91,.22,.86,16,7.3,39]
-]);
-const pinkSide=[
-  headLayer(54,160,416,970,[[.16,.21,.77,21,6.3,39],[.55,.13,.98,23,6.8,34],[.86,.20,.85,12,8,44]]),
-  headLayer(934,160,416,970,[[.14,.17,.83,10,8.3,45],[.45,.14,.97,20,7.4,36],[.84,.21,.76,19,6.9,41]])
-];
 class HairLayer {
   constructor({width,height,cx,cy,guides,behind=false}){
     this.behind=behind;
@@ -807,8 +789,10 @@ export class Rig {
     const near=this.arms.indexOf(this.nearest);
     this.arms=this.arms.map(old=>Object.assign(new Arm(old.side),old,{profile:this.profile}));
     this.nearest=this.arms[near];
-    const restoreLayer=(old,layout)=>{
-      const layer=new HairLayer(layout);
+    for(const [key,layout] of [['frontHair',bob],['napeHair',nape],['sweptHair',swept],['rearHair',rearLocks]]){
+      const old=this[key];
+      if(!old)continue;
+      const layer=this[key]=new HairLayer(layout);
       layer.gain=old.gain;
       layer.last=old.last;
       for(const g of layer.guides){
@@ -820,14 +804,7 @@ export class Rig {
         g.sweep=prev.sweep??0;
         g.lift=prev.lift??0;
       }
-      return layer;
-    };
-    for(const [key,layout] of [['frontHair',bob],['napeHair',nape],['sweptHair',swept],
-      ['rearHair',rearLocks],['pingHair',pinkFront],['pingBack',pinkBack]]){
-      if(this[key])this[key]=restoreLayer(this[key],layout);
     }
-    if(this.pingSide)this.pingSide=this.pingSide.map((old,i)=>restoreLayer(old,pinkSide[i]));
-    if(this.braid)this.braid=take(this.braid);
     this.lids=Object.fromEntries(['closedL','closedR'].map(key=>
       [key,Object.assign(new LidMotion(),this.lids?.[key])]));
   }
@@ -856,7 +833,7 @@ export class Rig {
     const duration=clamp(dt,1/1000,3/32);
     const steps=Math.ceil(duration*64);
     const start=this.time??time;
-    this.profile=avatarByIndex(settings.avatar);
+    this.profile=settings.avatar===1?avatars.maltese:avatars.lunaria;
     this.adoptSolvers();
     const paired=settings.eyeCorrection===1&&Math.min(goal.closedL,goal.closedR)>.91;
     for(const key of ['closedL','closedR']){
@@ -978,19 +955,7 @@ export class Rig {
     const wind=breeze*(355*Math.sin(airTime*1.39)+130*Math.sin(airTime*2.18));
     this.fringe.solve(this.crown(...roots.front), dt, damping, -this.roll, wind*1.7);
     this.fringeMove=26*Math.tanh(this.fringe.offset(.94,settings.sway/85).x/84);
-    if(roots.braid){
-      const front=settings.sway*settings.front/5200,rear=settings.sway*settings.rear/4800;
-      (this.pingHair??=new HairLayer(pinkFront)).step(this,dt,time,damping,wind,front);
-      (this.pingBack??=new HairLayer(pinkBack)).step(this,dt,time-.18,damping,wind*.68,rear);
-      this.pingSide??=pinkSide.map(layout=>new HairLayer(layout));
-      this.pingSide[0].step(this,dt,time-.07,damping,wind*.91,front);
-      this.pingSide[1].step(this,dt,time-.24,damping,wind*.78,front);
-      // The plait hangs from the avatar's left temple. Its larger mass
-      // trails the short locks and the ribbon rides on the same chain.
-      this.braid??=new Strand(8,990,7600,6.3,24);
-      this.braid.solve(this.crown(...roots.braid,false),dt,Math.max(.95,damping),
-        -.52*this.roll,wind*.78,.5,wind*.42+285*Math.sin(airTime*1.52-.74));
-    }else if(roots.extension){
+    if(roots.extension){
       this.extension.solve(this.crown(...roots.extension),dt,Math.max(.94,damping),this.roll*.67,wind,.69);
       (this.frontHair??=new HairLayer(bob)).step(this,dt,time,damping,wind,settings.sway*settings.front/5400);
       (this.napeHair??=new HairLayer(nape)).step(this,dt,time-.17,damping,wind*.65,settings.sway*settings.rear/5600);
@@ -1002,7 +967,7 @@ export class Rig {
     this.ear = this.profile.ears.map(pt=>this.crown(...pt));
     this.pins = this.profile.pins.map(pt=>this.crown(...pt));
     for (let i = 0; i < 2; i++) {
-      if(!roots.extension&&!roots.braid){
+      if(!roots.extension){
         const stream=wind+260*Math.sin((1.89+.15*i)*time+i*2.31);
         // A gust reaches the longer layers slightly later. Inertia from
         // head turns is still computed independently on each chain.
@@ -1027,16 +992,8 @@ export class Rig {
         roots.extension?.79:0);
       this.pearls[i].solve(this.torso(...(i?arms.right:arms.left)), dt, damping, 0, 0);
     }
-    this.pendant.solve(this.profile!==avatars.lunaria?this.frame(...this.profile.pendant):this.torso(...this.profile.pendant), dt, damping, 0, 0);
+    this.pendant.solve(this.profile===avatars.maltese?this.frame(...this.profile.pendant):this.torso(...this.profile.pendant), dt, damping, 0, 0);
     this.waist.solve(this.torso(...this.profile.waist), dt, damping, 0, 0);
-  }
-
-  braidOffset(v){
-    const t=clamp(v),s=this.settings;
-    if(!t||!this.braid||!s.sway||!s.rear)return {x:0,y:0};
-    const gain=this.profile.fall*Math.tanh(s.sway*s.rear/3800)*ease(t/.15);
-    const d=this.braid.offset(t,1);
-    return {x:gain*92*Math.tanh(d.x/90),y:gain*36*Math.tanh(d.y/44)};
   }
 
   // The cartilage follows the skull, the heavier tip lags behind it.
@@ -1103,25 +1060,15 @@ export class Rig {
     return {x:fullness+turn+across,y:height-rise+down};
   }
 
-  // Inflate only the lower cheeks. Preserve both eye centres, the central
-  // mouth line and the chin exactly on the base mesh in both renderers.
-  pingShape(u,v){
-    if(!this.pose.puff||v<=793||v>=1072)return null;
-    const x=u-702;
-    const pressure=ease(this.pose.puff)*ease((Math.abs(x)-92)/177)*
-      ease((474-Math.abs(x))/160)*ease((v-793)/112)*ease((1072-v)/130);
-    return {x:9*pressure*Math.sign(x),y:2*pressure};
-  }
-
   // Project the convex face using a separate depth for the nose and cheeks.
   crown(u, v, includeJaw=true) {
     const x = (u - 702) * .526, y = (v - 925) * .526;
-    const compact=this.profile!==avatars.lunaria;
-    const depth = Math.max(0, 1 - (x/(compact?233:238))**2 - ((y + (compact?137:123))/255)**2);
+    const dog=this.profile===avatars.maltese;
+    const depth = Math.max(0, 1 - (x/(dog?233:238))**2 - ((y + (dog?137:123))/255)**2);
     const nose = Math.exp(-((x*x + (y+49)**2)/2700));
-    const cheek=compact?Math.exp(-(((Math.abs(x)-103)**2+(y+78)**2)/4700)):0;
-    const shape=this.profile===avatars.pingttuk?this.pingShape(u,v):compact?this.malteseShape(u,v):null;
-    const dx=x*(1-(compact?.076:.052)*this.yaw**2)+this.yaw*(depth*(compact?46:37)+nose*(compact?16:9)+4*cheek-9)
+    const cheek=dog?Math.exp(-(((Math.abs(x)-103)**2+(y+78)**2)/4700)):0;
+    const shape=dog?this.malteseShape(u,v):null;
+    const dx=x*(1-(dog?.076:.052)*this.yaw**2)+this.yaw*(depth*(dog?46:37)+nose*(dog?16:9)+4*cheek-9)
       +(shape?.x??0);
     const jaw = includeJaw ? 10 * this.pose.jaw * ease((v - 874)/195) : 0;
     const dy = y + (shape?.y??0) + jaw + this.nod * (depth*22 + nose*6 - 5) + x * this.nod * this.yaw * .03;
@@ -1130,8 +1077,8 @@ export class Rig {
   }
 
   bangs(u,v) {
-    // The other portraits use separate moving hair meshes.
-    if(this.profile!==avatars.lunaria)return 0;
+    // On Maltese the face and the fringe use separate meshes.
+    if(this.profile===avatars.maltese)return 0;
     // Sweep from the centre part to the temples. The flower and its
     // dangling chain share a fixed attachment above the right temple.
     const side=ease((Math.abs(u-700)-192)/192);

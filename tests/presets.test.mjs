@@ -33,7 +33,7 @@ test('Retired resolution flags are ignored without changing either avatar or oth
     for(const profile of Object.values(old.profiles))profile.motion.eco=eco;
     const clean=decodePreset(JSON.stringify(old));
     assert.deepEqual(clean,current);
-    const storage=memory();
+    const storage=memory([['lunaria.motion',JSON.stringify({turn:41})]]);
     await restorePreset(storage,clean,value=>assert.deepEqual(value,current));
     for(const key of ['lunaria.motion','lunaria.motion.maltese']){
       assert.equal(Object.hasOwn(JSON.parse(storage.getItem(key)),'eco'),false);
@@ -65,6 +65,39 @@ test('Older v1 imports lose retired controls without resetting unrelated keys or
   assert.throws(()=>decodePreset(JSON.stringify(p)));
 });
 
+test('Earlier selections use the saved Maltese controls and leave all other profiles alone',async()=>{
+  for(const avatar of ['maltese','pingttuk','lunaria']){
+    const old=sample();
+    old.avatar=avatar;
+    old.profiles.pingttuk=structuredClone(old.profiles.maltese);
+    old.profiles.pingttuk.motion.emotion=32;
+    old.profiles.pingttuk.layout.placeX=.1;
+    old.profiles.pingttuk.shortcuts=[{code:'KeyX',pose:'mixPuff',hold:true}];
+    if(avatar!=='lunaria')old.mix={closedL:.1,closedR:.8,puff:.4};
+    const preset=decodePreset(JSON.stringify(old));
+    assert.deepEqual(preset.profiles,sample().profiles);
+    assert.equal(preset.avatar,'maltese');
+    assert.equal(preset.pose,avatar==='maltese'?'shy':'happy');
+    assert.deepEqual(preset.mix,avatar==='maltese'?old.mix:undefined);
+    const target=memory([['lunaria.motion','original'],['lunaria.fit.front.maltese','calibration']]);
+    await restorePreset(target,preset,()=>{});
+    assert.equal(target.getItem('lunaria.avatar'),'maltese');
+    assert.equal(target.getItem('lunaria.motion'),'original');
+    assert.equal(target.getItem('lunaria.fit.front.maltese'),'calibration');
+    assert.equal(target.getItem('lunaria.keys.pingttuk'),null);
+    assert.equal(JSON.parse(target.getItem('lunaria.motion.maltese')).emotion,86);
+    assert.equal(JSON.parse(target.getItem('lunaria.broadcastLayout.maltese')).placeX,.911);
+    assert.equal(JSON.parse(target.getItem('lunaria.keys.maltese'))[0].code,'KeyG');
+    old.profiles.unknown={};
+    assert.throws(()=>decodePreset(JSON.stringify(old)));
+  }
+  const old=sample();
+  old.avatar='lunaria';
+  assert.equal(decodePreset(JSON.stringify(old)).avatar,'maltese');
+  old.avatar='pingttuk';
+  assert.throws(()=>decodePreset(JSON.stringify(old)));
+});
+
 test('Head shake bindings travel per avatar without becoming a default expression',()=>{
   const p=sample();
   for(const profile of Object.values(p.profiles))profile.shortcuts.push({code:'KeyS',pose:'shake',hold:true});
@@ -73,7 +106,7 @@ test('Head shake bindings travel per avatar without becoming a default expressio
   assert.throws(()=>decodePreset(JSON.stringify(p)));
 });
 
-test('Portable snapshot transfers both avatars, manual joints, expressions, keymap and voice controls only',async()=>{
+test('A portable v1 snapshot applies Maltese joints, expressions, keymap and voice without activating dormant controls',async()=>{
   const source=memory([
     ['lunaria.motion',JSON.stringify({emotion:33,wideArms:true,device:'never-copy'})],
     ['lunaria.keys',JSON.stringify(['KeyG','KeyH','KeyJ','KeyV'])],
@@ -101,7 +134,10 @@ test('Portable snapshot transfers both avatars, manual joints, expressions, keym
   assert.deepEqual(JSON.parse(target.getItem('lunaria.keys.maltese')),preset.profiles.maltese.shortcuts);
   assert.deepEqual(JSON.parse(target.getItem('lunaria.broadcastLayout.maltese')),preset.profiles.maltese.layout);
   assert.equal(JSON.parse(target.getItem('lunaria.joints.maltese'))['0eye'].x,10.5);
-  assert.deepEqual(sample(target),preset);
+  assert.deepEqual(sample(target).profiles.maltese,preset.profiles.maltese);
+  assert.equal(target.getItem('lunaria.keys'),null);
+  assert.equal(target.getItem('lunaria.motion'),null);
+  assert.equal(target.getItem('lunaria.joints.lunaria'),null);
 });
 
 test('Portable ratios and committed face levels are scoped, bounded and backward compatible',()=>{

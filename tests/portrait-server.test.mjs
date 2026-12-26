@@ -144,12 +144,12 @@ test('Logout, expiry and a manual close revoke buffered frames and terminate pen
   }
 });
 
-test('OBS starts with the current studio avatar after a mirror-only switch, then keeps that model',async()=>{
+test('OBS keeps Maltese for old selection requests and mirror sessions',async()=>{
   const {url,get,post,send,windows}=await fixture({preview:true});
   assert.equal((await send()).status,204);
   const obs=avatar=>post('start',{desktop:false,avatar}).then(reply=>reply.json());
   assert.equal((await obs('lunaria')).url,url);
-  const original='<canvas data-avatar="lunaria" data-avatar-index="0" id="scene"></canvas>';
+  const original='<canvas data-avatar="maltese" data-avatar-index="1" id="scene"></canvas>';
   assert.equal((await get(url)).data.toString(),original);
   assert.equal((await obs('maltese')).url,url);
   assert.equal((await obs('pingttuk')).url,url);

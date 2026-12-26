@@ -10,11 +10,9 @@ import {mocPaths,validMoc} from './auth.mjs';
 
 const files=new Set(['overlay.html','studio/overlay.js','studio/refresh.js','studio/overlay.css','studio/clock.js',
   'studio/physics.js','studio/hands.js','studio/face.js','studio/render.js','studio/maltese.js','studio/proportions.js',
-  'studio/pingttuk.js','studio/ping-face.js',
   'studio/cubism-params.js','studio/lunaria.js','studio/avatars.js','studio/puppy-face.js','studio/wardrobe.js']);
-const allowed=new Map(Object.values(avatars).map(({id,moc})=>[id,new Set([
-  moc,...Object.values(pathsFor(id)).map(key=>'parts/'+key+'.png')
-])]));
+const allowed=new Set([avatars.maltese.moc,
+  ...Object.values(pathsFor('maltese')).map(key=>'parts/'+key+'.png')]);
 const types={js:'text/javascript',html:'text/html',css:'text/css',png:'image/png',moc3:'application/octet-stream'};
 
 export {desktopCommand,desktopAvailable};
@@ -55,24 +53,18 @@ export function outputService(origin){
       return Response.json({desktop:desktopAvailable()},{headers:{'Cache-Control':'no-store'}});
     }
     if(action==='/broadcast/start'){
-      const requested=typeof body.avatar==='string'&&Object.hasOwn(avatars,body.avatar)?body.avatar:null;
       if(live && live.owner!==owner) return new Response(null,{status:409});
       if(body.desktop&&live?.child&&!!live.portrait!==(body.mirror===true))return new Response(null,{status:409});
       const command=body.desktop&&!live?.child?desktopCommand(process.platform):null;
       if(body.desktop&&!live?.child&&!desktopAvailable(command))return new Response(null,{status:501});
       if(!live){
         const id=randomBytes(32).toString('hex');
-        live={owner,id,avatar:requested??'lunaria',model,clients:new Set(),last:Date.now()};
+        live={owner,id,model,clients:new Set(),last:Date.now()};
       }
       const url=origin+'/output/'+live.id+'/';
       // The desktop and OBS may share a stream. Revoke the URL with the
       // window only if the owner has not requested an OBS output as well.
-      if(!body.desktop){
-        // A mirror can switch models without restarting. Freeze the current
-        // selection the first time the studio actually requests its OBS URL.
-        if(live.portrait&&!live.obs&&requested)live.avatar=requested;
-        live.obs=true;
-      }
+      if(!body.desktop)live.obs=true;
       if(command){
         const started=live;
         const child=spawn(...command,
@@ -157,11 +149,11 @@ export function outputService(origin){
       res.on('close',()=>live?.clients.delete(res));
       return;
     }
-    if(!files.has(path)&&!allowed.get(live.avatar)?.has(path))return res.writeHead(404,headers).end();
+    if(!files.has(path)&&!allowed.has(path))return res.writeHead(404,headers).end();
     const channel=live;
     const data=path.startsWith('parts/')?await channel.model?.('/'+path,version?.[1]):await readFile(new URL('./'+path,import.meta.url));
     if(!data || channel!==live || (mocPaths.includes('/'+path)&&!validMoc(data)))return res.writeHead(404,headers).end();
-    const profile=avatars[channel.avatar];
+    const profile=avatars.maltese;
     const result=path==='overlay.html'
       ?Buffer.from(data).toString('utf8').replace('<canvas ',
         '<canvas data-avatar="'+profile.id+'" data-avatar-index="'+profile.index+'" ')

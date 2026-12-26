@@ -915,7 +915,7 @@ const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영
 export function createCamera(video, update) {
   let current = null,mount='front',avatar='lunaria',preferFaceOnly=false;
   let pendingOpen;
-  const extendedFace=()=>avatar==='maltese'||avatar==='pingttuk';
+  const extendedFace=()=>avatar==='maltese';
   function updateCheeks(session){
     if(!session?.ready)return;
     const step=session.filter.guide?.step;

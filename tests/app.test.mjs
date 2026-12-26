@@ -25,7 +25,7 @@ function edit(ui,row,column,value){
   select.value=value;select.onchange();
 }
 async function studio(missing=[],storage=new Map(),host={}){
-  const ui={},state={cameraEvents:[],mediaRequests:0},supports=key=>!missing.includes(key);
+  const ui={},state={cameraEvents:[],mediaRequests:0,requested:[]},supports=key=>!missing.includes(key);
   function element(id){
     return {id,children:[],parentElement:{},previousElementSibling:{},dataset:{},
       append(...nodes){this.children.push(...nodes);},
@@ -113,15 +113,18 @@ async function studio(missing=[],storage=new Map(),host={}){
         correct:(live,reach)=>({...live,x:reach/100}),
         draw(data){assert.equal(data,nodes);state.preview=true;}};
     },
-    createModel:async()=>({
-      async select(id){state.avatar=id;},thumbnail(){},
-      render(rig,view,target,viewport){
-        if(view)state.previews=(state.previews??0)+1;
-        state.view={...view};
-        state.render={rig,target,viewport};
-      },
-      releaseMirror(){state.released=true;}
-    })
+    createModel:async(_,preferred)=>{
+      state.requested.push(preferred);
+      return {
+        async select(id){state.requested.push(id);state.avatar=id;},thumbnail(){},
+        render(rig,view,target,viewport){
+          if(view)state.previews=(state.previews??0)+1;
+          state.view={...view};
+          state.render={rig,target,viewport};
+        },
+        releaseMirror(){state.released=true;}
+      };
+    }
   };
   host.prepare?.(context,ui);
   Object.assign(context,runInNewContext('(()=>{'+shortcuts+';return {expressionKeys,shortcutEditor};})()',context));
@@ -175,6 +178,32 @@ test('Held expressions reach normal avatar output, X restores smile and reset cl
   frames();
   assert.equal(state.packet.goal.jaw,.19);
   assert.equal(ui.shortcuts.dataset.active,'happy');
+});
+
+test('Only Maltese loads and renders even after a retired or unknown selection',async()=>{
+  const picker=html.match(/<select [^>]*id="avatarPicker"[^>]*>[\s\S]*?<\/select>/)?.[0];
+  assert.match(picker,/^<select [^>]*\bhidden\b/);
+  assert.deepEqual([...picker.matchAll(/<option value="([^"]+)"/g)].map(m=>m[1]),['maltese']);
+  for(const id of [null,'maltese','lunaria','pingttuk','unknown']){
+    const store=new Map([
+      ['lunaria.motion.maltese',JSON.stringify({wardrobe:1,emotion:72})],
+      ['lunaria.motion',JSON.stringify({wardrobe:2,emotion:40})],
+      ['lunaria.motion.pingttuk',JSON.stringify({wardrobe:0,emotion:30})],
+      ['lunaria.broadcastLayout.maltese',JSON.stringify({placeX:.71,placeSize:1.18})]
+    ]);
+    if(id)store.set('lunaria.avatar',id);
+    const {ui,state,tick}=await studio([],store);
+    tick();
+    assert.deepEqual(state.requested,['maltese','maltese']);
+    assert.equal(store.get('lunaria.avatar'),'maltese');
+    assert.equal(ui.avatarPicker.value,'maltese');
+    assert.equal(state.calibrationId,'maltese');
+    assert.equal(state.render.rig.profile.id,'maltese');
+    const {avatar,wardrobe,emotion,placeX,placeSize}=state.packet.settings;
+    assert.deepEqual([avatar,wardrobe,emotion,placeX,placeSize],[1,1,72,.71,1.18]);
+    assert.deepEqual(state.cameraEvents,[]);
+    assert.equal(state.mediaRequests,0);
+  }
 });
 
 test('Head shake button and assigned key layer one motion over the live face and output',async()=>{
@@ -275,7 +304,7 @@ test('Maltese opens on a smile and settles back after laughing and waving',async
 });
 
 test('Saved default survives reload and remains independent of X',async()=>{
-  const storage=new Map([['lunaria.defaultPose','bogus']]);
+  const storage=new Map([['lunaria.defaultPose.v2.maltese','bogus']]);
   const {ui,key,happy}=await studio([],storage);
   assert.equal(ui.defaultPose.value,'happy');
   ui.defaultPose.value='natural';
@@ -397,7 +426,6 @@ test('Hosted pop-out shares the live camera rig and follows broadcast sliders in
     }
   };
   const {ui,state,tick}=await studio([],new Map(),host);
-  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
   ui.wardrobe.value='1';ui.wardrobe.onchange();
   ui.webcam.onclick();
   state.live={gazeX:.3};
@@ -565,23 +593,23 @@ test('Hover leaves the face alone while dragging pans the preview and camera gaz
   assert.deepEqual([state.packet.goal.gazeX,state.packet.goal.gazeY],[.54,-.27]);
 });
 
-test('Avatar switching and reload keep outfit, shortcut, expression and position preferences isolated',async()=>{
-  const store=new Map();
+test('Reload from a retired selection preserves Maltese outfit, shortcuts, expression and placement',async()=>{
+  const archived=[
+    ['lunaria.motion',JSON.stringify({wardrobe:2})],
+    ['lunaria.defaultPose','shy'],
+    ['lunaria.broadcastLayout',JSON.stringify({placeX:.12})],
+    ['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])]
+  ];
+  const store=new Map(archived);
   const {ui,tick,state}=await studio([],store);
-  const choose=async id=>{ui.avatarPicker.value=id;await ui.avatarPicker.onchange();tick();};
-  await choose('maltese');
+  tick();
   ui.wardrobe.value='1';ui.wardrobe.onchange();
   ui.placeX.value='44';ui.placeX.oninput();
   ui.defaultPose.value='natural';ui.defaultPose.onchange();
   edit(ui,0,0,'KeyC');
   assert.equal(field(ui,2).value,'KeyZ');
   assert.equal(state.packet.settings.avatar,1);
-  await choose('lunaria');
-  assert.equal(ui.wardrobe.value,'0');
-  assert.equal(field(ui,2).value,'KeyC');
-  assert.equal(ui.defaultPose.value,'happy');
-  assert.equal(state.packet.settings.avatar,0);
-  await choose('maltese');
+  store.set('lunaria.avatar','lunaria');
   const again=await studio([],store);
   again.tick();
   assert.equal(again.ui.wardrobe.value,'1');
@@ -589,6 +617,7 @@ test('Avatar switching and reload keep outfit, shortcut, expression and position
   assert.equal(field(again.ui,0).value,'KeyC');
   assert.equal(again.state.packet.settings.placeX,.44);
   assert.equal(again.state.packet.settings.avatar,1);
+  for(const [key,value] of archived)assert.equal(store.get(key),value,key);
 });
 
 test('Maltese rehearsal is private until apply, and simultaneous keys release independently',async()=>{
@@ -626,10 +655,8 @@ test('Maltese rehearsal is private until apply, and simultaneous keys release in
   key('keyup',codes[0]);
   assert.equal(advance().closedR,0);
   assert.ok(!state.packet.goal.puff);
-  ui.avatarPicker.value='lunaria';
-  await ui.avatarPicker.onchange();
-  assert.equal(ui.faceMix.hidden,true);
-  assert.ok(!field(ui,0,1).children.some(o=>o.value==='mixPuff'));
+  assert.equal(ui.faceMix.hidden,false);
+  assert.ok(field(ui,0,1).children.some(o=>o.value==='mixPuff'));
 });
 
 test('Retired defaults and key assignments fall back to smile without reassigning a key',async()=>{
@@ -654,15 +681,12 @@ test('Retired defaults and key assignments fall back to smile without reassignin
   assert.equal(ui.shortcuts.dataset.active,'happy');
 });
 
-test('Both avatars keep their first three bindings and can choose separate defaults',async()=>{
+test('Maltese migrates its first three bindings without altering inactive avatar preferences',async()=>{
   const store=new Map([['lunaria.keys',JSON.stringify(['KeyV','KeyX','KeyC'])],
     ['lunaria.keys.maltese',JSON.stringify(['KeyG','KeyH','KeyJ','KeyB'])]]);
   const {ui}=await studio([],store);
-  assert.equal(field(ui,0).value,'KeyV');
-  ui.avatarPicker.value='maltese';
-  await ui.avatarPicker.onchange();
+  assert.equal(field(ui,0).value,'KeyG');
   assert.deepEqual(JSON.parse(store.get('lunaria.keys.maltese')).map(b=>b.code),['KeyG','KeyH','KeyJ']);
-  assert.deepEqual(JSON.parse(store.get('lunaria.keys')).map(b=>b.code),['KeyV','KeyX','KeyC']);
   ui.defaultPose.value='shy';ui.defaultPose.onchange();
   const again=await studio([],store);
   for(let i=0;i<24;i++)again.tick();
@@ -671,10 +695,8 @@ test('Both avatars keep their first three bindings and can choose separate defau
   assert.equal(field(again.ui,0).value,'KeyG');
   assert.equal(field(again.ui,1).value,'KeyH');
   assert.equal(field(again.ui,2).value,'KeyJ');
-  again.ui.avatarPicker.value='lunaria';
-  await again.ui.avatarPicker.onchange();
-  assert.equal(again.ui.defaultPose.value,'happy');
-  assert.equal(field(again.ui,0).value,'KeyV');
+  assert.deepEqual(JSON.parse(store.get('lunaria.keys')),['KeyV','KeyX','KeyC']);
+  assert.equal(store.has('lunaria.defaultPose'),false);
 });
 
 test('Each slot can select any expression without changing the launch default or sending keyboard data',async()=>{
@@ -755,11 +777,10 @@ test('A keyboard wink uses more intermediate frames in both modes and a click re
   }
 });
 
-test('Per-avatar pose assignments, removing all keys, and resetting just the keymap survive reload',async()=>{
-  const store=new Map();
+test('Maltese pose assignments, removing all keys, and resetting just its keymap survive reload',async()=>{
+  const archived=JSON.stringify([{code:'KeyX',pose:'sad',hold:false}]);
+  const store=new Map([['lunaria.keys',archived]]);
   const {ui}=await studio([],store);
-  edit(ui,1,1,'sad');
-  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
   assert.equal(field(ui,1,1).value,'happy');
   edit(ui,1,1,'shy');
   const other=await studio([],store);
@@ -772,14 +793,13 @@ test('Per-avatar pose assignments, removing all keys, and resetting just the key
   empty.ui.resetShortcuts.onclick();
   assert.equal(empty.natural['aria-pressed'],true);
   assert.equal(field(empty.ui,1,1).value,'happy');
-  empty.ui.avatarPicker.value='lunaria';await empty.ui.avatarPicker.onchange();
-  assert.equal(field(empty.ui,1,1).value,'sad');
+  assert.equal(store.get('lunaria.keys'),archived);
 });
 
 test('Corrupt mappings fall back safely and no retired fourth shortcut is inferred',async()=>{
   for(const entries of [[{code:'KeyA',pose:'unknown',hold:false}],
     [{code:'KeyA',pose:'wave',hold:false}],['KeyZ',{}],{key:'V'}]){
-    const {ui}=await studio([],new Map([['lunaria.keys',JSON.stringify(entries)]]));
+    const {ui}=await studio([],new Map([['lunaria.keys.maltese',JSON.stringify(entries)]]));
     assert.equal(field(ui,0).value,'KeyZ');
     assert.equal(ui.keyRows.children.length,3);
   }
@@ -804,8 +824,6 @@ test('VTube Studio only overrides face input on Maltese and releases stale or di
   const storage=new Map();
   const {ui,state,tick,natural}=await studio([],storage,{WebSocket:Socket,performance:{now:()=>now}});
   const next=()=>{now+=interval;tick();};
-  assert.equal(ui.vtsPanel.hidden,true);
-  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
   assert.equal(ui.vtsPanel.hidden,false);
   assert.equal(socket,undefined);
   natural.onclick();
@@ -857,14 +875,13 @@ test('VTube Studio only overrides face input on Maltese and releases stale or di
   socket.reply('FaceFound',{found:true});
   frame();next();
   assert.equal(state.packet.goal.yaw,.5);
-  ui.avatarPicker.value='lunaria';await ui.avatarPicker.onchange();next();
+  ui.vtsToggle.onclick();next();
   assert.equal(socket.closed,true);
-  assert.equal(ui.vtsPanel.hidden,true);
+  assert.equal(ui.vtsPanel.hidden,false);
   assert.equal(state.packet.goal.yaw,-.32);
   assert.deepEqual(state.cameraEvents,['start']);
   // With no webcam to take over, a socket drop must not trigger the demo.
   ui.webcam.onclick();
-  ui.avatarPicker.value='maltese';await ui.avatarPicker.onchange();
   ui.vtsToggle.onclick();socket.onopen();
   socket.reply('Authentication',{authenticated:true});
   socket.reply('FaceFound',{found:true});frame();next();
@@ -1146,7 +1163,8 @@ test('Studio displays live timing, deferring the code update until capture has e
   assert.equal(state.reloaded,true);
 });
 test('Saving a Maltese fit never overwrites another avatar or mount',async()=>{
-  const store=new Map([['lunaria.avatar','maltese']]);
+  const archived=JSON.stringify({avatar:'lunaria',mount:'front',jawGain:1.2});
+  const store=new Map([['lunaria.avatar','lunaria'],['lunaria.fit.front',archived]]);
   const {state,ui,tick}=await studio([],store);
   ui.webcam.onclick();
   state.fit={avatar:'maltese',mount:'front',jawGain:1.8};tick();
@@ -1159,9 +1177,9 @@ test('Saving a Maltese fit never overwrites another avatar or mount',async()=>{
   assert.ok(ui.faceLibrary.hidden);
   ui.frontMount.onclick();tick();ui.loadFace.onclick();
   assert.equal(JSON.stringify(state.restored),saved);
-  ui.avatarPicker.value='lunaria';await ui.avatarPicker.onchange();tick();
-  assert.equal(state.calibrationId,'lunaria');
-  assert.ok(ui.faceLibrary.hidden);
+  assert.equal(state.calibrationId,'maltese');
+  assert.equal(store.get('lunaria.fit.front'),archived);
+  assert.equal(store.has('lunaria.fit.lap.maltese'),false);
   assert.equal(state.cameraEvents.length,1);
 });
 

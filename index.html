@@ -12,7 +12,7 @@
   <main id="stage" data-scene="sky" aria-label="아바타 미리보기">
     <div id="backgroundLayer" aria-hidden="true"></div>
     <video id="gameVideo" muted playsinline disablepictureinpicture disableremoteplayback aria-label="선택한 게임 창"></video>
-    <canvas id="avatar" aria-label="루나리아의 실시간 상반신 모델"></canvas>
+    <canvas id="avatar" aria-label="말티즈 실시간 상반신 모델"></canvas>
     <canvas id="alignedPreview" hidden aria-hidden="true"></canvas>
     <button class="glass tools" id="stopShare" hidden><i data-icon="stop"></i><span id="stopShareLabel">공유 창 닫기</span></button>
     <div class="upper-rail tools">
@@ -102,7 +102,7 @@
           <summary>VTube Studio 얼굴 추적</summary>
           <p class="hint">같은 컴퓨터의 VTube Studio에서 얼굴 추적과 플러그인 API(포트 8001)를 켜세요. 연결을 누른 뒤 Lunaria Studio를 승인하세요.</p>
           <button id="vtsToggle" class="sub">VTube Studio 연결</button>
-          <p class="hint" id="vtsStatus" role="status">얼굴 표정만 연동해요. 손은 루나리아 웹캠으로 추적해요.</p>
+          <p class="hint" id="vtsStatus" role="status">말티즈의 얼굴만 연동해요. 손은 루나리아 웹캠으로 추적해요.</p>
         </details>
       </section>
       <details id="presetPanel">
@@ -131,11 +131,9 @@
       </nav>
       <div id="character">
       <section class="expression-title">
-        <h2><label for="avatarPicker">아바타 선택</label></h2>
-        <select id="avatarPicker" autocomplete="off" disabled>
-          <option value="lunaria">루나리아</option>
-          <option value="maltese">말티즈</option>
-          <option value="pingttuk">핑뚝이</option>
+        <h2><i data-icon="avatar"></i>말티즈</h2>
+        <select id="avatarPicker" hidden disabled aria-label="현재 아바타">
+          <option value="maltese" selected>말티즈</option>
         </select>
         <button id="refreshAvatar" title="웹캠을 유지하고 아바타만 새로 불러오기" disabled>업데이트</button>
       </section>
@@ -175,7 +173,7 @@
         <details id="faceMix" hidden>
           <summary>표정 조합 <span id="mixBadge">미리보기</span></summary>
           <div class="mix-grid">
-            <canvas id="mixPreview" width="200" height="200" aria-label="표정 조합 미리보기"></canvas>
+            <canvas id="mixPreview" width="200" height="200" aria-label="말티즈 표정 조합 미리보기"></canvas>
             <div class="mix-controls">
               <label for="mixLeft">왼눈 윙크 <output for="mixLeft">0%</output></label>
               <input data-mix type="range" id="mixLeft" min="0" max="100" value="0" autocomplete="off">
@@ -269,7 +267,7 @@
         <h2>의상과 장신구</h2>
         <div class="look-grid">
           <label>의상<select id="wardrobe">
-            <option value="0" id="baseOutfit">기본 의상</option>
+            <option value="0">기본 의상</option>
             <option value="1">별밤 케이프</option>
             <option value="2">로즈 케이프</option>
           </select></label>

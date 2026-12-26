@@ -70,8 +70,8 @@ test('Cache only authorized PNGs within one session and revoke output access imm
   assert.equal(requests.at(-1),studio+'/logout');
 });
 
-for(const id of ['lunaria','maltese'])test(id+' caches only an authorized model response',async()=>{
-  const path='/parts/'+id+'.moc3',type='application/octet-stream';
+test('Only the authorized Maltese model is fetched and cached',async()=>{
+  const path='/parts/maltese.moc3',type='application/octet-stream';
   const oversized=Buffer.alloc(8*1024*1024+1);
   oversized.write('MOC3');
   const replies=[[Buffer.from('MOC3'),'image/png'],[png,type],[oversized,type],[Buffer.from('MOC3'),type]];
@@ -86,7 +86,8 @@ for(const id of ['lunaria','maltese'])test(id+' caches only an authorized model 
   assert.equal((await get(path)).status,401);
   const cookie=(await post('/login')).headers.get('set-cookie').split(';')[0];
   const session=gate.sessionOf(new Request(origin,{headers:{cookie}}));
-  assert.equal((await get('/parts/other.moc3',cookie)).status,404);
+  for(const old of ['other.moc3','lunaria.moc3','sapphire/head-base.png','pingttuk/skin.png'])
+    assert.equal((await get('/parts/'+old,cookie)).status,404);
   for(let i=0;i<3;i++)assert.equal((await get(path,cookie)).status,503);
   const file=await get(path,cookie);
   assert.equal(file.status,200);

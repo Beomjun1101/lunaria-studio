@@ -67,9 +67,8 @@ async function complete({camera,hold},measured=true){
   return JSON.parse(JSON.stringify(camera.captureCalibration()));
 }
 
-for(const avatar of ['maltese','pingttuk'])
-test(avatar+' setup advances on measured expressions, never a timer or a wrong-side wink',async t=>{
-  const {camera,frame,hold,age}=await fixture(t,'front',avatar);
+test('Maltese setup advances on measured expressions, never a timer or a wrong-side wink',async t=>{
+  const {camera,frame,hold,age}=await fixture(t);
   assert.equal(camera.guide.count,10);
   const expect=async(step,wrong,right,next)=>{
     assert.equal(camera.guide.step,step);
@@ -106,12 +105,12 @@ test(avatar+' setup advances on measured expressions, never a timer or a wrong-s
   assert.equal((await hold({...front,jaw:.44,cheekSignal:.47})).puff,0);
 });
 
-test('Pingttuk preserves a held vowel, independent winks and a clean return on the same virtual input',async t=>{
+test('Maltese preserves a held vowel, independent winks and a clean return on the same virtual input',async t=>{
   for(const mount of ['front','lap']){
-    const session=await fixture(t,mount,'pingttuk');
+    const session=await fixture(t,mount,'maltese');
     const {camera,hold,frame}=session;
     const saved=await complete(session);
-    assert.equal(saved.avatar,'pingttuk');
+    assert.equal(saved.avatar,'maltese');
     assert.equal(saved.mount,mount);
     for(const [closed,open] of [['closedL','closedR'],['closedR','closedL']]){
       await hold(front);
@@ -125,7 +124,7 @@ test('Pingttuk preserves a held vowel, independent winks and a clean return on t
       assert.ok(pose.jaw>.65&&pose.closedL<.08&&pose.closedR<.08);
     }
     assert.ok((await hold(front)).jaw<.05);
-    camera.setCalibrationAvatar('maltese');
+    camera.setCalibrationAvatar('lunaria');
     assert.equal(camera.restoreCalibration(saved),false);
     assert.equal(camera.guide.step,'front');
     assert.equal(session.opens,1);

@@ -64,7 +64,7 @@ test('Restrict overlays to read-only assets, valid same-origin control and a liv
 test('Compiled model output is scoped to the live route and blocked after stop',async()=>{
   let data=Buffer.from('MOC3');
   const asset=async path=>{
-    assert.ok(String(path).endsWith('/parts/lunaria.moc3'));
+    assert.ok(String(path).endsWith('/parts/maltese.moc3'));
     return data;
   };
   const service=outputService(origin);
@@ -77,16 +77,16 @@ test('Compiled model output is scoped to the live route and blocked after stop',
     await service.output({method:'GET',headers:{},url:new URL(url).pathname+'parts/'+file},result);
     return result;
   };
-  const result=await get('lunaria.moc3');
+  const result=await get('maltese.moc3');
   assert.equal(result.status,200);
   assert.equal(result.headers['Content-Type'],'application/octet-stream');
   assert.ok(result.headers['Content-Security-Policy'].includes("'sha384-MeKqhuhBpq1ZqqshjOzqDOQJ/00BuDVdnNeYgPKul9hmgROzmT17WkmUeFJ9Jlrb'"));
   assert.equal((await get('other.moc3')).status,404);
-  assert.equal((await get('maltese.moc3')).status,404);
-  assert.equal((await get('maltese/skin.png')).status,404);
-  data=Buffer.from('text');
   assert.equal((await get('lunaria.moc3')).status,404);
+  assert.equal((await get('sapphire/head-base.png')).status,404);
+  data=Buffer.from('text');
+  assert.equal((await get('maltese.moc3')).status,404);
   data=Buffer.from('MOC3');
   await control('stop');
-  assert.equal((await get('lunaria.moc3')).status,404);
+  assert.equal((await get('maltese.moc3')).status,404);
 });

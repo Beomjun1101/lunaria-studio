@@ -1,10 +1,10 @@
 import {randomBytes,createHash} from 'node:crypto';
-import {paths} from './studio/render.js';
+import {pathsFor} from './studio/render.js';
 
 // This origin is fixed. Request headers, query strings and redirects must
 // never determine the destination of a password or an upstream cookie.
 const studio='https://lunaria-avatar-studio.jeongwoo-son81.chatgpt.site';
-const modelFiles=new Set(Object.values(paths).map(path=>'/parts/'+path+'.png'));
+const modelFiles=new Set(Object.values(pathsFor('maltese')).map(path=>'/parts/'+path+'.png'));
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const ttl=7200;
 async function readPart(response,isMoc) {
@@ -111,7 +111,7 @@ export function createGate(origin,transport=fetch) {
     const session={upstream:secret,expires:Date.now()+ttl*1000,buffers,
       timer:setTimeout(()=>revoke(id),ttl*1000).unref()};
     session.model=async (path,release='')=>{
-      const isMoc=mocPaths.includes(path);
+      const isMoc=path==='/parts/maltese.moc3';
       if((!isMoc&&!modelFiles.has(path))||!sessions.has(id)||session.expires<=Date.now())return null;
       if(!buffers.has(path)||(release&&buffers.get(path).release!==release)){
         const promise=remote(path,'GET',null,secret).then(async r=>{

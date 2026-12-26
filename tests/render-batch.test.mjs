@@ -126,29 +126,6 @@ test('Studio, transparent output and shared canvas use one projection per frame 
   model.dispose();
 });
 
-test('Pingttuk paints a single moving portrait for preview, mirror and broadcast across model changes',async t=>{
-  const decoded=environment(t);
-  const studio=surface(1920,1080),mirror=surface(880,1040),share=surface(1280,720);
-  const model=await createModel(studio,'pingttuk'),rig=new Rig();
-  await model.select('pingttuk');
-  assert.equal(decoded.filter(src=>src.startsWith('parts/pingttuk/')).length,12);
-  assert.ok(decoded.every(src=>/^parts\/(pingttuk|hands)\//.test(src)));
-  for(const [i,id] of ['pingttuk','pingttuk','maltese','lunaria','pingttuk'].entries()){
-    if(i>1)await model.select(id);
-    rig.step({...rest,yaw:Math.sin(i),jaw:.4*i%1,closedL:i===1?1:0},1/32,i/32,
-      {avatar:id==='pingttuk'?2:id==='maltese'?1:0});
-    model.render(rig,{broadcast:true},mirror,{x:0,y:0,scale:.45});
-    model.renderShared(rig,share,true);
-    const current=studio.batches[i];
-    assert.ok(current.vertices.every(Number.isFinite));
-    assert.deepEqual(mirror.batches[i],current);
-    assert.deepEqual(share.batches[i],current);
-    if(i===1)assert.notDeepEqual(current.vertices,studio.batches[0].vertices);
-  }
-  assert.equal(decoded.filter(src=>src==='parts/pingttuk/braid.png').length,1);
-  model.dispose();
-});
-
 test('A small background portrait keeps the full shared mesh through missed deadlines',async t=>{
   environment(t);
   const studio=surface(1920,1080),mirror=surface(480,640),share=surface(1920,1080);

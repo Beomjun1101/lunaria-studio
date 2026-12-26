@@ -274,7 +274,6 @@ body.only #stage{height:100dvh}
 @media(max-width:480px){#onair{padding:0 8px;font-size:12px}#onair svg{display:none}.row{gap:6px}#mode{padding:0 9px;font-size:12px}}
 
 #character section.expression-title{justify-content:space-between;margin-bottom:0}
-#avatarPicker{min-height:34px;width:auto;flex:1;min-width:0;max-width:52%;padding:4px 6px;border-radius:9px}
 #refreshAvatar{min-height:34px;padding:4px 10px;font-size:12px;border-radius:9px;background:#363053;color:#e1d6ff;white-space:nowrap}
 #refreshAvatar[data-new=true]{color:#21193c;background:#cebbff}
 #broadcast{width:min(426px,94vw);word-break:keep-all;overscroll-behavior:contain}

@@ -4,9 +4,7 @@ import {FrameClock,PoseStream} from './clock.js';
 
 import {prepareAvatar} from './refresh.js';
 let canvas=document.querySelector('canvas');
-// Both values are pinned to the registered model for this read-only URL.
-const avatar=canvas.dataset.avatar??'lunaria';
-const avatarIndex=Number(canvas.dataset.avatarIndex??(avatar==='maltese'?1:0));
+const avatar='maltese',avatarIndex=1;
 let model=await createModel(canvas,avatar);
 await model.select(avatar);
 let rig=new Rig();

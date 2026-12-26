@@ -1,6 +1,5 @@
 import {cape} from './wardrobe.js';
 import {maltesePaths,makeMaltese,drawMaltese} from './maltese.js';
-import {pingPaths,makePingttuk,drawPingttuk,pingArm} from './pingttuk.js';
 import {clamp, ease, express, rest} from './physics.js';
 import {loadLunaria,bindLunaria} from './lunaria.js';
 import {makeFace} from './face.js';
@@ -24,14 +23,11 @@ const commonHands=Object.fromEntries(handSprites.map(key=>[key,paths[key]]));
 // a Lunaria portrait actually needs its own palm and sleeve.
 const sharedHands=Object.fromEntries(Object.entries(commonHands).filter(([key])=>key!=='palm'&&key!=='sleeve'));
 const malteseHands=[...Object.keys(sharedHands),'pad','upper','lower'];
-const pinkHands={...sharedHands,palm:commonHands.palm};
-const pingGestures=[...Object.keys(pinkHands),'pinkUpper','pinkLower','pinkCap'];
 const portrait=Object.fromEntries(Object.entries(paths).filter(([key])=>!(key in sharedHands)));
 export function pathsFor(id){
-  if(id==='pingttuk')return {...pinkHands,...pingPaths};
   return id==='maltese'?{...commonHands,...maltesePaths}:initialPaths;
 }
-Object.assign(paths,maltesePaths,pingPaths);
+Object.assign(paths,maltesePaths);
 async function loadParts(source=initialPaths,prefix='') {
   const images = {};
   await Promise.all(Object.entries(source).map(async ([name,path]) => {
@@ -181,7 +177,7 @@ function renderer(canvas, parts) {
   function bind(key) {
     if (textures[key]) {
       gl.bindTexture(gl.TEXTURE_2D,textures[key]);
-      if (key === 'face'||key==='dogFace'||key==='pinkFace') {
+      if (key === 'face'||key==='dogFace') {
         gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,gl.RGBA,gl.UNSIGNED_BYTE,parts[key]);
         // At broadcast scale a mouth can be only a few pixels tall. Keep
         // the filtered levels in sync on every paint, including speech.
@@ -198,17 +194,18 @@ function renderer(canvas, parts) {
     if (modern) {
       gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
-      if(samples&&(key==='dogFace'||key==='fringe'||key==='pinkFace'||key==='pinkFront')){
+      if(samples&&(key==='dogFace'||key==='fringe')){
         gl.texParameterf(gl.TEXTURE_2D,filter.TEXTURE_MAX_ANISOTROPY_EXT,samples);
       }
     }
   }
 
   let gestures;
-  function submit(batch,next) {
+  function submit(batch,maltese) {
     // Warm every possible gesture on the first paint of each avatar,
     // including on new or restored output contexts. A sudden wave must
     // never have to upload its hand texture or build its mipmap chain.
+    const next=maltese?malteseHands:handSprites;
     if(gestures!==next){
       for(const key of next)if(!textures[key])bind(key);
       gestures=next;
@@ -289,13 +286,12 @@ function canvasRenderer(canvas,parts) {
     // grid with the square root of zoom, within 6×6 to 20×20 patches.
     // At a sharp turn, adaptive strips on the bang tips can split at
     // different places. Use the same regular grid for hair and shadow.
-    const fringe=key==='fringe'||key==='fringeShadow'||key==='pinkFront'||key==='pinkShadow';
+    const fringe=key==='fringe'||key==='fringeShadow';
     const faceGrid=fringe?2*clamp(Math.round(Math.sqrt(88*scale)),4,14):
-      key==='dogFace'||key==='pinkFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
+      key==='dogFace'?2*clamp(Math.round(Math.sqrt(32*scale)),3,10):0;
     // The seam and the cables bend at different rates. Subdividing only
     // one side of a shared edge can cut a slit just beneath the lace.
-    const fabric=key==='knit'||key==='pinkTop'||key==='pinkLining'||key==='pinkSkin';
-    const knitGrid=fabric?clamp(Math.ceil(Math.sqrt(34*scale)),3,8):0;
+    const knitGrid=key==='knit'?clamp(Math.ceil(Math.sqrt(34*scale)),3,8):0;
     // A full-width strip cannot follow two shoulders that move differently.
     // Fit small affine patches to all four corners instead. Sample past each
     // edge so even a diagonal wrist has no uncovered anti-aliased pixels.
@@ -427,7 +423,7 @@ export function projection(w,h,view,settings){
 
 export async function createModel(canvas,preferred='lunaria',{prefix='',staged=false}={}) {
   // Opening a Maltese broadcast must not fetch Lunaria's portrait.
-  const parts = await loadParts(preferred==='maltese'?sharedHands:preferred==='pingttuk'?pinkHands:initialPaths,prefix);
+  const parts = await loadParts(preferred==='maltese'?sharedHands:initialPaths,prefix);
   function garment(rig,draw){
     const mode=rig.settings.wardrobe;
     if(mode!==1&&mode!==2)return;
@@ -556,14 +552,9 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
   canvas.addEventListener('webglcontextlost',onLoss);
   canvas.addEventListener('webglcontextrestored',restore);
 
-  let dog,pink,selected='lunaria';
+  let dog,active=false;
   async function select(id){
-    if(id==='pingttuk'&&!pink){
-      const files=parts.palm?pingPaths:{...pingPaths,palm:commonHands.palm};
-      Object.assign(parts,await loadParts(files,prefix));
-      pink=makePingttuk(parts);
-    }
-    if(id!=='maltese'&&id!=='pingttuk'&&!face){
+    if(id!=='maltese'&&!face){
       Object.assign(parts,await loadParts(portrait,prefix));
       prepareFace();
     }
@@ -601,14 +592,13 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       dog=makeMaltese(parts,softwareOnly);
       parts.dogFace=dog.face;
     }
-    selected=id==='maltese'||id==='pingttuk'?id:'lunaria';
-    const pending=connect(selected);
+    active=id==='maltese';
+    const pending=connect(active?'maltese':'lunaria');
     if(staged)await pending;
   }
   function thumbnail(target,style,settings) {
     const shape=proportions(settings);
-    if(selected==='pingttuk')return pink.thumbnail(target,style,shape,settings);
-    if(selected==='maltese')return dog.thumbnail(target,style,shape);
+    if(active)return dog.thumbnail(target,style,shape);
     target.width = 200;
     target.height = 200;
     const ctx = target.getContext('2d');
@@ -636,7 +626,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       if(staged)throw Error('Renderer unavailable');
       return;
     }
-    if(!requested)connect(selected);
+    if(!requested)connect(active?'maltese':'lunaria');
     let frame;
     if(driver){
       try{frame=driver(rig);}catch(error){if(staged)throw error;fallback();}
@@ -649,8 +639,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
     rig.trackedHead=fit?(u,v)=>fit.marker(head,u,v):(u,v)=>head(u,v,false);
     const pose={...(frame?.pose??rig.pose)};
     pose.gazeX=clamp(pose.gazeX+rig.idleGaze*(1-Math.abs(pose.gazeX)),-1,1);
-    if(selected==='pingttuk')pink.paint(pose,rig,shape);
-    else if(selected==='maltese')dog.paint(pose,rig,undefined,shape);
+    if(active)dog.paint(pose,rig,undefined,shape);
     else face.paint(pose,!primary.submit,shape);
     sharedHead=head;
     sharedRig=rig;
@@ -675,7 +664,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       paintLayers(rig,head,geometry.draw);
       geometry.ready=true;
     }
-    surface.submit(geometry,selected==='maltese'?malteseHands:selected==='pingttuk'?pingGestures:handSprites);
+    surface.submit(geometry,active);
   }
   function paintLayers(rig,head,draw){
     draw=fitLayers(draw,sharedFit);
@@ -688,17 +677,15 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       });
     };
 
-    if(selected==='pingttuk')drawPingttuk(draw,rig,head,false);
-    else if(selected==='maltese')drawMaltese(draw,rig,head,false,null,sharedShape);
+    if(active)drawMaltese(draw,rig,head,false,null,sharedShape);
     else draw('hairBack',32,48,(u,v)=>rig.rear(u*1086,v*1448));
     // Tuck a lowered sleeve under the lace in either resting pose. Follow
     // the moving wrist so the layer does not flip on a camera dropout.
-    const under=arm=>Math.max(ease((arm.behind-.27)/.58),selected==='pingttuk'?0:
+    const under=arm=>Math.max(ease((arm.behind-.27)/.58),
       ease((arm.wrist.y-arm.shoulder.y-470)/155)*
       ease(((arm.wrist.x-arm.shoulder.x)*arm.side+180)/150));
     function costume(key,cols,rows,project,alpha){
-      if(selected==='pingttuk')return pingArm(draw,key,cols,rows,project,alpha);
-      if(selected!=='maltese')return draw(key,cols,rows,project,alpha);
+      if(!active)return draw(key,cols,rows,project,alpha);
       if(key==='palm')return draw('pad',cols,rows,project,alpha);
       if(key!=='sleeve')return draw(key,cols,rows,project,alpha);
       const upper=rows===10;
@@ -724,8 +711,7 @@ export async function createModel(canvas,preferred='lunaria',{prefix='',staged=f
       arm.drawUpper(costume);
       drawArm(arm,true);
     }
-    if(selected==='pingttuk')drawPingttuk(draw,rig,head,true);
-    else if(selected==='maltese')drawMaltese(draw,rig,head,true,r=>garment(r,draw),sharedShape,dog.fringeMesh);
+    if(active)drawMaltese(draw,rig,head,true,r=>garment(r,draw),sharedShape,dog.fringeMesh);
     else {
       draw('torso',64,80,(u,v)=>rig.torso(u*1086,v*1448));
       garment(rig,draw);

@@ -129,8 +129,7 @@ export function bindLunaria(core){
       }
       const jawT=Math.max(0,Math.min(1,(v-874)/195));
       const jaw=includeJaw?10*pose.jaw*jawT*jawT*(3-2*jawT):0;
-      const shape=core.profile?.id==='maltese'?rig.malteseShape(u,v):
-        core.profile?.id==='pingttuk'?rig.pingShape(u,v):null;
+      const shape=core.profile?.id==='maltese'?rig.malteseShape(u,v):null;
       const turn=shape?.x??0,lift=jaw+(shape?.y??0);
       // The square 1576 px model leaves space above the crown and
       // beside both elbows. Convert into the studio's portrait space.
