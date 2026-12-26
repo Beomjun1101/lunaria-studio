@@ -20,6 +20,19 @@ export const avatars=freeze({
     pins:[[300,194],[1104,194]],ears:[[300,194],[1104,194]],tips:[[294,496],[1110,496]],
     bodice:[[422,892],[682,892]],pendant:[552,673],waist:[552,1308],
     wristOrigin:119,arms:{left:[251,789],right:[853,789],elbow:[61,337],wrist:[46,688],palmScale:.93},
-    upper:398,lower:482,fall:.79,torso:.88,breath:.9}
+    upper:398,lower:482,fall:.79,torso:.88,breath:.9},
+  // Share the 24 × 22 Cubism motion mesh only. All attachment points
+  // below are measured in the pink model's own head and shirt artwork.
+  pingttuk:{id:'pingttuk',index:2,name:'핑뚝이',moc:'parts/maltese.moc3',grid:[24,22],
+    eyes:{left:536,right:868,y:747},shoulder:294,shoulderY:716,handUnit:355,
+    face:{nose:[702,840],mouth:[702,932],chin:[702,1081],browL:[536,623],browR:[868,623]},
+    roots:{left:[260,415],right:[1144,415],backL:[346,310],backR:[1058,310],
+      front:[702,154],braid:[1030,799]},
+    pins:[[318,210],[1086,210]],ears:[[339,816],[1065,816]],
+    bodice:[[428,905],[676,905]],pendant:[552,642],waist:[552,1360],
+    wristOrigin:94,arms:{left:[258,716],right:[846,716],elbow:[65,353],wrist:[54,729],palmScale:.91},
+    upper:405,lower:490,fall:.86,torso:.94,breath:.86}
 });
 export const avatarFor=id=>Object.hasOwn(avatars,id)?avatars[id]:avatars.lunaria;
+const indices=new Map(Object.values(avatars).map(p=>[p.index,p]));
+export const avatarByIndex=index=>indices.get(index)??avatars.lunaria;

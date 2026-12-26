@@ -495,9 +495,8 @@ function selectPose(name,fromShortcut=false) {
   poses.forEach(b=>b.setAttribute('aria-pressed',b.dataset.pose===name));
 }
 const defaultPose=$('defaultPose');
-// Start Maltese on the new smile once. Keep subsequent user choices and
-// Lunaria's own preference independent of this change.
-const preference=()=>current==='maltese'?'lunaria.defaultPose.v2':'lunaria.defaultPose';
+// Preserve Lunaria's original key. Each newer avatar has a separate slot.
+const preference=()=>current==='lunaria'?'lunaria.defaultPose':'lunaria.defaultPose.v2';
 function useDefault(name,save=false){
   const pose=poses.some(b=>b.dataset.pose===name)?name:'happy';
   defaultPose.value=pose;
@@ -646,14 +645,18 @@ function looks(){
 for(const key of ['wardrobe','accessory','eyeCorrection'])$(key).onchange=()=>{
   if(key==='eyeCorrection')blinks.reset();
   looks();saveMotion();resize();$(key).blur?.();
+  if(key==='accessory'&&current==='pingttuk')redrawFaces();
 };
 function restoreProfile(id){
   const profile=avatarFor(id);
   const dog=profile.id==='maltese';
+  const pink=profile.id==='pingttuk';
+  const mixable=dog||pink;
   if(profile.id!==current)diagnostics.clear();
   current=profile.id;
-  mixPanel.hidden=$('mixKeyHelp').hidden=!dog;
-  if(!dog)mixPanel.open=false;
+  mixPanel.hidden=$('mixKeyHelp').hidden=!mixable;
+  if(!mixable)mixPanel.open=false;
+  $('mixPreview').setAttribute('aria-label',profile.name+' 표정 조합 미리보기');
   camera.setCalibrationAvatar?.(current);
   lastFitState='';
   vts.select(current);
@@ -667,19 +670,21 @@ function restoreProfile(id){
   $('wideArms').checked=settings.wideArms=data.wideArms===true;
   $('eyeCorrection').checked=data.eyeCorrection!==0;
   $('accessory').value=String([0,1,2].includes(data.accessory)?data.accessory:1);
-  $('wardrobe').value=String([0,1,2].includes(data.wardrobe)?data.wardrobe:0);
+  $('baseOutfit').textContent=pink?'핑크 세일러복':'기본 의상';
+  $('wardrobe').disabled=pink;
+  $('wardrobe').value=String(!pink&&[0,1,2].includes(data.wardrobe)?data.wardrobe:0);
   looks();
-  $('simpleLook').textContent=dog?'리본만':'귀걸이만';
+  $('simpleLook').textContent=pink?'초커만':dog?'리본만':'귀걸이만';
   $('rear').parentElement.hidden=dog;
-  $('earName').textContent=dog?'강아지 귀':'귀걸이';
-  $('jewelName').textContent=dog?'목걸이 방울':'머리핀 보석';
+  $('earName').textContent=pink?'땋은 머리 리본':dog?'강아지 귀':'귀걸이';
+  $('jewelName').textContent=pink?'머리 리본':dog?'목걸이 방울':'머리핀 보석';
   $('profileNote').textContent=profile.name+'의 배치, 기본 표정, 동작을 따로 저장해요.';
   $('jointProfile').textContent=profile.name+' 전용 관절 · 얼굴과 양팔, 손가락 최대 53점';
   layout({...placement,...readJSON(layoutKey)},false);
   useDefault(readSetting(preference()));
   // Warm up only the new avatar. Later expression changes still crossfade.
   Object.assign(rig.pose,{puff:0},mixer.sample(rest,selected,1));
-  keymap.restore(dog);
+  keymap.restore(mixable);
   resize();
 }
 $('reset').onclick = ()=>{
@@ -688,8 +693,7 @@ $('reset').onclick = ()=>{
   useDefault('happy',true);
   $('wardrobe').value='0';$('accessory').value='1';
   $('eyeCorrection').checked=true;blinks.reset();
-  redrawFaces();
-  looks();keymap.reset();resize();
+  looks();redrawFaces();keymap.reset();resize();
   greeting.reset();
   shake.reset();
   selectMount('front');
@@ -1007,8 +1011,8 @@ function drawFrame(now) {
   const stable=camera.active&&!blending?continuity.sample(corrected,now-lastFace,now):corrected;
   const base=trackingInput?{...(stable||rest)}:lostInput?{...rest}:demo(time);
   if(paused)Object.assign(base,rest);
-  const dog=current==='maltese';
-  if(paused||!dog)delete base.puff;
+  const mixable=current==='maltese'||current==='pingttuk';
+  if(paused||!mixable)delete base.puff;
   const pose=mixer.speak(base,speech,dt,external?.jaw!==undefined||tracking==='live');
   const expression = settings.emotion/80;
   const eyes=$('eyeStatus');
@@ -1016,7 +1020,7 @@ function drawFrame(now) {
   if(!eyes.hidden){
     const state=v=>v>=.8?'감음':v>.32?'반쯤':'뜸';
     const label='왼눈 '+state(fitted.closedL)+' · 오른눈 '+state(fitted.closedR)+
-      (dog&&live.puff>.45?' · 볼 빵빵':'')+
+      (mixable&&live.puff>.45?' · 볼 빵빵':'')+
       (now-lastFace>170?' · 자세 유지 중':'');
     if(eyes.textContent!==label)eyes.textContent=label;
   }
@@ -1042,9 +1046,9 @@ function drawFrame(now) {
   if($('handStatus').textContent!==status) $('handStatus').textContent=status;
   const reacting=!!live && trackingFace && (!!external || !camera.guide || camera.guide.step==='done') &&
     (style==='natural'||style==='happy');
-  const held=dog?keys.sampleMixes():{};
+  const held=mixable?keys.sampleMixes():{};
   const mixed=mixer.sample(mixer.react(pose,dt,reacting,settings.eyeCorrection),style,dt,action,greeting.weight,shortcutBlend,
-    dog?{...appliedMix,...held}:undefined);
+    mixable?{...appliedMix,...held}:undefined);
   const goal=shake.sample(mixed,dt);
   if(shakeButton.disabled!==shake.active)shakeButton.disabled=shake.active;
   keymap.show(selected,temporary||(shake.active?'shake':greeting.weight>0?'wave':''),held);
@@ -1193,7 +1197,7 @@ try {
       }
       syllables.length=0;
       restoreProfile(id);
-      avatar.setAttribute('aria-label',id==='maltese'?'말티즈 실시간 상반신 모델':'루나리아 실시간 상반신 모델');
+      avatar.setAttribute('aria-label',avatarFor(current).name+' 실시간 상반신 모델');
       try{window.localStorage.setItem('lunaria.avatar',id);}catch{}
     }catch(error){
       if(restoring)throw error;
@@ -1202,7 +1206,7 @@ try {
         if(id==='lunaria')throw error;
         await model.select('lunaria');
         restoreProfile('lunaria');
-        toast('말티즈를 불러오지 못해 루나리아로 시작해요.');
+        toast(avatarFor(id).name+' 모델을 불러오지 못해 루나리아로 시작해요.');
       }else toast('아바타를 불러오지 못해 현재 모델을 유지해요.');
     }finally{
       picker.value=current;

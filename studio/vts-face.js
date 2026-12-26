@@ -123,7 +123,7 @@ export function setupVtsFace($,host,changed){
   };
   return {
     select(id){
-      panel.hidden=id!=='maltese'||typeof host.WebSocket!=='function';
+      panel.hidden=(id!=='maltese'&&id!=='pingttuk')||typeof host.WebSocket!=='function';
       if(panel.hidden)stop();
     },
     read,

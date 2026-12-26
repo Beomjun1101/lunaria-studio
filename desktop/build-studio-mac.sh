@@ -39,7 +39,7 @@ cat > "$c/Info.plist" <<'PLIST'
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
 <key>NSHighResolutionCapable</key><true/>
-<key>NSCameraUsageDescription</key><string>말티즈와 루나리아의 표정과 동작을 이 Mac에서 인식합니다.</string>
+<key>NSCameraUsageDescription</key><string>아바타에 맞춰 얼굴 표정과 동작을 이 Mac에서 인식합니다.</string>
 <key>NSMicrophoneUsageDescription</key><string>마이크를 연결하면 말소리에 맞춰 입을 움직입니다.</string>
 <key>NSLocalNetworkUsageDescription</key><string>이 Mac의 OBS로 아바타 전용 화면을 전달합니다.</string>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>

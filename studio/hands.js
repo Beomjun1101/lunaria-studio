@@ -336,7 +336,7 @@ export class Arm {
     // Near the face the wrist is measured relative to the eyes. Remove
     // the shared head movement *before* smoothing the relative movement.
     // Otherwise a hand resting on a cheek slips behind every turn.
-    const contact=profile?.id==='maltese'&&found.confidence!=null&&!found.poseOnly
+    const contact=(profile?.id==='maltese'||profile?.id==='pingttuk')&&found.confidence!=null&&!found.poseOnly
       ? ease((1.35-Math.hypot(found.x,found.y))/.38):0;
     const prior=this.contactOrigin;
     if(contact&&prior&&this.raise===1){

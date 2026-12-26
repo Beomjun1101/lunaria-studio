@@ -114,7 +114,7 @@ function medians(samples,keys){
 // Collect consecutive camera observations, never predicted display frames.
 // The current calibration stays live until every step has a stable median.
 const steps=['front','left','right','eyes','closed','open','smile','done'];
-const malteseSteps=['front','left','right','eyes','winkL','winkR','closed','puff','open','smile','done'];
+const expressionSteps=['front','left','right','eyes','winkL','winkR','closed','puff','open','smile','done'];
 const frontYaw=.24,frontRoll=.33,frontPitch=.95;
 const validWidth=raw=>raw.faceWidth==null || (raw.faceWidth>=.055 && raw.faceWidth<=1);
 
@@ -210,7 +210,7 @@ class Guide {
     const {step}=this.state;
     if(step==='done')return;
     this.position=null;
-    if(!raw&&this.order===malteseSteps&&this.samples.length&&time-this.last<=360){
+    if(!raw&&this.order===expressionSteps&&this.samples.length&&time-this.last<=360){
       this.paused=true;
       this.state={step,progress:this.state.progress,hint:'얼굴을 찾는 동안 잠시 멈췄어요.'};
       return;
@@ -296,7 +296,7 @@ class Guide {
       }
       this.misses=0;
     }
-    if(step==='closed'&&this.order===malteseSteps&&
+    if(step==='closed'&&this.order===expressionSteps&&
       (Math.max(raw.closedL,raw.closedR)>.55||raw.puff>.3))
       return this.reset('두 눈을 뜨고 볼과 입술에 힘을 빼 주세요.');
     if((front||step==='closed') && (raw.jaw>(front ? .20 : .14)||raw.smile>.40)){
@@ -330,7 +330,7 @@ class Guide {
     const sample=medians(this.samples,[...channels,'faceWidth','lipGap']);
     if(front){
       this.center=sample;
-      if(this.order===malteseSteps)
+      if(this.order===expressionSteps)
         this.frontCheeks=cheekReference(this.samples.filter(s=>s.jaw<=.10&&!(s.puff>.12)&&s.smile<.28).map(s=>s.cheek));
       const shoulders=medians(this.samples.map(s=>s.shoulders),['height','shift','roll']);
       if(Object.keys(shoulders).length===3)this.shoulders=shoulders;
@@ -348,7 +348,7 @@ class Guide {
       if(Number.isFinite(sample.lipGap))this.lipRest=clamp(sample.lipGap,0,.027);
       this.neutral=sample.smile+.015;
       this.roundFloor=Math.min(sample.round,this.center.round);
-      if(this.order===malteseSteps){
+      if(this.order===expressionSteps){
         this.cheekBase=cheekReference(this.samples.map(s=>s.cheek))??this.frontCheeks;
         const resting=medians(this.samples,['puff']).puff??0;
         this.puffMin=Math.max(.30,resting+.20);
@@ -387,7 +387,7 @@ class Guide {
     if(step==='right'&&!raw.eyeMeasured)this.state.step='closed';
     if(done)return {
       ...(this.lipSpan?{lipRest:this.lipRest,lipSpan:this.lipSpan}:{}),
-      ...(this.order===malteseSteps&&this.roundFloor>.35?{roundFloor:Math.min(.85,this.roundFloor)}:{}),
+      ...(this.order===expressionSteps&&this.roundFloor>.35?{roundFloor:Math.min(.85,this.roundFloor)}:{}),
       ...(this.winks?{winks:this.winks}:{}),...(this.cheeks?{cheeks:this.cheeks}:{}),
       ...(this.puffPeak?{puffPeak:this.puffPeak}:{}),
       lids:this.lids,
@@ -517,9 +517,9 @@ export class TrackingFilter {
     }
     return next;
   }
-  beginGuide(saved,maltese=false){
+  beginGuide(saved,extended=false){
     this.#guide=new Guide();
-    if(maltese)this.#guide.order=malteseSteps;
+    if(extended)this.#guide.order=expressionSteps;
     this.#guide.startup=!this.center;
     this.#guide.saved=saved;
   }
@@ -914,10 +914,11 @@ const blockedCamera='카메라 접근이 차단됐어요. 브라우저와 운영
 
 export function createCamera(video, update) {
   let current = null,mount='front',avatar='lunaria',preferFaceOnly=false;
+  const extendedFace=()=>avatar==='maltese'||avatar==='pingttuk';
   function updateCheeks(session){
     if(!session?.ready)return;
     const step=session.filter.guide?.step;
-    const enabled=avatar==='maltese'&&
+    const enabled=extendedFace()&&
       (step==='front'||step==='closed'||step==='puff'||!!session.filter.profile?.cheeks);
     if(enabled===!!session.cheekActive)return;
     session.cheekActive=enabled;
@@ -953,7 +954,7 @@ export function createCamera(video, update) {
     if(!saved || !current?.ready)return false;
     current.pending=null;
     current.ignoreBefore=current.lastSent;
-    current.filter.beginGuide(saved,avatar==='maltese');
+    current.filter.beginGuide(saved,extendedFace());
     updateCheeks(current);
     return true;
   }
@@ -961,7 +962,8 @@ export function createCamera(video, update) {
     const session=current;
     if(!session)return;
     session.filter=new TrackingFilter(mount);
-    session.filter.beginGuide(undefined,avatar==='maltese');
+    session.filter.beginGuide(undefined,extendedFace());
+    updateCheeks(session);
     session.nodes=null;
     session.pending=null;
     // The worker may already own a frame from the old mount or avatar.
@@ -1128,7 +1130,7 @@ export function createCamera(video, update) {
     if (current) return;
     if (!navigator.mediaDevices?.getUserMedia) return stop('로컬 실행 파일로 열고 브라우저의 웹캠 지원을 확인해 주세요.');
     const session=current=newSession(new TrackingFilter(mount));
-    session.filter.beginGuide(undefined,avatar==='maltese');
+    session.filter.beginGuide(undefined,extendedFace());
     update('starting');
     return connect(session);
   }
@@ -1305,7 +1307,7 @@ export function createCamera(video, update) {
     setFaceOnly(value){preferFaceOnly=value===true;},
     get faceOnly(){return current?.faceOnly??preferFaceOnly;},
     setCalibrationAvatar,captureCalibration,restoreCalibration,clearCalibration,
-    beginGuide(){current?.filter.beginGuide(undefined,avatar==='maltese');},
+    beginGuide(){current?.filter.beginGuide(undefined,extendedFace());},
     skipEyes(){return current?.filter.skipEyes();},
     retryReference(){
       if(!current)return;
@@ -1335,9 +1337,9 @@ export function createCamera(video, update) {
     get lastFace(){return current?.filter.faceReceived??-Infinity;},
     get guide(){
       const guide=current?.filter.guide;
-      if(!guide||avatar!=='maltese'||guide.restoring)return guide??null;
-      const count=malteseSteps.length-1;
-      const index=guide.step==='done'?count:malteseSteps.indexOf(guide.step)+1;
+      if(!guide||!extendedFace()||guide.restoring)return guide??null;
+      const count=expressionSteps.length-1;
+      const index=guide.step==='done'?count:expressionSteps.indexOf(guide.step)+1;
       return {...guide,index,count,cheeks:!!current.filter.profile?.cheeks};
     },
     get active(){return Boolean(current);}

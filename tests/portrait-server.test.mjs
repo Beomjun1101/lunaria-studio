@@ -7,6 +7,7 @@ import {createHash,randomBytes} from 'node:crypto';
 import {createPortrait} from '../desktop/portrait.mjs';
 import {outputService} from '../output.mjs';
 import {validFrame} from '../studio/clock.js';
+import {avatars} from '../studio/avatars.js';
 
 const origin='http://127.0.0.1:8765';
 const owner='lunaria='+'a'.repeat(64),other='lunaria='+'b'.repeat(64);
@@ -20,7 +21,7 @@ async function fixture({preview=false}={}){
   const windows=[];
   let tick,now=0;
   const service=runInNewContext('('+outputService.toString().replaceAll('import.meta.url',"'file:///mock/output.mjs'")+')',{
-    URL,Response,createHash,randomBytes,createPortrait,validFrame,process:{platform:'test'},
+    URL,Response,createHash,randomBytes,createPortrait,validFrame,avatars,process:{platform:'test'},
     Date:{now:()=>now},setInterval(fn){tick=fn;return {unref(){}};},
     Buffer,files:new Set(['overlay.html']),types:{html:'text/html'},mocPaths:[],
     async readFile(path){
@@ -148,9 +149,11 @@ test('OBS starts with the current studio avatar after a mirror-only switch, then
   assert.equal((await send()).status,204);
   const obs=avatar=>post('start',{desktop:false,avatar}).then(reply=>reply.json());
   assert.equal((await obs('lunaria')).url,url);
-  assert.equal((await get(url)).data.toString(),'<canvas id="scene"></canvas>');
+  const original='<canvas data-avatar="lunaria" data-avatar-index="0" id="scene"></canvas>';
+  assert.equal((await get(url)).data.toString(),original);
   assert.equal((await obs('maltese')).url,url);
-  assert.equal((await get(url)).data.toString(),'<canvas id="scene"></canvas>');
+  assert.equal((await obs('pingttuk')).url,url);
+  assert.equal((await get(url)).data.toString(),original);
   assert.equal(windows.length,1);
   assert.equal((await send()).status,204);
   await post('stop');

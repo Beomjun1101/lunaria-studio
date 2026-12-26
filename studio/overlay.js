@@ -4,9 +4,11 @@ import {FrameClock,PoseStream} from './clock.js';
 
 import {prepareAvatar} from './refresh.js';
 let canvas=document.querySelector('canvas');
-const maltese=canvas.dataset.avatar==='maltese';
-let model=await createModel(canvas,maltese?'maltese':'lunaria');
-await model.select(maltese?'maltese':'lunaria');
+// Both values are pinned to the registered model for this read-only URL.
+const avatar=canvas.dataset.avatar??'lunaria';
+const avatarIndex=Number(canvas.dataset.avatarIndex??(avatar==='maltese'?1:0));
+let model=await createModel(canvas,avatar);
+await model.select(avatar);
 let rig=new Rig();
 const desktop=location.hash==='#desktop';
 const view={x:0,y:0,zoom:1,desktop,broadcast:!desktop};
@@ -24,7 +26,7 @@ function draw(now){
   if(!w||!h)return;
   if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;}
   const {goal,time,settings,hands}=current;
-  rig.step(goal,clock.seconds,time,{...settings,avatar:maltese?1:0},hands);
+  rig.step(goal,clock.seconds,time,{...settings,avatar:avatarIndex},hands);
   model.render(rig,view);
   if(!reported){
     reported=true;
@@ -54,7 +56,7 @@ feed.addEventListener('refresh',async event=>{
   const serial=++ticket;
   let next;
   try{
-    next=await prepareAvatar(canvas,maltese?'maltese':'lunaria',event.data);
+    next=await prepareAvatar(canvas,avatar,event.data);
     if(serial!==ticket||feed.readyState===EventSource.CLOSED){next.model.dispose();return;}
     const previous=model;
     rig=next.commit(rig,view);

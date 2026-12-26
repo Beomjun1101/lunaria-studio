@@ -3,11 +3,13 @@ import {savedBindings,validBindings,mixIds} from './shortcuts.js';
 // A portable snapshot contains only operator-selected controls. Never dump
 // browser storage, media tracks, device IDs, model URLs or tracked positions.
 const format='lunaria-studio',version=1,library='lunaria.presets.v1',maxBytes=64*1024;
-const avatars=['lunaria','maltese'];
+const legacyAvatars=['lunaria','maltese'];
+const avatars=[...legacyAvatars,'pingttuk'];
 const poses=['natural','happy','wink','surprise','shy','sleepy','pout','curious','flustered','sad'];
 const targets=new Set([...poses,'laugh','wave','shake']);
-const malteseTargets=new Set([...targets,...mixIds()]);
-const commands=id=>id==='maltese'?malteseTargets:targets;
+const combinedTargets=new Set([...targets,...mixIds()]);
+const mixable=id=>id==='maltese'||id==='pingttuk';
+const commands=id=>mixable(id)?combinedTargets:targets;
 const shapeRange={headSize:20,faceWidth:10,faceHeight:10,eyeSize:10,eyeGap:10,mouthSize:20,
   shoulderWidth:20,bodyWidth:20,bodyHeight:20};
 const defaults={
@@ -63,13 +65,15 @@ export function validScene(scene){
 }
 function validate(p){
   const mix=p?.mix;
+  // A two-avatar v1 file cannot select Pingttuk or overwrite its settings.
+  const ids=exact(p?.profiles,...legacyAvatars)?legacyAvatars:avatars;
   if(!exact(p,'format','version','name','avatar','pose','mount','scene','attention','closeup','voice','profiles',...(mix===undefined?[]:['mix']))||
-    (mix!==undefined&&(p.avatar!=='maltese'||!exact(mix,'closedL','closedR','puff')||
+    (mix!==undefined&&(!mixable(p.avatar)||!exact(mix,'closedL','closedR','puff')||
       !Object.values(mix).every(v=>within(v,0,1))))||
-    p.format!==format||p.version!==version||!validName(p.name)||!avatars.includes(p.avatar)||
+    p.format!==format||p.version!==version||!validName(p.name)||!ids.includes(p.avatar)||
     !poses.includes(p.pose)||!['front','lap'].includes(p.mount)||typeof p.attention!=='boolean'||
     !validScene(p.scene)||typeof p.closeup!=='boolean'||
-    !validVoice(p.voice)||!exact(p.profiles,...avatars)||!avatars.every(id=>validProfile(p.profiles[id],id)))
+    !validVoice(p.voice)||!exact(p.profiles,...ids)||!ids.every(id=>validProfile(p.profiles[id],id)))
     throw Error('Invalid preset');
   return p;
 }
@@ -101,9 +105,9 @@ export function decodePreset(text){
 // Use the same per-avatar slots as the live controls, without allowing
 // imported filenames or object keys to address localStorage.
 function slots(id){
-  const suffix=id==='maltese'?'.maltese':'';
+  const suffix=id==='lunaria'?'':'.'+id;
   return {motion:'lunaria.motion'+suffix,layout:'lunaria.broadcastLayout'+suffix,
-    defaultPose:id==='maltese'?'lunaria.defaultPose.v2.maltese':'lunaria.defaultPose',
+    defaultPose:suffix?'lunaria.defaultPose.v2'+suffix:'lunaria.defaultPose',
     shortcuts:'lunaria.keys'+suffix,joints:'lunaria.joints.'+id};
 }
 function savedProfile(storage,id){
@@ -133,11 +137,12 @@ export function capturePreset(name,state,storage){
   return JSON.parse(JSON.stringify(preset));
 }
 
-// Write both profiles together, rolling back on quota or model errors.
+// Write only the included profiles, rolling back on quota or model errors.
 export async function restorePreset(storage,preset,apply){
   validate(preset);
   const rows=[];
   for(const id of avatars){
+    if(!Object.hasOwn(preset.profiles,id))continue;
     for(const [key,slot] of Object.entries(slots(id))){
       const value=preset.profiles[id][key];
       rows.push([slot,key==='defaultPose'?value:JSON.stringify(value)]);

@@ -42,7 +42,9 @@ export function verify(entry,{registered,metadataOnly=false}={}){
   const {id,eyes:e,face:f,roots,arms,grid}=p;
   check(typeof p.name==='string' && p.name.trim(),'name');
   check(Number.isSafeInteger(p.index) && p.index>=0,'index');
-  check(p.moc==='parts/'+id+'.moc3','moc');
+  const shared=registered==='pingttuk'&&id===registered;
+  check(p.moc===(shared?avatars.maltese.moc:'parts/'+id+'.moc3'),'moc');
+  if(shared)check(p.grid?.[0]===avatars.maltese.grid[0]&&p.grid?.[1]===avatars.maltese.grid[1],'grid');
   for(const [key,other] of Object.entries(avatars))if(key!==registered){
     check(other.id!==id && other.index!==p.index,'id/index 중복 · '+key);
   }

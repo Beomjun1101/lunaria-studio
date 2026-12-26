@@ -1,4 +1,5 @@
 import {clamp,ease,lerp} from './physics.js';
+import {avatars} from './avatars.js';
 
 const ratio=(value,range=.2)=>Number.isFinite(value)?clamp(value,1-range,1+range):1;
 
@@ -26,8 +27,12 @@ export function proportions(settings={}){
 
 // Reserve room for a taller model only when the stage would crop its crown.
 export function headroom(settings={}){
-  return Math.max(0,600*(ratio(settings.headSize)*ratio(settings.faceHeight,.1)-1)
-    +650*(ratio(settings.bodyHeight)-1));
+  const pink=settings.avatar===avatars.pingttuk.index;
+  // The parting reaches the top of the pink sheet, just above the origin
+  // of the portrait. Its shoulder pivot sits higher than the knit collar.
+  const torso=pink?1440-avatars.pingttuk.shoulderY:650;
+  return Math.max(0,(pink?28:0)+600*(ratio(settings.headSize)*ratio(settings.faceHeight,.1)-1)
+    +torso*(ratio(settings.bodyHeight)-1));
 }
 
 // Move a painted feature and all its sublayers about the same anchor.
@@ -70,7 +75,7 @@ export function fitRig(rig,shape=proportions(rig.settings)){
     const center=lerp(mid.x,552,t);
     // Preserve the width of the neck above the clavicles. At the waist
     // the length change reaches zero, keeping the broadcast anchor fixed.
-    const weight=ease((y-550)/200);
+    const weight=ease((y-550)/Math.min(200,profile.shoulderY-550));
     return {x:x+(x-center)*(span-1)*weight,
       y:y+(Math.max(profile.shoulderY,y)-1440)*(bodyHeight-1)};
   };
@@ -99,9 +104,11 @@ export function fitRig(rig,shape=proportions(rig.settings)){
 }
 
 const headLayers=new Set(['dogFace','fringe','fringeShadow','left','right','nape',
+  'pinkFront','pinkBack','pinkSideL','pinkSideR','pinkBowL','pinkBowR','pinkFace','pinkShadow',
   'head','face','drop','chain','earL','earR']);
-const longLayers=new Set(['hairBack','lockL','lockR']);
-const bodyLayers=new Set(['knit','collar','bow','bell','torso','midnight','rose','shadow']);
+const longLayers=new Set(['hairBack','lockL','lockR','pinkBraid','pinkTieBow']);
+const bodyLayers=new Set(['knit','collar','bow','bell','torso','midnight','rose','shadow',
+  'pinkTop','pinkSkin','pinkCollar','pinkTie','pinkWaist']);
 
 export function fitLayers(draw,fit){
   if(!fit)return draw;

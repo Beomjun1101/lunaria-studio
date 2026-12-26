@@ -58,7 +58,7 @@ export function driveParameters(model,rig,lunaria=false){
   put('ParamCheekPuff',finite(p.puff),'unit');
   put('ParamBreath',.5+finite(rig.breath)/14.6,'unit',clamp((rig.settings?.breath??60)/60,0,1));
   const sway=(rig.settings?.sway??60)/60;
-  put('ParamHairExtension',angleOf(rig.extension)*sway*2);
+  put('ParamHairExtension',angleOf(rig.profile?.id==='pingttuk'?rig.braid:rig.extension)*sway*2);
   put('ParamBell',angleOf(rig.pendant)*(rig.settings?.jewels??72)/24);
   put('ParamHairFront',finite(rig.fringeMove)/26);
   put('ParamHairSide',(angleOf(rig.hair?.[0])+angleOf(rig.hair?.[1]))*sway*(rig.settings?.front??80)/80);
@@ -85,8 +85,8 @@ export function driveParameters(model,rig,lunaria=false){
     const weight=clamp(finite(arm.raise,1),0,1);
     const upper=finite(arm.upperAngle),bend=finite(arm.bend);
     const sign=i?1:-1;
-    if(lunaria && rig.profile?.id==='maltese' && rig.origin && arm.wrist){
-      // Maltese keyforms were posed in face-width units relative to the
+    if(lunaria && (rig.profile?.id==='maltese'||rig.profile?.id==='pingttuk') && rig.origin && arm.wrist){
+      // These shared keyforms were posed in face-width units relative to the
       // eyes. The dress rig below uses a shoulder-space authoring grid.
       const {handUnit,wristOrigin}=rig.profile;
       const x=sign*(arm.wrist.x-rig.origin.x)/handUnit;

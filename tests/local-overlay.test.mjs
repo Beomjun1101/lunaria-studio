@@ -7,6 +7,7 @@ import {createPortrait} from '../desktop/portrait.mjs';
 import {outputService} from '../output.mjs';
 import {connectOutput} from '../studio/output-control.js';
 import {validFrame} from '../studio/clock.js';
+import {avatars} from '../studio/avatars.js';
 
 // Exercise the real controller and local session lifecycle without the
 // ability to launch a process, read an avatar asset, or open a socket.
@@ -14,7 +15,7 @@ function fixture({hostname='127.0.0.1',available=true}={}){
   const origin='http://127.0.0.1:8765',owner='lunaria='+'a'.repeat(64);
   const windows=[],requests=[],changes=[],nodes={};
   const service=runInNewContext('('+outputService.toString().replaceAll('import.meta.url','null')+')',{
-    URL,Response,createHash,randomBytes,createPortrait,validFrame,process:{platform:'test'},
+    URL,Response,createHash,randomBytes,createPortrait,validFrame,avatars,process:{platform:'test'},
     setInterval:()=>({unref(){}}),readFile:()=>assert.fail('unexpected asset'),
     desktopAvailable:()=>available,desktopCommand:()=>['mock',[]],
     spawn(){
